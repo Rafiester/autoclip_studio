@@ -324,7 +324,7 @@ def test_global_wheel_protection_preserves_values_scrolls_pages_and_allows_inten
         assert vbar.value() > 0
 
         # 5) Keyboard accessibility (Tab / StrongFocus preserved on controls)
-        for ctrl in (win.clip_count, win.aspect, win.srt_offset, win.caption_library.y_slider):
+        for ctrl in (win.clip_count, win.resolution, win.srt_offset, win.caption_library.y_slider):
             assert ctrl.focusPolicy() != Qt.FocusPolicy.NoFocus
     finally:
         win.set_appearance("dark")

@@ -274,6 +274,8 @@ class MainWindow(QMainWindow):
                 btn.apply_theme(resolved)
         if hasattr(self, "live_logs"):
             self.live_logs.apply_theme(resolved)
+        if hasattr(self, "resolution"):
+            self._populate_resolution_combo(str(self.resolution.currentData() or "1080x1920"))
         if hasattr(self, "heatmap_widget"):
             self.heatmap_widget.apply_theme(resolved)
         if hasattr(self, "dependency_view"):
@@ -447,12 +449,14 @@ class MainWindow(QMainWindow):
         self.clip_count = configure_input(self._spin(1, 10, int(proj_defaults.get("clip_count", 3))))
         self.min_duration = configure_input(self._spin(10, 120, int(proj_defaults.get("min_duration", 25)), " sec"))
         self.max_duration = configure_input(self._spin(15, 180, int(proj_defaults.get("max_duration", 60)), " sec"))
-        self.aspect = configure_input(QComboBox(), min_contents_length=8); self.aspect.addItems(["9:16", "1:1", "4:5", "16:9"])
-        self.aspect.setCurrentText(str(proj_defaults.get("aspect_ratio", "9:16")))
         self.resolution = configure_rich_combo(configure_input(QComboBox(), min_contents_length=28))
         self.resolution.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self._populate_resolution_combo(str(proj_defaults.get("resolution", "1080x1920")))
-        self.aspect.currentTextChanged.connect(self._aspect_changed)
+        self.output_format = self.resolution
+        initial_res = self._resolve_initial_resolution(
+            str(proj_defaults.get("resolution", "")),
+            str(proj_defaults.get("aspect_ratio", "9:16")),
+        )
+        self._populate_resolution_combo(initial_res)
         self.clip_count.valueChanged.connect(self._persist_project_preferences)
         self.min_duration.valueChanged.connect(self._persist_project_preferences)
         self.max_duration.valueChanged.connect(self._persist_project_preferences)
@@ -460,8 +464,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(QLabel("Number of clips"), 0, 0); grid.addWidget(self.clip_count, 0, 1)
         grid.addWidget(QLabel("Minimum duration"), 0, 2); grid.addWidget(self.min_duration, 0, 3)
         grid.addWidget(QLabel("Maximum duration"), 1, 0); grid.addWidget(self.max_duration, 1, 1)
-        grid.addWidget(QLabel("Aspect ratio"), 1, 2); grid.addWidget(self.aspect, 1, 3)
-        grid.addWidget(QLabel("Video size"), 2, 0); grid.addWidget(self.resolution, 2, 1, 1, 3)
+        grid.addWidget(QLabel("Output format"), 2, 0); grid.addWidget(self.resolution, 2, 1, 1, 3)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         form.addWidget(settings_group)
@@ -1183,10 +1186,11 @@ class MainWindow(QMainWindow):
         multimodal_enabled = bool(self.settings.project_defaults().get("multimodal", False)) and provider_name == "gemini"
         caption_sync_mode, caption_offset_ms = self.settings.caption_timing()
         caption_y_ratio, caption_avoid_faces, _, _ = self.settings.caption_positioning()
+        aspect_ratio, resolution = self._resolved_output_format()
         options = ProjectOptions(
             source=source, clip_count=self.clip_count.value(), min_duration=self.min_duration.value(),
-            max_duration=self.max_duration.value(), aspect_ratio=self.aspect.currentText(),
-            resolution=str(self.resolution.currentData() or "1080x1920"), face_tracking=(reframe_mode != "off"),
+            max_duration=self.max_duration.value(), aspect_ratio=aspect_ratio,
+            resolution=resolution, face_tracking=(reframe_mode != "off"),
             reframe_mode=reframe_mode,
             reframe_style=reframe_style,
             captions=self.captions.isChecked(), caption_template=self.template_combo.currentText(),
@@ -1989,12 +1993,13 @@ class MainWindow(QMainWindow):
             return
         if not hasattr(self, "clip_count") or not hasattr(self, "reframe_combo") or not hasattr(self, "highlight_mode_combo"):
             return
+        aspect_ratio, resolution = self._resolved_output_format()
         self.settings.update_project_defaults({
             "clip_count": int(self.clip_count.value()),
             "min_duration": int(self.min_duration.value()),
             "max_duration": int(self.max_duration.value()),
-            "aspect_ratio": self.aspect.currentText(),
-            "resolution": str(self.resolution.currentData() or "1080x1920"),
+            "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
             "reframe_mode": str(self.reframe_combo.currentData() or "auto"),
             "reframe_style": str(self.reframe_style_combo.currentData() or "natural") if hasattr(self, "reframe_style_combo") else "natural",
             "captions": bool(self.captions.isChecked()),
@@ -2026,33 +2031,57 @@ class MainWindow(QMainWindow):
         painter.end()
         return QIcon(pix)
 
+    _OUTPUT_FORMATS: tuple[tuple[str, str, str, str, bool], ...] = (
+        ("1080x1920", "9:16", "Vertical (9:16) — 1080 × 1920", "TikTok, Instagram Reels, YouTube Shorts", True),
+        ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280", "Faster export, smaller file", False),
+        ("1080x1350", "4:5", "Portrait (4:5) — 1080 × 1350", "Instagram Feed", False),
+        ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080", "Instagram & Facebook Feed", False),
+        ("1920x1080", "16:9", "Landscape (16:9) — 1920 × 1080", "YouTube", False),
+    )
+    _RESOLUTION_TO_ASPECT: dict[str, str] = {
+        res: ratio for res, ratio, _title, _desc, _rec in _OUTPUT_FORMATS
+    }
+    _ASPECT_DEFAULT_RESOLUTION: dict[str, str] = {
+        "9:16": "1080x1920",
+        "4:5": "1080x1350",
+        "1:1": "1080x1080",
+        "16:9": "1920x1080",
+    }
+
+    @classmethod
+    def _resolve_initial_resolution(cls, resolution: str, aspect_ratio: str) -> str:
+        res_clean = resolution.strip()
+        if res_clean in cls._RESOLUTION_TO_ASPECT:
+            return res_clean
+        return cls._ASPECT_DEFAULT_RESOLUTION.get(aspect_ratio.strip(), "1080x1920")
+
+    def _resolved_output_format(self) -> tuple[str, str]:
+        """Return validated (aspect_ratio, resolution) derived from the Output Format selector."""
+        resolution = str(self.resolution.currentData() or "1080x1920")
+        if resolution not in self._RESOLUTION_TO_ASPECT:
+            resolution = "1080x1920"
+        aspect_ratio = self._RESOLUTION_TO_ASPECT[resolution]
+        return aspect_ratio, resolution
+
     def _populate_resolution_combo(self, selected_resolution: str) -> None:
         t = theme_manager().tokens
-        options: tuple[tuple[str, str, str, bool], ...] = (
-            ("1080x1920", "9:16", "Vertical (9:16) — 1080 × 1920 | TikTok, Instagram Reels, YouTube Shorts · Recommended", True),
-            ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280 | Faster export, smaller file", False),
-            ("1080x1350", "4:5", "Portrait (4:5) — 1080 × 1350 | Instagram Feed", False),
-            ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080 | Instagram & Facebook Feed", False),
-            ("1920x1080", "16:9", "Landscape (16:9) — 1920 × 1080 | YouTube", False),
-        )
         self.resolution.blockSignals(True)
         try:
             self.resolution.clear()
-            for res_value, ratio_key, label, recommended in options:
+            for idx, (res_value, ratio_key, title, desc, recommended) in enumerate(self._OUTPUT_FORMATS):
                 icon = self._aspect_ratio_icon(ratio_key, t["brand_primary"] if recommended else t["text_secondary"])
-                self.resolution.addItem(icon, label, res_value)
+                closed_label = f"{title} · {desc}"
+                self.resolution.addItem(icon, closed_label, res_value)
+                set_combo_item_meta(
+                    self.resolution,
+                    idx,
+                    description=desc,
+                    recommended=recommended,
+                )
             idx = self.resolution.findData(selected_resolution)
             self.resolution.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
             self.resolution.blockSignals(False)
-
-    def _aspect_changed(self, ratio: str) -> None:
-        recommended = {"9:16": "1080x1920", "1:1": "1080x1080", "4:5": "1080x1350", "16:9": "1920x1080"}
-        target_res = recommended.get(ratio, "1080x1920")
-        idx = self.resolution.findData(target_res)
-        if idx >= 0:
-            self.resolution.setCurrentIndex(idx)
-        self._persist_project_preferences()
 
     def _populate_model_combo(self, saved_model: str, cached_models: list[str]) -> None:
         """Populate model_input cleanly without firing spurious signals or losing manual/saved model IDs."""

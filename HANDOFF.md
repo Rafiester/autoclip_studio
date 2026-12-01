@@ -1,11 +1,20 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Global Iconography & Motion Design Polish Complete
+**Current Phase:** Consolidate Aspect Ratio & Video Size Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Consolidate Aspect Ratio & Video Size:** (Pre-modification checkpoint: `ee34e54`)
+  - **Single Output Format Selector ([`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`tests/test_navigation_naming_and_wheel_protection.py`](tests/test_navigation_naming_and_wheel_protection.py), [`tests/test_ui_stabilization.py`](tests/test_ui_stabilization.py)):**
+    - Removed the standalone `Aspect ratio` dropdown (`self.aspect`) from the Project page and renamed `Video size` to **`Output format`** (`self.output_format` alias to `self.resolution`) using `RichComboDelegate` and popup fade/slide motion.
+    - Added `_OUTPUT_FORMATS`, `_RESOLUTION_TO_ASPECT`, `_resolve_initial_resolution()`, and `_resolved_output_format()` so `generate()` and `_persist_project_preferences()` always derive synchronized `(aspect_ratio, resolution)` pairs (`Vertical (9:16) — 1080 × 1920` default) without changing internal rendering parameters or queued job snapshots.
+    - Refreshed proportional aspect ratio icons automatically in `_on_theme_changed()`.
+  - **Focused Verification:**
+    - `verify_output_format.py`: **`OUTPUT_FORMAT_VERIFY_OK`** (verified removal of `win.aspect`, default `("9:16", "1080x1920")`, all 5 format mappings submitting non-conflicting `ProjectOptions`, popup open/close animation, and Dark/Light theme captures).
+    - `tests/test_ui_stabilization.py`: **3 passed**.
+
 - **Global Iconography & Motion Design Polish:** (Pre-modification checkpoint: `26938d8`)
   - **Lucide Icon Expansion ([`autoclip_studio/ui/icons.py`](autoclip_studio/ui/icons.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py)):**
     - Added crisp 24×24 high-DPI Lucide stroke icons for `zap`, `scale`, `audio-lines`, `cpu`, `sliders-horizontal`, `hard-drive`, `smartphone`, `square`, `database`, `info`, `check-circle`, `sparkles`, and `crop` alongside existing `film`, `monitor`, `download`, `settings`, and `chevron-*` icons, with neutral tones for inactive states and red accent for active/selected states.
