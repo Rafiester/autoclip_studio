@@ -311,13 +311,26 @@ QFrame#verticalDivider {{
     border: none;
 }}
 QDialog#settingsModalDialog {{
-    background: {t["bg_app"]};
+    background: transparent;
 }}
-QFrame#settingsModalHeader, QFrame#settingsModalFooter {{
+QFrame#settingsModalShell {{
+    background: {t["bg_app"]};
+    border: 1px solid {t["border_strong"]};
+    border-radius: 14px;
+}}
+QFrame#settingsModalHeader {{
     background: {t["bg_surface"]};
+    border-top-left-radius: 13px;
+    border-top-right-radius: 13px;
+}}
+QFrame#settingsModalFooter {{
+    background: {t["bg_surface"]};
+    border-bottom-left-radius: 13px;
+    border-bottom-right-radius: 13px;
 }}
 QFrame#settingsNavRail {{
     background: {t["bg_sidebar"]};
+    border-bottom-left-radius: 13px;
 }}
 QScrollArea#settingsCategoryScroll, QScrollArea#settingsCategoryScroll > QWidget > QWidget {{
     background: transparent;

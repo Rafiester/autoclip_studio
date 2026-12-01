@@ -4,13 +4,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -106,7 +107,7 @@ class _SettingsCategoryButton(QPushButton):
 
 
 class SettingsDialog(QDialog):
-    """Dedicated SaaS modal Settings dialog with fixed header, master-detail body, and pinned footer."""
+    """Dedicated CapCut-inspired frameless SaaS modal Settings dialog with master-detail layout."""
 
     category_changed = Signal(str)
 
@@ -114,6 +115,7 @@ class SettingsDialog(QDialog):
     PREFERRED_HEIGHT = 700
     MIN_WIDTH = 720
     MIN_HEIGHT = 500
+    _SHADOW_MARGIN = 12
 
     def __init__(
         self,
@@ -127,7 +129,11 @@ class SettingsDialog(QDialog):
         self.setObjectName("settingsModalDialog")
         self.setWindowTitle("Settings — AutoClip Studio")
         self.setModal(True)
-        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.FramelessWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         self._specs_by_key: dict[str, SettingsCategorySpec] = {}
         self._save_handlers: dict[str, Callable[[], None] | None] = {}
@@ -135,16 +141,32 @@ class SettingsDialog(QDialog):
         self._buttons_by_key: dict[str, _SettingsCategoryButton] = {}
         self._on_category_activated = on_category_activated
         self._active_key: str = categories[0][0].key if categories else "settings.general"
+        self._drag_origin: QPoint | None = None
+        self._drag_press_global: QPoint | None = None
 
         self._apply_responsive_size()
 
-        outer = QVBoxLayout(self)
+        root_wrap = QVBoxLayout(self)
+        root_wrap.setContentsMargins(
+            self._SHADOW_MARGIN, self._SHADOW_MARGIN, self._SHADOW_MARGIN, self._SHADOW_MARGIN,
+        )
+        root_wrap.setSpacing(0)
+
+        self.shell = QFrame(objectName="settingsModalShell")
+        self._shadow = QGraphicsDropShadowEffect(self.shell)
+        self._shadow.setBlurRadius(24)
+        self._shadow.setOffset(0, 6)
+        self.shell.setGraphicsEffect(self._shadow)
+        root_wrap.addWidget(self.shell)
+
+        outer = QVBoxLayout(self.shell)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # 1. Fixed modal header
-        header_host = QFrame(objectName="settingsModalHeader")
-        header_lay = QHBoxLayout(header_host)
+        # 1. Fixed draggable modal header with single close X button
+        self.header_host = QFrame(objectName="settingsModalHeader")
+        self.header_host.installEventFilter(self)
+        header_lay = QHBoxLayout(self.header_host)
         header_lay.setContentsMargins(24, 16, 20, 14)
         header_lay.setSpacing(12)
 
@@ -165,7 +187,7 @@ class SettingsDialog(QDialog):
         self.close_icon_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_icon_btn.clicked.connect(self.reject)
         header_lay.addWidget(self.close_icon_btn, 0, Qt.AlignmentFlag.AlignTop)
-        outer.addWidget(header_host)
+        outer.addWidget(self.header_host)
 
         outer.addWidget(QFrame(objectName="divider"))
 
@@ -175,11 +197,11 @@ class SettingsDialog(QDialog):
         body_lay.setContentsMargins(0, 0, 0, 0)
         body_lay.setSpacing(0)
 
-        # Left category rail
+        # Left category rail (compact, never wraps)
         self.nav_rail = QFrame(objectName="settingsNavRail")
-        self.nav_rail.setFixedWidth(218)
+        self.nav_rail.setFixedWidth(196)
         rail_lay = QVBoxLayout(self.nav_rail)
-        rail_lay.setContentsMargins(14, 16, 14, 16)
+        rail_lay.setContentsMargins(12, 16, 12, 16)
         rail_lay.setSpacing(6)
 
         self._btn_group = QButtonGroup(self)
@@ -198,6 +220,7 @@ class SettingsDialog(QDialog):
             rail_lay.addWidget(btn)
             self._buttons_by_key[spec.key] = btn
 
+            page_widget.setMinimumWidth(0)
             scroll = QScrollArea()
             scroll.setObjectName("settingsCategoryScroll")
             scroll.setWidgetResizable(True)
@@ -219,8 +242,8 @@ class SettingsDialog(QDialog):
         outer.addWidget(QFrame(objectName="divider"))
 
         # 3. Pinned footer (always visible while scrolling)
-        footer_host = QFrame(objectName="settingsModalFooter")
-        footer_lay = QHBoxLayout(footer_host)
+        self.footer_host = QFrame(objectName="settingsModalFooter")
+        footer_lay = QHBoxLayout(self.footer_host)
         footer_lay.setContentsMargins(24, 14, 24, 14)
         footer_lay.setSpacing(10)
 
@@ -237,26 +260,72 @@ class SettingsDialog(QDialog):
         self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_btn.clicked.connect(self._save_active_category)
         footer_lay.addWidget(self.save_btn)
-        outer.addWidget(footer_host)
+        outer.addWidget(self.footer_host)
 
         self.apply_theme()
         if categories:
             self.select_category(categories[0][0].key)
 
     def _apply_responsive_size(self) -> None:
-        screen = self.screen() or QApplication.primaryScreen()
+        pad = self._SHADOW_MARGIN * 2
+        screen = (self.parentWidget().screen() if self.parentWidget() is not None else None) or self.screen() or QApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
-            target_w = min(self.PREFERRED_WIDTH, max(self.MIN_WIDTH, int(avail.width() * 0.88)))
-            target_h = min(self.PREFERRED_HEIGHT, max(self.MIN_HEIGHT, int(avail.height() * 0.86)))
+            target_w = min(self.PREFERRED_WIDTH + pad, max(self.MIN_WIDTH, int(avail.width() * 0.90)))
+            target_h = min(self.PREFERRED_HEIGHT + pad, max(self.MIN_HEIGHT, int(avail.height() * 0.88)))
             self.setMinimumSize(
-                min(self.MIN_WIDTH, max(620, avail.width() - 40)),
-                min(self.MIN_HEIGHT, max(440, avail.height() - 40)),
+                min(self.MIN_WIDTH, max(620, avail.width() - 24)),
+                min(self.MIN_HEIGHT, max(440, avail.height() - 24)),
             )
             self.resize(target_w, target_h)
         else:
             self.setMinimumSize(self.MIN_WIDTH, self.MIN_HEIGHT)
-            self.resize(self.PREFERRED_WIDTH, self.PREFERRED_HEIGHT)
+            self.resize(self.PREFERRED_WIDTH + pad, self.PREFERRED_HEIGHT + pad)
+
+    def center_on_parent(self) -> None:
+        parent = self.parentWidget()
+        screen = (parent.screen() if parent is not None else None) or self.screen() or QApplication.primaryScreen()
+        if parent is not None and parent.isVisible():
+            center_pt = parent.frameGeometry().center()
+        elif screen is not None:
+            center_pt = screen.availableGeometry().center()
+        else:
+            return
+        x = center_pt.x() - self.width() // 2
+        y = center_pt.y() - self.height() // 2
+        if screen is not None:
+            avail = screen.availableGeometry()
+            x = max(avail.left(), min(x, avail.right() - self.width() + 1))
+            y = max(avail.top(), min(y, avail.bottom() - self.height() + 1))
+        self.move(x, y)
+
+    def showEvent(self, event) -> None:
+        self._apply_responsive_size()
+        self.center_on_parent()
+        super().showEvent(event)
+
+    def eventFilter(self, watched, event: QEvent) -> bool:
+        if watched is self.header_host:
+            etype = event.type()
+            if etype == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+                if event.button() == Qt.MouseButton.LeftButton:
+                    child = self.header_host.childAt(event.position().toPoint())
+                    if child is not self.close_icon_btn:
+                        handle = self.windowHandle()
+                        if handle is not None and handle.startSystemMove():
+                            return True
+                        self._drag_origin = self.pos()
+                        self._drag_press_global = event.globalPosition().toPoint()
+                        return True
+            elif etype == QEvent.Type.MouseMove and isinstance(event, QMouseEvent):
+                if self._drag_origin is not None and self._drag_press_global is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+                    delta = event.globalPosition().toPoint() - self._drag_press_global
+                    self.move(self._drag_origin + delta)
+                    return True
+            elif etype == QEvent.Type.MouseButtonRelease:
+                self._drag_origin = None
+                self._drag_press_global = None
+        return super().eventFilter(watched, event)
 
     @property
     def active_category(self) -> str:
@@ -285,6 +354,9 @@ class SettingsDialog(QDialog):
 
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
+        resolved = theme_manager().resolved
+        if hasattr(self, "_shadow"):
+            self._shadow.setColor(QColor(8, 10, 16, 48 if resolved == "light" else 130))
         self.close_icon_btn.setIcon(lucide_icon("x", t["text_secondary"], 16))
         for btn in self._buttons_by_key.values():
             btn.update()

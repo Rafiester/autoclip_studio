@@ -1,7 +1,7 @@
 """Centralized design tokens, stylesheet facade, global wheel protection, and shared layout helpers."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDial,
+    QLayout,
     QLineEdit,
     QPlainTextEdit,
     QSlider,
@@ -182,3 +183,68 @@ def configure_input(widget, *, min_width: int = 0, min_contents_length: int = 16
             view.setTextElideMode(Qt.TextElideMode.ElideNone)
     protect_from_wheel(widget)
     return widget
+
+
+class FlowLayout(QLayout):
+    """Responsive wrapping horizontal layout so action buttons never overflow narrow modal panes."""
+
+    def __init__(self, parent: QWidget | None = None, *, spacing: int = 8) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self.setSpacing(spacing)
+
+    def addItem(self, item) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, max(1, width), 0), apply_geom=False)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._do_layout(rect, apply_geom=True)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _do_layout(self, rect: QRect, *, apply_geom: bool) -> int:
+        m = self.contentsMargins()
+        effective = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x = effective.x()
+        y = effective.y()
+        line_h = 0
+        sp = max(0, self.spacing())
+        for item in self._items:
+            w_hint = item.sizeHint()
+            next_x = x + w_hint.width() + sp
+            if next_x - sp > effective.right() and line_h > 0:
+                x = effective.x()
+                y += line_h + sp
+                next_x = x + w_hint.width() + sp
+                line_h = 0
+            if apply_geom:
+                item.setGeometry(QRect(QPoint(x, y), w_hint))
+            x = next_x
+            line_h = max(line_h, w_hint.height())
+        return y + line_h - rect.y() + m.bottom()

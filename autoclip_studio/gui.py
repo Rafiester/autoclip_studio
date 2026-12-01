@@ -508,9 +508,9 @@ class MainWindow(QMainWindow):
         auto_form.addRow("Caption template", self.template_combo)
         auto_form.addRow("Options", options_row)
         form.addWidget(automation)
-        ai_group = SectionCard("AI and transcription")
-        ai_form = configure_form_layout(QFormLayout())
-        ai_group.body_layout().addLayout(ai_form)
+        hl_group = SectionCard("Highlight Detection")
+        self._highlight_form = configure_form_layout(QFormLayout())
+        hl_group.body_layout().addLayout(self._highlight_form)
         self.highlight_mode_combo = configure_input(QComboBox())
         self.highlight_mode_combo.addItem("Hybrid (AI + Most Replayed)", "hybrid")
         self.highlight_mode_combo.addItem("AI Analysis", "ai")
@@ -526,29 +526,26 @@ class MainWindow(QMainWindow):
         self.hybrid_weight_spin = configure_input(self._spin(0, 100, saved_ai_weight, f"% AI / {100 - saved_ai_weight}% Replay"))
         self.hybrid_weight_spin.setToolTip("Adjust Hybrid ranking weight between AI content score and audience replay score")
         self.hybrid_weight_spin.valueChanged.connect(self._on_hybrid_weight_changed)
-        self.project_provider = configure_input(QComboBox()); self.project_provider.addItems(["gemini", "openai", "custom"])
-        self.project_provider.setCurrentText(self.settings.data["active_provider"])
-        self.project_model = configure_input(QLineEdit(self.settings.provider().get("model", "")))
-        self.project_model.editingFinished.connect(self._on_project_model_edited)
-        self.multimodal_check = QCheckBox("Optional Gemini video analysis (uploads source)")
-        self.multimodal_check.setChecked(bool(proj_defaults.get("multimodal", False)) and self.project_provider.currentText() == "gemini")
-        self.multimodal_check.setEnabled(self.project_provider.currentText() == "gemini")
-        self.multimodal_check.toggled.connect(self._persist_project_preferences)
-        self.whisper_model = configure_input(QComboBox()); self.whisper_model.addItems(MODELS); self.whisper_model.setCurrentText(self.settings.data["whisper_model"])
-        self.whisper_device = configure_input(QComboBox()); self.whisper_device.addItems(["auto", "cuda", "cpu"]); self.whisper_device.setCurrentText(self.settings.data["whisper_device"])
-        self.whisper_model.currentTextChanged.connect(self._on_project_whisper_changed)
-        self.whisper_device.currentTextChanged.connect(self._on_project_whisper_changed)
-        self.project_provider.currentTextChanged.connect(self._project_provider_changed)
-        ai_form.addRow("Highlight detection", self.highlight_mode_combo)
-        ai_form.addRow("", self.highlight_mode_note)
-        ai_form.addRow("Hybrid weighting", self.hybrid_weight_spin)
-        ai_form.addRow("Provider", self.project_provider)
-        ai_form.addRow("Model", self.project_model)
-        ai_form.addRow("Multimodal", self.multimodal_check)
-        ai_form.addRow("Whisper model", self.whisper_model)
-        ai_form.addRow("Whisper device", self.whisper_device)
+        self._highlight_form.addRow("Highlight detection", self.highlight_mode_combo)
+        self._highlight_form.addRow("", self.highlight_mode_note)
+        self._highlight_form.addRow("Hybrid weighting", self.hybrid_weight_spin)
         self._on_highlight_mode_changed()
-        form.addWidget(ai_group)
+        form.addWidget(hl_group)
+
+        # Compact, read-only configuration summary with subtle Settings shortcut
+        summary_row = QHBoxLayout()
+        summary_row.setContentsMargins(4, 0, 4, 0)
+        summary_row.setSpacing(10)
+        self.project_config_summary = QLabel("", objectName="muted")
+        self.project_config_summary.setWordWrap(True)
+        self.project_config_summary.setMinimumWidth(0)
+        self.project_config_shortcut = QPushButton("Configure in Settings…", objectName="compactButton")
+        self.project_config_shortcut.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.project_config_shortcut.clicked.connect(lambda: self.open_settings("settings.ai_providers"))
+        summary_row.addWidget(self.project_config_summary, 1)
+        summary_row.addWidget(self.project_config_shortcut, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        form.addLayout(summary_row)
+
         actions = QHBoxLayout()
         self.generate_button = QPushButton("Generate Shorts", objectName="primary")
         self.generate_button.clicked.connect(self.generate)
@@ -557,6 +554,7 @@ class MainWindow(QMainWindow):
         form.addStretch()
         scroll.setWidget(content)
         page.addWidget(scroll, 1)
+        self._refresh_project_config_summary()
         return outer
 
     def _queue_page(self) -> QWidget:
@@ -670,7 +668,7 @@ class MainWindow(QMainWindow):
     def _settings_page(self) -> QWidget:
         outer, page = self._page("AI Providers", f"Credentials are stored securely in {credential_store_name()}")
         group = self.provider_group = SectionCard("Provider connection")
-        form = configure_form_layout(QFormLayout())
+        form = self._provider_form = configure_form_layout(QFormLayout())
         group.body_layout().addLayout(form)
         self.settings_provider = configure_input(QComboBox()); self.settings_provider.addItems(["gemini", "openai", "custom"])
         self.settings_provider.setCurrentText(self.settings.data["active_provider"])
@@ -688,6 +686,14 @@ class MainWindow(QMainWindow):
         self.fallback_models_input.setPlaceholderText("Comma-separated model IDs, in retry order")
         self.auto_fallback_check = QCheckBox("Automatically try fallback models")
         self.auto_fallback_check.toggled.connect(self.fallback_models_input.setEnabled)
+        self.multimodal_check = QCheckBox("Optional Gemini video analysis (uploads source media)")
+        self.multimodal_check.setToolTip(
+            "Explicit opt-in: uploads the source video to Gemini when analyzing highlights."
+        )
+        self.multimodal_check.setChecked(
+            bool(self.settings.project_defaults().get("multimodal", False))
+            and self.settings_provider.currentText() == "gemini"
+        )
         self.settings_provider.currentTextChanged.connect(self.load_provider_form)
         form.addRow("Provider", self.settings_provider)
         form.addRow("Provider name", self.provider_name_input)
@@ -696,6 +702,7 @@ class MainWindow(QMainWindow):
         form.addRow("Model", self.model_input)
         form.addRow("Fallback models", self.fallback_models_input)
         form.addRow(self.auto_fallback_check)
+        form.addRow("Multimodal", self.multimodal_check)
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
         save = QPushButton("Save settings", objectName="primary"); save.clicked.connect(self.save_provider)
@@ -902,6 +909,7 @@ class MainWindow(QMainWindow):
                 self.performance_view.set_polling(False)
             if hasattr(self, "sidebar"):
                 self.sidebar.set_settings_open(False)
+            self._refresh_project_config_summary()
         return self.settings_dialog
 
     def show_route(self, route: str) -> None:
@@ -1023,9 +1031,15 @@ class MainWindow(QMainWindow):
         self.hybrid_weight_spin.setSuffix(f"% AI / {replay_pct}% Replay")
         self._persist_project_preferences()
 
+    def _set_hybrid_weight_visible(self, visible: bool) -> None:
+        if hasattr(self, "_highlight_form"):
+            self._highlight_form.setRowVisible(self.hybrid_weight_spin, visible)
+        self.hybrid_weight_spin.setVisible(visible)
+        self.hybrid_weight_spin.setEnabled(visible)
+
     def _on_highlight_mode_changed(self) -> None:
         mode = self.highlight_mode_combo.currentData() or "ai"
-        self.hybrid_weight_spin.setEnabled(mode == "hybrid")
+        self._set_hybrid_weight_visible(mode == "hybrid")
         if hasattr(self, "heatmap_widget"):
             self.heatmap_widget.set_mode_label(self.highlight_mode_combo.currentText())
         self._sync_highlight_mode_availability()
@@ -1042,7 +1056,7 @@ class MainWindow(QMainWindow):
                     self.highlight_mode_combo.setCurrentIndex(self.highlight_mode_combo.findData("ai"))
             self.highlight_mode_note.setText("Local video selected — using AI Analysis (YouTube heatmap unavailable).")
             self.highlight_mode_note.show()
-            self.hybrid_weight_spin.setEnabled(False)
+            self._set_hybrid_weight_visible(False)
             return
         if metadata is not None and not has_heatmap:
             if selected_mode != "ai":
@@ -1050,10 +1064,10 @@ class MainWindow(QMainWindow):
                     self.highlight_mode_combo.setCurrentIndex(self.highlight_mode_combo.findData("ai"))
             self.highlight_mode_note.setText("YouTube audience heatmap is unavailable for this video — falling back to AI Analysis.")
             self.highlight_mode_note.show()
-            self.hybrid_weight_spin.setEnabled(False)
+            self._set_hybrid_weight_visible(False)
             return
         self.highlight_mode_note.hide()
-        self.hybrid_weight_spin.setEnabled((self.highlight_mode_combo.currentData() or "ai") == "hybrid")
+        self._set_hybrid_weight_visible((self.highlight_mode_combo.currentData() or "ai") == "hybrid")
 
     @Slot(object)
     def _update_project_name(self, metadata: YouTubeMetadata | None) -> None:
@@ -1133,16 +1147,24 @@ class MainWindow(QMainWindow):
         )
         reframe_mode = str(self.reframe_combo.currentData() or "auto")
         reframe_style = str(self.reframe_style_combo.currentData() or "natural")
-        provider_name = self.project_provider.currentText()
-        resolved_cfg = self.settings.resolve_provider_config(provider_name, model_override=self.project_model.text().strip())
+        provider_name = str(self.settings.data.get("active_provider") or "gemini")
+        resolved_cfg = self.settings.resolve_provider_config(provider_name)
         if resolved_cfg["api_key"] and not resolved_cfg["model"]:
-            QMessageBox.warning(
-                self, "AI model required",
-                f"No model ID is selected for the '{provider_name}' provider.\n\n"
-                "Open AI Provider Settings, select or type a model ID, and click Save settings.",
-            )
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("AI model required")
+            box.setText(f"No model ID is selected for the '{provider_name}' provider.")
+            box.setInformativeText("Open Settings → AI Providers to select or enter a model ID before generating.")
+            open_btn = box.addButton("Open Settings", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is open_btn:
+                self.open_settings("settings.ai_providers")
             return
         self.settings.flush()
+        whisper_model = str(self.settings.data.get("whisper_model") or "small")
+        whisper_device = str(self.settings.data.get("whisper_device") or "auto")
+        multimodal_enabled = bool(self.settings.project_defaults().get("multimodal", False)) and provider_name == "gemini"
         caption_sync_mode, caption_offset_ms = self.settings.caption_timing()
         caption_y_ratio, caption_avoid_faces, _, _ = self.settings.caption_positioning()
         options = ProjectOptions(
@@ -1155,9 +1177,9 @@ class MainWindow(QMainWindow):
             caption_sync_mode=caption_sync_mode, caption_offset_ms=caption_offset_ms,
             caption_y_ratio=caption_y_ratio, caption_avoid_faces=caption_avoid_faces,
             provider=provider_name, model=resolved_cfg["model"],
-            multimodal=self.multimodal_check.isChecked(),
-            cache_enabled=self.cache.isChecked(), whisper_model=self.whisper_model.currentText(),
-            whisper_device=self.whisper_device.currentText(), language=self.settings.speech().language or None,
+            multimodal=multimodal_enabled,
+            cache_enabled=self.cache.isChecked(), whisper_model=whisper_model,
+            whisper_device=whisper_device, language=self.settings.speech().language or None,
             output_dir=self.settings.data.get("output_dir", ""),
             project_name=auto_project_name,
             youtube_metadata=asdict(metadata) if metadata else None,
@@ -1931,27 +1953,20 @@ class MainWindow(QMainWindow):
         self.settings.data["caption_template"] = name
         self.settings.save_debounced()
 
-    def _on_project_whisper_changed(self) -> None:
-        if self._hydrating_ui:
+    def _refresh_project_config_summary(self) -> None:
+        if not hasattr(self, "project_config_summary"):
             return
-        self.settings.data["whisper_model"] = self.whisper_model.currentText()
-        self.settings.data["whisper_device"] = self.whisper_device.currentText()
-        self.settings.save_debounced()
-
-    def _on_project_model_edited(self) -> None:
-        if self._hydrating_ui:
-            return
-        model = self.project_model.text().strip()
-        if not model:
-            return
-        provider = self.project_provider.currentText()
-        self.settings.set_provider_model(provider, model, persist=False)
-        self.settings.save_debounced()
-        if hasattr(self, "settings_provider") and self.settings_provider.currentText() == provider:
-            with QSignalBlocker(self.model_input):
-                if self.model_input.findText(model) < 0:
-                    self.model_input.insertItem(0, model)
-                self.model_input.setEditText(model)
+        provider_key = str(self.settings.data.get("active_provider") or "gemini")
+        provider_cfg = self.settings.provider(provider_key)
+        provider_label = str(provider_cfg.get("display_name") or provider_key).strip() or provider_key.title()
+        model_name = str(provider_cfg.get("model") or "").strip()
+        ai_part = f"{provider_label} ({model_name})" if model_name else provider_label
+        w_model = str(self.settings.data.get("whisper_model") or "small").replace("-", " ").title()
+        w_dev_raw = str(self.settings.data.get("whisper_device") or "auto").lower()
+        w_dev = "CUDA" if w_dev_raw == "cuda" else ("CPU" if w_dev_raw == "cpu" else "Auto")
+        self.project_config_summary.setText(
+            f"AI: {ai_part}  ·  Transcription: {w_model} · {w_dev}"
+        )
 
     def _persist_project_preferences(self) -> None:
         if self._hydrating_ui:
@@ -1970,20 +1985,8 @@ class MainWindow(QMainWindow):
             "cache_enabled": bool(self.cache.isChecked()),
             "highlight_mode": str(self.highlight_mode_combo.currentData() or "ai"),
             "ai_weight_pct": int(self.hybrid_weight_spin.value()),
-            "multimodal": bool(self.multimodal_check.isChecked()),
             "use_youtube_subtitles": bool(self.use_yt_subtitles_check.isChecked()),
         }, debounced=True)
-
-    def _project_provider_changed(self, name: str) -> None:
-        with QSignalBlocker(self.project_model):
-            self.project_model.setText(self.settings.provider(name).get("model", ""))
-        self.multimodal_check.setEnabled(name == "gemini")
-        if name != "gemini":
-            with QSignalBlocker(self.multimodal_check):
-                self.multimodal_check.setChecked(False)
-        if not self._hydrating_ui:
-            self.settings.data["active_provider"] = name
-            self.settings.save_debounced()
 
     def _aspect_changed(self, ratio: str) -> None:
         recommended = {"9:16": "1080x1920", "1:1": "1080x1080", "4:5": "1080x1350", "16:9": "1920x1080"}
@@ -2026,6 +2029,15 @@ class MainWindow(QMainWindow):
             with QSignalBlocker(self.auto_fallback_check):
                 self.auto_fallback_check.setChecked(enabled)
             self.fallback_models_input.setEnabled(enabled)
+            if hasattr(self, "multimodal_check"):
+                supports_multimodal = (name == "gemini")
+                if hasattr(self, "_provider_form"):
+                    self._provider_form.setRowVisible(self.multimodal_check, supports_multimodal)
+                self.multimodal_check.setVisible(supports_multimodal)
+                with QSignalBlocker(self.multimodal_check):
+                    self.multimodal_check.setChecked(
+                        supports_multimodal and bool(self.settings.project_defaults().get("multimodal", False))
+                    )
         finally:
             self._loading_provider_form = False
 
@@ -2037,9 +2049,7 @@ class MainWindow(QMainWindow):
         if not model:
             return
         self.settings.set_provider_model(name, model, persist=True)
-        if self.project_provider.currentText() == name:
-            with QSignalBlocker(self.project_model):
-                self.project_model.setText(model)
+        self._refresh_project_config_summary()
 
     def _fallback_models(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys(
@@ -2063,13 +2073,14 @@ class MainWindow(QMainWindow):
         )
         try:
             self.settings.set_api_key(name, self.api_key_input.text().strip())
+            if hasattr(self, "multimodal_check"):
+                mm = bool(self.multimodal_check.isChecked()) if name == "gemini" else False
+                self.settings.update_project_defaults({"multimodal": mm}, debounced=False)
             self.settings.save()
         except Exception as error:
             QMessageBox.critical(self, "Credential error", redact(str(error), self.api_key_input.text()))
             return
-        with QSignalBlocker(self.project_provider):
-            self.project_provider.setCurrentText(name)
-        self._project_provider_changed(name)
+        self._refresh_project_config_summary()
         if model:
             self.connection_status.setText(f"Settings saved securely ({name} • {model}).")
         else:
@@ -2123,9 +2134,7 @@ class MainWindow(QMainWindow):
             self._populate_model_combo(selected, values)
             if selected:
                 self.settings.set_provider_model(target_provider, selected, persist=True)
-                if self.project_provider.currentText() == target_provider:
-                    with QSignalBlocker(self.project_model):
-                        self.project_model.setText(selected)
+                self._refresh_project_config_summary()
                 self.connection_status.setText(f"Loaded {len(values)} models (selected: {selected}).")
             else:
                 self.connection_status.setText(f"Loaded {len(values)} models.")
@@ -2140,8 +2149,7 @@ class MainWindow(QMainWindow):
         return outer
 
     def _sync_speech_defaults(self) -> None:
-        self.whisper_model.setCurrentText(self.settings.data["whisper_model"])
-        self.whisper_device.setCurrentText(self.settings.data["whisper_device"])
+        self._refresh_project_config_summary()
 
     def _start_speech_task(self, function: Callable[[], object], done: Callable[[object], None]) -> bool:
         if self.worker_thread or self.utility_threads:
@@ -2257,8 +2265,6 @@ class MainWindow(QMainWindow):
         try:
             self.settings_provider.setCurrentText(self.settings.data["active_provider"])
             self.load_provider_form(self.settings_provider.currentText())
-            self.project_provider.setCurrentText(self.settings.data["active_provider"])
-            self.project_model.setText(self.settings.provider().get("model", ""))
             self.output_input.setText(self.settings.data.get("output_dir", ""))
             self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
             if hasattr(self, "general_cache_check"):

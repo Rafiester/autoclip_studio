@@ -137,17 +137,18 @@ def test_custom_provider_survives_multiple_restarts_and_single_save_load(tmp_pat
             t.wait(3000)
         app.processEvents()
 
-        # Model auto-selected, persisted, AND synced to New Project without a second Save!
+        # Model auto-selected, persisted, AND reflected in Project summary without a second Save!
         assert win1.model_input.currentText() == "deepseek-v4-fast"
-        assert win1.project_model.text() == "deepseek-v4-fast"
+        assert "deepseek-v4-fast" in win1.project_config_summary.text()
 
-        # User selects second model and updates New Project preferences
+        # User selects second model and updates Project preferences
         win1.model_input.setCurrentIndex(1)
         win1._on_settings_model_committed()
-        assert win1.project_model.text() == "qwen-3-max"
+        assert "qwen-3-max" in win1.project_config_summary.text()
 
         win1.reframe_combo.setCurrentIndex(win1.reframe_combo.findData("split_screen"))
         win1.clip_count.setValue(5)
+        win1.highlight_mode_combo.setCurrentIndex(win1.highlight_mode_combo.findData("hybrid"))
         win1.hybrid_weight_spin.setValue(75)
         win1.resize(1340, 860)
     finally:
@@ -163,9 +164,8 @@ def test_custom_provider_survives_multiple_restarts_and_single_save_load(tmp_pat
     for _relaunch in range(2):
         win = MainWindow()
         try:
-            assert win.project_provider.currentText() == "custom"
-            assert win.project_model.text() == "qwen-3-max"
             assert win.settings_provider.currentText() == "custom"
+            assert "qwen-3-max" in win.project_config_summary.text()
             assert win.provider_name_input.text() == "AppVerse AI"
             assert win.base_url_input.text() == "https://ai.example.test/v1"
             assert win.api_key_input.text() == "sk-custom-live-secret-999999999999"

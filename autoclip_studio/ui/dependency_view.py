@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
-    QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..dependencies import (
@@ -21,7 +21,7 @@ from ..dependencies import (
 from ..paths import APP_ROOT, LOG_DIR
 from ..speech_engine import SpeechSettings
 from ..worker import FunctionThread
-from .style import configure_input
+from .style import FlowLayout, configure_input
 
 
 class _LogViewerDialog(QDialog):
@@ -76,15 +76,12 @@ class DependencyManagerView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(14)
 
-        # Toolbar card
+        # Toolbar card (wrapping action flow prevents horizontal clipping on compact modal widths)
         bar = QFrame(objectName="card")
         bar_layout = QVBoxLayout(bar)
         bar_layout.setContentsMargins(16, 12, 16, 12)
         bar_layout.setSpacing(8)
-        primary_row = QHBoxLayout()
-        primary_row.setSpacing(8)
-        secondary_row = QHBoxLayout()
-        secondary_row.setSpacing(8)
+        actions_flow = FlowLayout(spacing=8)
 
         self.repair_btn = QPushButton("Repair Missing Components", objectName="primary")
         self.repair_btn.clicked.connect(self.repair_missing)
@@ -97,29 +94,31 @@ class DependencyManagerView(QWidget):
         self.logs_btn = QPushButton("View Install Logs")
         self.logs_btn.clicked.connect(lambda: _LogViewerDialog(self).exec())
 
-        for btn in (self.repair_btn, self.check_btn, self.update_btn):
-            primary_row.addWidget(btn)
-        primary_row.addStretch()
+        for btn in (self.repair_btn, self.check_btn, self.update_btn, self.open_folder_btn, self.logs_btn):
+            actions_flow.addWidget(btn)
 
         self.pm_badge = QLabel("", objectName="muted")
-        for btn in (self.open_folder_btn, self.logs_btn):
-            secondary_row.addWidget(btn)
-        secondary_row.addStretch()
-        secondary_row.addWidget(self.pm_badge)
+        self.pm_badge.setWordWrap(True)
+        self.pm_badge.setMinimumWidth(0)
+        self.pm_badge.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
-        bar_layout.addLayout(primary_row)
-        bar_layout.addLayout(secondary_row)
+        bar_layout.addLayout(actions_flow)
+        bar_layout.addWidget(self.pm_badge)
         root.addWidget(bar)
 
         self.status_label = QLabel("Ready", objectName="muted")
         self.status_label.setWordWrap(True)
+        self.status_label.setMinimumWidth(0)
+        self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         root.addWidget(self.status_label)
 
-        # Components list inside scroll area
+        # Components list inside scroll area (horizontal scrollbar disabled; cards wrap cleanly)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list_host = QWidget()
+        self._list_host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         self._list_layout = QVBoxLayout(self._list_host)
         self._list_layout.setContentsMargins(0, 0, 4, 0)
         self._list_layout.setSpacing(8)
@@ -131,21 +130,27 @@ class DependencyManagerView(QWidget):
         ml = QVBoxLayout(models_card)
         ml.setContentsMargins(16, 14, 16, 14)
         ml.setSpacing(10)
-        ml.addWidget(QLabel("Whisper Transcription Models (Optional — Local STT)", objectName="sectionTitle"))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.model_combo = configure_input(QComboBox(), min_contents_length=24)
+        models_title = QLabel("Whisper Transcription Models (Optional — Local STT)", objectName="sectionTitle")
+        models_title.setWordWrap(True)
+        models_title.setMinimumWidth(0)
+        ml.addWidget(models_title)
+        self.model_combo = configure_input(QComboBox(), min_contents_length=12)
         self.model_combo.currentIndexChanged.connect(self._update_model_buttons)
+        ml.addWidget(self.model_combo)
+        model_btns = QHBoxLayout()
+        model_btns.setSpacing(8)
         self.download_model_btn = QPushButton("Download Model", objectName="primary")
         self.download_model_btn.clicked.connect(self.download_selected_model)
         self.remove_model_btn = QPushButton("Remove Unused Model", objectName="danger")
         self.remove_model_btn.clicked.connect(self.remove_selected_model)
-        row.addWidget(self.model_combo, 1)
-        row.addWidget(self.download_model_btn)
-        row.addWidget(self.remove_model_btn)
-        ml.addLayout(row)
+        model_btns.addWidget(self.download_model_btn)
+        model_btns.addWidget(self.remove_model_btn)
+        model_btns.addStretch(1)
+        ml.addLayout(model_btns)
         self.model_detail = QLabel("", objectName="muted")
         self.model_detail.setWordWrap(True)
+        self.model_detail.setMinimumWidth(0)
+        self.model_detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         ml.addWidget(self.model_detail)
         root.addWidget(models_card)
 
@@ -377,6 +382,7 @@ class DependencyManagerView(QWidget):
                 title.setStyleSheet("font-weight: 600;")
                 title.setWordWrap(True)
                 title.setMinimumWidth(0)
+                title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                 title.setToolTip(st.resolved_path or st.spec.install_path)
 
                 meta_parts = [
@@ -391,18 +397,22 @@ class DependencyManagerView(QWidget):
                 sub = QLabel("  •  ".join(meta_parts), objectName="muted")
                 sub.setWordWrap(True)
                 sub.setMinimumWidth(0)
+                sub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
                 detail_text = st.detail + (f"\nError: {st.error_detail}" if st.error_detail else "")
                 detail = QLabel(detail_text, objectName="muted")
                 detail.setWordWrap(True)
                 detail.setMinimumWidth(0)
+                detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                 left.addWidget(title)
                 left.addWidget(sub)
                 left.addWidget(detail)
 
-                right = QHBoxLayout()
-                right.setSpacing(8)
+                right = QVBoxLayout()
+                right.setSpacing(6)
+                right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 badge = QLabel(st.state, objectName="statusChip")
+                badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                 if st.state in {"Ready", "Reused existing"}:
                     badge.setProperty("tone", "success")
                 elif st.state in {"Missing", "Corrupted"}:
@@ -411,24 +421,27 @@ class DependencyManagerView(QWidget):
                     badge.setProperty("tone", "")
                 if st.update_available:
                     badge.setText(f"{st.state} · Update")
-                right.addWidget(badge, alignment=Qt.AlignmentFlag.AlignVCenter)
+                right.addWidget(badge, alignment=Qt.AlignmentFlag.AlignRight)
 
                 if st.spec.id == "yt_dlp":
                     btn_label = "Update yt-dlp" if st.update_available else "Reinstall / Update"
                     act = QPushButton(btn_label, objectName="primary" if st.update_available else "")
+                    act.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                     act.clicked.connect(self.update_yt_dlp_async)
                     self._action_buttons.append(act)
-                    right.addWidget(act, alignment=Qt.AlignmentFlag.AlignVCenter)
+                    right.addWidget(act, alignment=Qt.AlignmentFlag.AlignRight)
                 elif st.can_install and st.spec.id == "yunet_asd_model":
                     act = QPushButton("Install (227 KB)")
+                    act.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                     act.clicked.connect(lambda _c=False, cid=st.spec.id: self._run_component_action(cid, "Installing YuNet ASD model"))
                     self._action_buttons.append(act)
-                    right.addWidget(act, alignment=Qt.AlignmentFlag.AlignVCenter)
+                    right.addWidget(act, alignment=Qt.AlignmentFlag.AlignRight)
                 elif st.can_repair:
                     act = QPushButton("Repair", objectName="primary")
+                    act.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                     act.clicked.connect(lambda _c=False, cid=st.spec.id, nm=st.spec.name: self._run_component_action(cid, f"Repairing {nm}"))
                     self._action_buttons.append(act)
-                    right.addWidget(act, alignment=Qt.AlignmentFlag.AlignVCenter)
+                    right.addWidget(act, alignment=Qt.AlignmentFlag.AlignRight)
 
                 lay.addLayout(left, 1)
                 lay.addLayout(right)

@@ -1,11 +1,24 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Settings Modal UI Redesign Complete
+**Current Phase:** Settings Modal Polish & Project UI Simplification Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Settings Modal Polish & Project UI Simplification:** (Pre-modification checkpoint: `150bde2`)
+  - **Frameless Settings Modal & Single Close Control ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
+    - Converted `SettingsDialog` to a frameless modal (`Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint`, `WA_TranslucentBackground`) wrapped in `QFrame#settingsModalShell` with rounded corners, border, and `QGraphicsDropShadowEffect`, eliminating duplicate OS title bar controls and keeping a single header `X` close button (`close_icon_btn`), header dragging (`startSystemMove` with delta fallback), parent-centered `showEvent`, and `Escape` close support.
+  - **Responsive Settings & Dependency Overflow Fixes ([`autoclip_studio/ui/style.py`](autoclip_studio/ui/style.py), [`autoclip_studio/ui/dependency_view.py`](autoclip_studio/ui/dependency_view.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py)):**
+    - Added responsive wrapping `FlowLayout` in `style.py` and applied it to `DependencyManagerView` action buttons, disabled horizontal scrollbar (`ScrollBarAlwaysOff`), enabled `wordWrap` + `QSizePolicy.Policy.Ignored` horizontal policy on status/detail labels and component cards, and stacked card badges/actions vertically.
+  - **Project Page Simplification & Settings Consolidation ([`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`tests/test_persistent_settings.py`](tests/test_persistent_settings.py), [`tests/test_transcription_engines.py`](tests/test_transcription_engines.py)):**
+    - Removed AI Provider, AI Model, Multimodal Analysis, Whisper Model, and Whisper Device from the Project page, renamed the card to **`Highlight Detection`** (showing `Hybrid weighting` only when `Hybrid` mode is selected), and added a compact read-only `project_config_summary` + `Configure in Settings…` shortcut.
+    - Moved `multimodal_check` into Settings > `AI Providers` (visible/saved only for `gemini`) and updated `MainWindow.generate()` to inherit active AI provider, model, multimodal, Whisper model, and Whisper device from `self.settings`.
+  - **Lightweight UI & Persistence Verification:**
+    - Targeted pytest suite (`tests/test_floating_sidebar_navigation.py`, `tests/test_ui_theme.py`, `tests/test_theme_system.py`, `tests/test_persistent_settings.py`, `tests/test_transcription_engines.py`): **21 passed** (after final code edit).
+    - `verify_modal_polish_and_project.py`: **`VERIFY_OK`** (verified frameless `SettingsDialog`, `Escape` close, zero horizontal overflow in `DependencyManagerView` in Dark & Light, `Highlight Detection` conditional `hybrid_weight_spin`, `multimodal_check` visibility for `gemini` vs `openai`, `generate()` inheriting Settings snapshot, and visual inspection of Dark & Light screenshots).
+    - Native Windows Qt (`windows` QPA) frameless modal launch & close check: **`NATIVE_WINDOWS_QPA_OK`**. Note: macOS Cocoa frameless runtime was not tested in this Windows environment.
+
 - **Settings Modal UI Redesign:** (Pre-modification checkpoint: `0454e03`)
   - **Dedicated Master-Detail Modal ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
     - Implemented `SettingsDialog` (`QDialog`, `1000 × 700` initial size clamped to available screen space) with a fixed header + close button, left category navigation rail (`_SettingsCategoryButton` with Lucide line icons and soft red accent highlight for `General`, `Appearance`, `AI Providers`, `Transcription`, `Performance`, `Dependencies`), independently scrollable right detail stack, and a pinned footer (`Close` + `Save Changes` shown on explicit-save categories, with accurate immediate-apply messaging on `Appearance` and `Dependencies`).
