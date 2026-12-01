@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -227,12 +227,6 @@ class FloatingSidebar(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.setFixedWidth(self.COLLAPSED_WIDTH if self._collapsed else self.EXPANDED_WIDTH)
 
-        # Subtle floating elevation shadow (lightweight, non-animated)
-        self._shadow = QGraphicsDropShadowEffect(self)
-        self._shadow.setBlurRadius(18)
-        self._shadow.setOffset(0, 3)
-        self.setGraphicsEffect(self._shadow)
-
         self._root = QVBoxLayout(self)
         self._root.setContentsMargins(12, 14, 12, 14)
         self._root.setSpacing(8)
@@ -418,8 +412,6 @@ class FloatingSidebar(QFrame):
     def apply_theme(self, resolved: str = "") -> None:
         self._resolved_theme = resolved or theme_manager().resolved
         t = theme_manager().tokens
-        shadow_alpha = 20 if self._resolved_theme == "light" else 48
-        self._shadow.setColor(QColor(15, 23, 42, shadow_alpha))
         self.collapse_btn.setIcon(lucide_icon("chevron-left", t["text_secondary"], 14))
         self.expand_btn.setIcon(lucide_icon("chevron-right", t["text_secondary"], 14))
         self._apply_brand_pixmap(self._resolved_theme)

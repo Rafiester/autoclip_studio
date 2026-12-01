@@ -3,10 +3,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QFontInfo
+from PySide6.QtWidgets import QApplication, QLabel
 
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.database import Database
+from autoclip_studio.ui.icons import lucide_icon
 from autoclip_studio.ui.theme import (
     DARK_TOKENS, LIGHT_TOKENS, SectionCard, build_theme_stylesheet, load_bundled_fonts, theme_manager,
 )
@@ -44,10 +47,25 @@ def test_theme_tokens_and_stylesheets_cover_light_and_dark() -> None:
 
     dark_qss = build_theme_stylesheet("dark")
     light_qss = build_theme_stylesheet("light")
-    assert "Poppins" in dark_qss and "Poppins" in light_qss
     assert "#101116" in dark_qss and "#F1F3F6" in light_qss
     assert "chevron-up-dark.svg" in dark_qss and "chevron-up-light.svg" in light_qss
     assert "check-white.svg" in dark_qss and "check-white.svg" in light_qss
+
+
+def test_native_font_roles_and_fractional_icon_pixels():
+    _app()
+    for theme in ("light", "dark"):
+        theme_manager().apply(theme)
+        for name, style, size in (("pageTitle", "SemiBold", 26), ("cardTitle", "SemiBold", 15), ("muted", "Regular", 12)):
+            label = QLabel("AutoClip", objectName=name)
+            label.ensurePolished()
+            font = QFontInfo(label.font())
+            assert (font.family(), font.styleName(), font.pixelSize()) == ("Poppins", style, size)
+    icon = lucide_icon("settings")
+    for ratio in (1., 1.25, 1.5625, 2.25):
+        pixmap = icon.pixmap(QSize(16, 16), ratio)
+        assert pixmap.devicePixelRatio() == ratio
+        assert pixmap.size() == QSize(round(ratio * 16), round(ratio * 16))
 
 
 def test_theme_manager_live_switching_and_persistence(tmp_path: Path, monkeypatch) -> None:

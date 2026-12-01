@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
     QFrame,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -156,10 +155,6 @@ class SettingsDialog(QDialog):
         root_wrap.setSpacing(0)
 
         self.shell = QFrame(objectName="settingsModalShell")
-        self._shadow = QGraphicsDropShadowEffect(self.shell)
-        self._shadow.setBlurRadius(24)
-        self._shadow.setOffset(0, 6)
-        self.shell.setGraphicsEffect(self._shadow)
         root_wrap.addWidget(self.shell)
 
         outer = QVBoxLayout(self.shell)
@@ -373,9 +368,6 @@ class SettingsDialog(QDialog):
 
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
-        resolved = theme_manager().resolved
-        if hasattr(self, "_shadow"):
-            self._shadow.setColor(QColor(8, 10, 16, 48 if resolved == "light" else 130))
         self.close_icon_btn.setIcon(lucide_icon("x", t["text_secondary"], 16))
         for btn in self._buttons_by_key.values():
             btn.update()

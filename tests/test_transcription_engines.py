@@ -123,7 +123,8 @@ def test_speech_settings_and_progress_ui(monkeypatch, tmp_path):
     window.speech_settings.save()
     assert settings.speech().language == "id"
     assert settings.data["whisper_model"] == "large-v3-turbo"
-    assert "Large V3 Turbo" in window.project_config_summary.text() or "large-v3-turbo" in window.project_config_summary.text()
+    assert "Large V3 Turbo" in window.project_readiness.toolTip()
+    assert "large-v3-turbo" not in window.project_readiness.toolTip()
     window.show_page(window.PAGE_QUEUE)
     window.on_progress(12, "Transcribing")
     window.on_speech_progress(SpeechProgress("Loading model", "Python", "small", "cpu", "int8", 1, duration=80))
@@ -140,5 +141,9 @@ def test_speech_settings_and_progress_ui(monkeypatch, tmp_path):
     assert window.pipeline.manager.cancel_event.is_set()
     assert "Cancelling" in window.speech_progress.stage.text()
     window.worker = None
+    probe = window.speech_settings._probe_thread
+    if probe is not None:
+        assert probe.wait(45_000)
+        app.processEvents()
     window.close()
     app.processEvents()

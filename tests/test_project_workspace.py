@@ -5,8 +5,8 @@ from threading import Event
 from time import monotonic
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout
 
@@ -52,6 +52,9 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
             window.project_scroll.verticalScrollBar().setValue(window.project_scroll.verticalScrollBar().maximum())
             app.processEvents()
             assert window.project_footer.pos() == footer_position and window.generate_button.isVisible()
+            assert window.project_config_shortcut.parentWidget() is window.project_footer
+            assert bool(window.project_config_shortcut.text()) == (width > 760)
+            assert len({button.height() for button, *_ in window.project_formats.cards.values()}) == 1
 
         window.project_advanced_toggle.click()
         assert window.project_advanced_body.isVisible()
@@ -66,9 +69,11 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
         source.touch()
         window.local_source_input.setText(str(source))
         assert window.project_composition.image.isNull()
+        composition_height = window.project_composition.height()
         for resolution, (button, *_) in window.project_formats.cards.items():
             button.click()
             assert window.project_composition.resolution == tuple(map(int, resolution.split("x")))
+            assert window.project_composition.height() == composition_height
         window.project_formats.cards["1080x1350"][0].click()
         window.reframe_combo.setCurrentIndex(window.reframe_combo.findData("off"))
         assert not window.reframe_style_combo.isVisible()
@@ -162,9 +167,18 @@ def test_replay_hover_uses_real_intervals_and_peak_selection(app):
     view.show()
     app.processEvents()
     graph = view.graph
-    QTest.mouseMove(graph, graph._position(47, .5).toPoint())
+
+    def hover_at(seconds):
+        point = graph._position(seconds, .5).toPoint()
+        event = QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(point), QPointF(graph.mapToGlobal(point)),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(graph, event)
+
+    hover_at(47)
     assert "00:35–01:00" in graph.toolTip() and "100%" in graph.toolTip()
-    QTest.mouseMove(graph, graph._position(20, .5).toPoint())
+    hover_at(20)
     assert not graph.toolTip()
     QTest.keyClick(graph, Qt.Key.Key_Right)
     assert "Selected peak" in view.selection_label.text()
@@ -229,6 +243,34 @@ def test_async_replay_preserves_the_visible_clip_settings_offset(app, monkeypatc
         window.set_source_tab(1)
         window.min_duration.setValue(15)
         assert window.heatmap_widget.isHidden()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_narrow_clips_and_templates_offer_both_native_panes(app, monkeypatch, tmp_path):
+    monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: SettingsStore(tmp_path / "settings.json"))
+    monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "queue.db"))
+    window = MainWindow()
+    window.resize(760, 680)
+    window.show()
+    try:
+        for page, panes in ((window.PAGE_CLIPS, window.clip_panes),
+                            (window.PAGE_TEMPLATES, window.caption_library.panes)):
+            window.show_page(page)
+            app.processEvents()
+            left, right = panes.panes
+            assert panes.selector.isVisible()
+            assert left.isVisible() and not right.isVisible()
+            panes.group.button(1).click()
+            app.processEvents()
+            assert right.isVisible() and not left.isVisible()
+            assert right.width() <= panes.width()
+            window.resize(1340, 820)
+            app.processEvents()
+            assert not panes.selector.isVisible()
+            assert left.isVisible() and right.isVisible()
+            window.resize(760, 680)
     finally:
         window.close()
         app.processEvents()

@@ -24,12 +24,12 @@ from ..download_state import (
     format_preserved_bytes,
 )
 from ..media import is_youtube_url
-from .components import make_button, sync_button_icon
+from .components import EmptyState, make_button, sync_button_icon
 from .download_view import DownloadView
 from .icons import lucide_icon
 from .log_view import LogView
 from .speech_view import SpeechProgressView
-from .style import protect_from_wheel
+from .style import FlowLayout, protect_from_wheel
 from .theme import theme_manager
 
 QUEUE_STATUS_META: dict[str, tuple[str, str, str, str]] = {
@@ -1549,9 +1549,8 @@ class JobQueuePanel(QFrame):
         root.addLayout(header)
 
         # Filter tabs row
-        tabs_row = QHBoxLayout()
+        tabs_row = FlowLayout(spacing=4)
         tabs_row.setContentsMargins(0, 0, 0, 0)
-        tabs_row.setSpacing(4)
         self._tab_group = QButtonGroup(self)
         self._tab_group.setExclusive(True)
         for key, label in (
@@ -1570,7 +1569,6 @@ class JobQueuePanel(QFrame):
             btn.clicked.connect(lambda _checked, k=key: self._set_filter(k))
             self._tab_group.addButton(btn)
             tabs_row.addWidget(btn)
-        tabs_row.addStretch()
         root.addLayout(tabs_row)
 
         # Search + Sort toolbar
@@ -1722,10 +1720,12 @@ class JobQueuePanel(QFrame):
             self._selected_id = None
 
         if not visible:
-            empty = QLabel("No jobs match the current filter.")
-            empty.setObjectName("muted")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet("padding: 20px 10px;")
+            filtering = bool(self._projects)
+            empty = EmptyState(
+                "search" if filtering else "list-video",
+                "No jobs match this filter" if filtering else "No jobs yet",
+                "Change the filter or clear the search." if filtering else "Submitted jobs will appear here.",
+            )
             self.list_layout.addWidget(empty)
             self.list_layout.addStretch()
             self.selection_changed.emit()

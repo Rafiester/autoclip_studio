@@ -140,14 +140,14 @@ def test_custom_provider_survives_multiple_restarts_and_single_save_load(tmp_pat
         # Model auto-selected and persisted. Project shows readiness without model IDs.
         win1._select_highlight_mode("ai")
         assert win1.model_input.currentText() == "deepseek-v4-fast"
-        assert "AI provider configured" in win1.project_config_summary.text()
-        assert "deepseek-v4-fast" not in win1.project_config_summary.text()
+        assert "AI provider configured" in win1.project_readiness.toolTip()
+        assert "deepseek-v4-fast" not in win1.project_readiness.toolTip()
 
         # User selects second model and updates Project preferences
         win1.model_input.setCurrentIndex(1)
         win1._on_settings_model_committed()
         assert win1.settings.provider("custom")["model"] == "qwen-3-max"
-        assert "qwen-3-max" not in win1.project_config_summary.text()
+        assert "qwen-3-max" not in win1.project_readiness.toolTip()
 
         win1.reframe_combo.setCurrentIndex(win1.reframe_combo.findData("split_screen"))
         win1.clip_count.setValue(5)
@@ -168,8 +168,8 @@ def test_custom_provider_survives_multiple_restarts_and_single_save_load(tmp_pat
         win = MainWindow()
         try:
             assert win.settings_provider.currentText() == "custom"
-            assert "AI provider configured" in win.project_config_summary.text()
-            assert "qwen-3-max" not in win.project_config_summary.text()
+            assert "AI provider configured" in win.project_readiness.toolTip()
+            assert "qwen-3-max" not in win.project_readiness.toolTip()
             assert win.provider_name_input.text() == "AppVerse AI"
             assert win.base_url_input.text() == "https://ai.example.test/v1"
             assert win.api_key_input.text() == "sk-custom-live-secret-999999999999"

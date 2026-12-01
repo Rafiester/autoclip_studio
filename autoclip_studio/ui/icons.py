@@ -3,23 +3,58 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap
 
 
 @lru_cache(maxsize=256)
 def lucide_icon(name: str, color: str = "#F5F5F7", size: int = 16) -> QIcon:
-    """Render a Lucide-style vector icon on a transparent QPixmap at high-DPI."""
-    dpr = 2.0
-    px = int(round(size * dpr))
-    pixmap = QPixmap(px, px)
+    return QIcon(_LucideEngine(name, color, size))
+
+
+class _LucideEngine(QIconEngine):
+    def __init__(self, name: str, color: str, size: int) -> None:
+        super().__init__()
+        self.name, self.color, self.size = name, color, size
+
+    def clone(self):
+        return _LucideEngine(self.name, self.color, self.size)
+
+    def availableSizes(self, mode=QIcon.Mode.Normal, state=QIcon.State.Off):
+        return [QSize(self.size, self.size)]
+
+    def paint(self, painter, rect, mode, state):
+        painter.save()
+        edge = min(rect.width(), rect.height())
+        painter.translate(rect.x() + (rect.width() - edge) / 2, rect.y() + (rect.height() - edge) / 2)
+        painter.scale(edge / 24, edge / 24)
+        color = QColor(self.color)
+        if mode == QIcon.Mode.Disabled:
+            color.setAlphaF(color.alphaF() * .5)
+        _draw_lucide(painter, self.name, color)
+        painter.restore()
+
+    def pixmap(self, size, mode, state):
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def scaledPixmap(self, size, mode, state, scale):
+        return _icon_pixmap(self.name, self.color, size.width(), size.height(), mode, scale)
+
+
+@lru_cache(maxsize=512)
+def _icon_pixmap(name, color, width, height, mode, scale):
+    pixmap = QPixmap(QSize(width, height) * scale)
     pixmap.fill(Qt.GlobalColor.transparent)
-
     painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.scale(px / 24.0, px / 24.0)
+    _LucideEngine(name, color, min(width, height)).paint(painter, pixmap.rect(), mode, QIcon.State.Off)
+    painter.end()
+    pixmap.setDevicePixelRatio(scale)
+    return pixmap
 
-    pen = QPen(QColor(color), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+
+def _draw_lucide(painter: QPainter, name: str, color: QColor) -> None:
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
 
@@ -376,7 +411,3 @@ def lucide_icon(name: str, color: str = "#F5F5F7", size: int = 16) -> QIcon:
         p.moveTo(6, 2); p.lineTo(6, 16); p.lineTo(20, 16)
         p.moveTo(2, 6); p.lineTo(16, 6); p.lineTo(16, 20)
         painter.drawPath(p)
-
-    painter.end()
-    pixmap.setDevicePixelRatio(dpr)
-    return QIcon(pixmap)

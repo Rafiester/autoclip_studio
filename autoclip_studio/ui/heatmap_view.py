@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from bisect import bisect_right
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolTip, QVBoxLayout, QWidget
 
 from ..heatmap import HeatmapPoint, HighlightRegion, format_clock, parse_heatmap, summarize_heatmap
 from .components import StatusBadge
@@ -44,7 +44,16 @@ class _HeatmapGraph(QWidget):
         return bool(self._points)
 
     def _plot(self) -> QRectF:
-        return QRectF(self.rect()).adjusted(29, 12, -28, -28)
+        return QRectF(self.rect()).adjusted(34, 12, -34, -28)
+
+    def event(self, event) -> bool:
+        if event.type() == QEvent.Type.ToolTip and self.toolTip():
+            anchor = event.pos()
+            if self._hover_idx >= 0:
+                anchor = self._position(self._points[self._hover_idx].midpoint, 0).toPoint()
+            QToolTip.showText(self.mapToGlobal(QPoint(anchor.x() + 8, anchor.y() + 8)), self.toolTip(), self, self.rect())
+            return True
+        return super().event(event)
 
     def _position(self, time: float, intensity: float) -> QPointF:
         rect = self._plot()
@@ -159,11 +168,11 @@ class _HeatmapGraph(QWidget):
             painter.drawLine(QPointF(center.x(), rect.top()), QPointF(center.x(), rect.bottom()))
         painter.setPen(text)
         font = painter.font()
-        font.setPixelSize(11)
+        font.setPixelSize(12)
         painter.setFont(font)
         for fraction in (0., .25, .5, .75, 1.) if rect.width() >= 420 else (0., .5, 1.):
             x = self._position(self._duration * fraction, 0).x()
-            painter.drawText(QRectF(x - 28, rect.bottom() + 4, 56, 17),
+            painter.drawText(QRectF(x - 32, rect.bottom() + 4, 64, 18),
                              Qt.AlignmentFlag.AlignCenter, format_clock(self._duration * fraction))
 
 

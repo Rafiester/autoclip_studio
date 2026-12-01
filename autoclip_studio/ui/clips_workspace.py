@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 import cv2
-from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QRect, QRectF, QSignalBlocker, QSize, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPainterPath, QResizeEvent, QShortcut
 from PySide6.QtMultimedia import QAudioDevice, QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..diagnostics import LOG
 from .clips_view import ClipThumbnailPreview, _format_duration
+from .components import EmptyState
 from .icons import lucide_icon
 from .style import protect_from_wheel
 from .theme import theme_manager
@@ -103,7 +104,7 @@ class _CroppedThumb(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(bounds, 8, 8)
         painter.setClipPath(clip)
-        bg_hex = t["bg_elevated"] if (self._loading or self._missing) else t["bg_player"]
+        bg_hex = t["bg_elevated"] if self._image.isNull() else t["bg_player"]
         painter.fillRect(bounds, QColor(bg_hex))
 
         if self._missing:
@@ -114,17 +115,16 @@ class _CroppedThumb(QWidget):
             painter.setFont(font)
             painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, "Missing\nfile")
         elif not self._image.isNull():
-            scaled = self._image.scaled(
-                int(bounds.width()), int(bounds.height()),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            sx = max(0.0, (scaled.width() - bounds.width()) / 2.0)
-            sy = max(0.0, (scaled.height() - bounds.height()) / 2.0)
-            painter.drawImage(bounds, scaled, QRectF(sx, sy, bounds.width(), bounds.height()))
+            scale = max(bounds.width() / self._image.width(), bounds.height() / self._image.height())
+            fitted = QRectF(0, 0, self._image.width() * scale, self._image.height() * scale)
+            fitted.moveCenter(bounds.center())
+            painter.drawImage(fitted, self._image)
         else:
-            painter.setPen(QColor(t["text_secondary"]))
-            painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, "…" if self._loading else "No thumb")
+            size = min(18, int(bounds.width() / 2))
+            icon = lucide_icon("clock" if self._loading else "film", t["text_secondary"], size)
+            target = QRect(0, 0, size, size)
+            target.moveCenter(self.rect().center())
+            icon.paint(painter, target)
 
         if self._duration:
             font = painter.font()
@@ -796,18 +796,13 @@ class ClipLibraryPanel(QWidget):
         self._filtered_clips = self._sorted_filtered()
 
         if not self._filtered_clips:
-            empty = QFrame(objectName="card")
-            elay = QVBoxLayout(empty)
-            elay.setContentsMargins(24, 32, 24, 32)
-            elay.setSpacing(6)
-            msg = "No clips match your filter." if self._all_clips else "No generated clips yet."
-            lbl = QLabel(msg, objectName="sectionTitle")
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            sub = QLabel("Create a project to generate short-form vertical clips.", objectName="muted")
-            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            sub.setWordWrap(True)
-            elay.addWidget(lbl)
-            elay.addWidget(sub)
+            filtering = bool(self._all_clips)
+            empty = EmptyState(
+                "search" if filtering else "film",
+                "No clips match your filter" if filtering else "No generated clips yet",
+                "Clear the search or change the project filter."
+                if filtering else "Generate shorts from a video in Project.",
+            )
             self._container_layout.addWidget(empty)
             self._container_layout.addStretch()
             self._selected_id = None

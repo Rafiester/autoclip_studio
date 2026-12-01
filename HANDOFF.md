@@ -2,9 +2,19 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Interactive Project workspace implemented and validated on Windows
+**Current Phase:** Global native UI refinement
 
 ## Execution Status
+
+### Global UI refinement
+
+- Qt resolves the bundled Poppins Regular and SemiBold faces at their intended sizes. Typography now inherits the native application font, with semantic title and secondary roles. The Sidebar and Settings no longer composite their text through container shadows. Lucide icons render at the requested device scale. Generated Clips draws thumbnails directly from the loaded image.
+- Project uses balanced format cards, a stable composition canvas, a single-border Advanced Options section and one persistent action bar. Framing and Captions spans the workspace. The preview uses the source still or a native composition guide and keeps the selected aspect ratio and sample caption. Replay retains the original data and now anchors its tooltip below the inspected interval.
+- Queue filters wrap at narrow widths. Generated Clips and Caption Templates keep their two-pane layouts on wide windows and expose each pane through a compact selector on narrow windows. The Queue, clip library and caption search share a compact empty-state pattern. AGENTS.md records the permanent visual standards.
+- Native Windows verification covered the application entry point, the four main pages, six Settings categories, representative dialogs, all five composition ratios, replay available and unavailable, and the opaque Reframing popup. Dark captures used 1320×820 logical pixels at 125% scale. Light captures used 760×675 at 156.25%. The visible page scroll areas had no horizontal overflow. Captures are local in `%TEMP%\oshorts-global-verified-wide` and `%TEMP%\oshorts-global-verified-narrow-final`. macOS was unavailable.
+- Windows pytest passed 55 focused tests across three runs (33 Project, theme, settings, source and stabilization tests, 14 Queue, clips and caption-positioning tests, and 8 transcription tests). A separate 5-test run on the native Windows Qt platform passed, including real replay intervals, pointer interaction, and font and icon roles.
+- Closing an early verification run during the Purfview hardware probe produced a Windows temporary-directory sharing violation. The focused transcription test and the native Settings rerun waited for the real probe to finish and exited cleanly. The application shutdown path was outside this refinement.
+- Pre-change checkpoint `global-ui-pre-refinement` identifies `ac6dfbc`. The validated implementation is tagged `global-ui-refinement-verified`. The UI changes leave processing settings and snapshot data compatible with the pre-change checkpoint.
 
 ### Interactive Project workspace
 

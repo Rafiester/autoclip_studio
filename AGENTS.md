@@ -39,6 +39,10 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Reuse existing components, delegates (`RichComboDelegate`), and design tokens (`theme.py`).
 - All dropdowns must reuse the shared opaque dropdown design system (`autoclip_studio/ui/dropdown.py`), keeping popup surfaces and viewports fully opaque with theme-aware tokens, native interaction behavior, and optional contextual descriptions only where helpful; never sacrifice readability or stability for animations.
 - Maintain a single source of truth for configuration (`SettingsStore`).
+- Keep ordinary text in native Qt widgets and use the bundled Poppins weights. Verify text and icons at fractional display scaling. Keep offscreen graphics effects away from text-bearing containers.
+- Use semantic theme tokens and the shared logical-pixel spacing scale. Align related controls, give content room to wrap, and use a single container per meaningful group.
+- Use purposeful empty states with concise next steps and local artwork or Lucide icons. Preview actual media when available and identify illustrative previews.
+- Check narrow and wide layouts in Light and Dark themes. Preserve approved page structures, native input and keyboard behavior, and stable scrolling. Prefer visual stability and responsiveness when motion competes with either.
 
 ## Commit completed changes
 

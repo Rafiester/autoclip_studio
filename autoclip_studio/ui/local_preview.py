@@ -76,8 +76,9 @@ def _load_local_preview(video_path: Path, manager: ProcessManager) -> tuple[Loca
     try:
         image = extract_frame_at(video_path, thumb_ts)
         if not image.isNull():
-            image = image.scaled(QSize(480, 270), Qt.AspectRatioMode.KeepAspectRatio,
-                                 Qt.TransformationMode.SmoothTransformation)
+            if image.width() > 720 or image.height() > 540:
+                image = image.scaled(QSize(720, 540), Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
     except (RuntimeError, OSError, ValueError, OpenCVError):
         image = QImage()
     manager.check_cancelled()

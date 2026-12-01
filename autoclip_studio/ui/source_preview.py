@@ -4,7 +4,7 @@ from collections.abc import Callable
 from math import gcd
 import re
 
-from PySide6.QtCore import QAbstractAnimation, QRectF, QSize, Qt, Signal, Slot, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QRect, QRectF, QSize, Qt, Signal, Slot, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -65,8 +65,10 @@ class SourceThumbnail(QWidget):
             painter.drawImage(target, self.image)
             painter.restore()
         elif not self.loading:
-            icon = lucide_icon("film", t["text_secondary"], 24).pixmap(24, 24)
-            painter.drawPixmap(int(bounds.center().x()) - 12, int(bounds.center().y()) - 12, icon)
+            icon = lucide_icon("film", t["text_secondary"], 24)
+            target = QRect(0, 0, 24, 24)
+            target.moveCenter(self.rect().center())
+            icon.paint(painter, target)
         if self.clock:
             import sys
             font = QFont("Menlo" if sys.platform == "darwin" else "Consolas")
@@ -111,12 +113,13 @@ class SourcePreviewCard(QFrame):
         self.setFixedHeight(146)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 9, 10, 9)
-        layout.setSpacing(11)
+        layout.setSpacing(12)
         self.thumbnail = SourceThumbnail()
         layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignVCenter)
         body = QVBoxLayout()
         body.setSpacing(2)
         self.status = self._label("videoPreviewStatus")
+        self.status.setAccessibleName("Source preview status")
         self.status.setMaximumHeight(65)
         theme_manager().theme_changed.connect(self._color_status)
         body.addWidget(self.status)

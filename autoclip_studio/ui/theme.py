@@ -71,7 +71,7 @@ DARK_TOKENS: dict[str, str] = {
     "brand_border_soft": "#783231",
     "brand_disabled_bg": "#3A2224",
     "brand_disabled_border": "#4D2C2F",
-    "brand_disabled_fg": "#9A7A7D",
+    "brand_disabled_fg": "#CCADB1",
     # Typography
     "text_primary": "#F5F5F7",
     "text_secondary": "#A0A5B2",
@@ -121,7 +121,7 @@ LIGHT_TOKENS: dict[str, str] = {
     "brand_border_soft": "#F3B4B3",
     "brand_disabled_bg": "#F4D4D4",
     "brand_disabled_border": "#EBC2C2",
-    "brand_disabled_fg": "#A87C7C",
+    "brand_disabled_fg": "#744F53",
     # Typography
     "text_primary": "#17181C",
     "text_secondary": "#667085",
@@ -218,16 +218,9 @@ def build_theme_stylesheet(resolved: ResolvedTheme = "dark", font_family: str | 
     chev_down = _icon_url(f"chevron-down-{suffix}.svg")
     chev_up = _icon_url(f"chevron-up-{suffix}.svg")
     check_svg = _icon_url("check-white.svg")
-    fallback_sans = '"Helvetica Neue", "Arial"' if sys.platform == "darwin" else '"Segoe UI", "Arial"'
     mono_font = '"Menlo", "Consolas", "Courier New"' if sys.platform == "darwin" else '"Consolas", "Menlo", "Courier New"'
 
     qss = f"""
-* {{
-    font-family: "{family}", {fallback_sans};
-    font-size: 13px;
-    font-weight: 400;
-    color: {t["text_primary"]};
-}}
 QMainWindow, QWidget, QDialog {{
     background: {t["bg_app"]};
 }}
@@ -273,22 +266,22 @@ QLabel#brand {{
     padding: 4px;
 }}
 QLabel#pageTitle {{
-    font-size: 26px;
-    font-weight: 600;
+    font-size: {TYPOGRAPHY["page_title"][0]}px;
+    font-weight: {TYPOGRAPHY["page_title"][1]};
     color: {t["text_primary"]};
 }}
 QLabel#sectionHeading {{
-    font-size: 18px;
-    font-weight: 600;
+    font-size: {TYPOGRAPHY["section_heading"][0]}px;
+    font-weight: {TYPOGRAPHY["section_heading"][1]};
     color: {t["text_primary"]};
 }}
 QLabel#sectionTitle, QLabel#cardTitle {{
-    font-size: 15px;
-    font-weight: 600;
+    font-size: {TYPOGRAPHY["card_heading"][0]}px;
+    font-weight: {TYPOGRAPHY["card_heading"][1]};
     color: {t["text_primary"]};
 }}
 QLabel#muted {{
-    font-size: 12px;
+    font-size: {TYPOGRAPHY["secondary"][0]}px;
     color: {t["text_secondary"]};
 }}
 QLabel#helperText {{
@@ -564,6 +557,30 @@ QPushButton#collapsibleHeader:checked {{
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
     border-color: {t["border_strong"]};
+}}
+QPushButton#projectAdvancedHeader {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {RADIUS["lg"]}px;
+    padding: {SPACING["sm"]}px {SPACING["md"]}px {SPACING["sm"]}px {SPACING["2xl"]}px;
+    text-align: left;
+    font-weight: 600;
+}}
+QPushButton#projectAdvancedHeader:hover {{
+    background: {t["bg_nav_hover"]};
+}}
+QPushButton#projectAdvancedHeader:focus {{
+    border-color: {t["brand_accent"]};
+}}
+QFrame#projectActionBar {{
+    background: {t["bg_surface"]};
+    border: 1px solid {t["border_subtle"]};
+    border-top-color: {t["border_strong"]};
+    border-radius: {RADIUS["lg"]}px;
+}}
+QPushButton#projectSettingsShortcut {{
+    padding: 0 {SPACING["sm"]}px;
+    min-width: 20px;
 }}
 QFrame#collapsibleBody {{
     background: {t["bg_surface"]};
@@ -1208,12 +1225,12 @@ class SectionCard(QFrame):
     def __init__(self, title: str = "", subtitle: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent, objectName="card")
         self.root_layout = QVBoxLayout(self)
-        self.root_layout.setContentsMargins(18, 16, 18, 16)
-        self.root_layout.setSpacing(12)
+        self.root_layout.setContentsMargins(*(SPACING["md"],) * 4)
+        self.root_layout.setSpacing(SPACING["ms"])
         if title:
             header = QVBoxLayout()
-            header.setContentsMargins(0, 0, 0, 2)
-            header.setSpacing(2)
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(SPACING["xs"])
             self.title_label = QLabel(title, objectName="cardTitle")
             self.title_label.setWordWrap(True)
             header.addWidget(self.title_label)
@@ -1289,8 +1306,9 @@ class ThemeManager(QObject):
 
             install_global_wheel_protection(app)
             base_font = QFont(self._font_family)
-            base_font.setPixelSize(13)
-            base_font.setWeight(QFont.Weight.Normal)
+            size, weight = TYPOGRAPHY["body"]
+            base_font.setPixelSize(size)
+            base_font.setWeight(QFont.Weight(weight))
             app.setFont(base_font)
             app.setPalette(build_palette(resolved))
             app.setStyleSheet(build_theme_stylesheet(resolved, self._font_family))

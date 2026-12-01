@@ -42,6 +42,7 @@ from .transcription import SpeechProgress
 from .ui.caption_library import CaptionLibrary
 from .ui.clips_view import ExportThumbnailDialog, FramePickerDialog, ThumbnailTaskRunner
 from .ui.clips_workspace import ClipDeleteDialog, ClipDetailPlayerPanel, ClipLibraryPanel
+from .ui.components import ResponsivePanes
 from .ui.dependency_view import DependencyManagerView
 from .ui.dropdown import configure_rich_combo, set_combo_item_meta
 from .ui.download_view import DownloadView
@@ -51,7 +52,7 @@ from .ui.local_preview import LocalVideoDropZone, LocalVideoMetadata, LocalVideo
 from .ui.log_view import LogView
 from .ui.motion import AnimatedChevronToggle, MOTION, animate_collapsible
 from .ui.performance_view import PerformanceView
-from .ui.project_workspace import OutputComposition, ProjectChoices, ResponsiveProjectPair
+from .ui.project_workspace import OutputComposition, ProjectActionBar, ProjectChoices, ResponsiveProjectPair
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
     ActiveJobCard, CollapsibleLogsPanel, ErrorDetailsDialog, JobCompletedDialog, JobDetailsDialog,
@@ -65,6 +66,7 @@ from .ui.style import (
     STYLESHEET, SectionCard, configure_form_layout, configure_input,
     install_global_wheel_protection, protect_from_wheel, theme_manager,
 )
+from .ui.theme import SPACING
 from .ui.youtube_preview import YouTubePreview
 from .worker import FunctionThread, PipelineWorker
 from .youtube_metadata import YouTubeMetadata
@@ -289,6 +291,8 @@ class MainWindow(QMainWindow):
             self._populate_resolution_combo(str(self.resolution.currentData() or "1080x1920"))
         if hasattr(self, "heatmap_widget"):
             self.heatmap_widget.apply_theme(resolved)
+        if hasattr(self, "project_config_shortcut"):
+            self._style_project_actions()
         if hasattr(self, "dependency_view"):
             self.dependency_view.refresh_theme()
         if hasattr(self, "queue_overview"):
@@ -481,8 +485,8 @@ class MainWindow(QMainWindow):
         settings_group = SectionCard("Clip settings")
         grid = QGridLayout()
         settings_group.body_layout().addLayout(grid)
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(12)
+        grid.setHorizontalSpacing(SPACING["md"])
+        grid.setVerticalSpacing(SPACING["ms"])
         self.clip_count = configure_input(self._spin(1, 10, int(proj_defaults.get("clip_count", 3))))
         self.min_duration = configure_input(self._spin(10, 120, int(proj_defaults.get("min_duration", 25)), " sec"))
         self.max_duration = configure_input(self._spin(15, 180, int(proj_defaults.get("max_duration", 60)), " sec"))
@@ -501,21 +505,24 @@ class MainWindow(QMainWindow):
         self.max_duration.valueChanged.connect(self._persist_project_preferences)
         self.resolution.currentIndexChanged.connect(self._persist_project_preferences)
         counts = QHBoxLayout()
-        counts.setSpacing(5)
+        counts.setSpacing(SPACING["sm"])
         self.clip_count.setAccessibleName("Custom number of clips")
-        self.clip_count.setFixedWidth(108)
+        self.clip_count.setFixedWidth(96)
         preset_group = QButtonGroup(settings_group)
         presets = {}
         for count in (3, 4, 6, 10):
             button = QPushButton(str(count), objectName="sourceTab", checkable=True)
+            button.setFixedWidth(42)
+            button.setStyleSheet("padding: 0;")
             button.setAccessibleName(f"{count} clips")
             button.clicked.connect(lambda _checked=False, value=count: self.clip_count.setValue(value))
             preset_group.addButton(button)
             presets[count] = button
             counts.addWidget(button)
-        counts.addStretch()
+        counts.addSpacing(SPACING["xs"])
         counts.addWidget(QLabel("Custom", objectName="muted"))
         counts.addWidget(self.clip_count)
+        counts.addStretch()
 
         def sync_count(count: int) -> None:
             preset_group.setExclusive(False)
@@ -527,20 +534,24 @@ class MainWindow(QMainWindow):
         sync_count(self.clip_count.value())
         grid.addWidget(QLabel("Number of clips"), 0, 0, 1, 2)
         grid.addLayout(counts, 1, 0, 1, 2)
-        for column, (label, widget) in enumerate((
+        duration_row = QHBoxLayout()
+        duration_row.setSpacing(SPACING["ms"])
+        for label, widget in (
             ("Minimum duration", self.min_duration), ("Maximum duration", self.max_duration),
-        )):
-            grid.addWidget(QLabel(label), 2, column)
+        ):
+            field = QVBoxLayout()
+            field.setSpacing(SPACING["xs"])
+            field.addWidget(QLabel(label))
             widget.setAccessibleName(label)
-            widget.setMaximumWidth(145)
-            grid.addWidget(widget, 3, column)
-            grid.setColumnStretch(column, 1)
-        grid.addWidget(QLabel("Output format"), 4, 0, 1, 2)
+            field.addWidget(widget)
+            duration_row.addLayout(field, 1)
+        grid.addLayout(duration_row, 2, 0, 1, 2)
+        grid.addWidget(QLabel("Output format"), 3, 0, 1, 2)
         choices = [(value, title.split(" (", 1)[0] + " · " + ratio,
                     f"{value.replace('x', ' × ')}\n{description}", ratio)
                    for value, ratio, title, description, _recommended in self._OUTPUT_FORMATS]
-        self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_icon)
-        grid.addWidget(self.project_formats, 5, 0, 1, 2)
+        self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_icon, formats=True)
+        grid.addWidget(self.project_formats, 4, 0, 1, 2)
         self.project_output_panel = SectionCard("Output preview")
         self.project_output_spec = QLabel(objectName="muted")
         self.project_output_panel.body_layout().addWidget(self.project_output_spec)
@@ -548,6 +559,7 @@ class MainWindow(QMainWindow):
         self.project_output_panel.body_layout().addWidget(self.project_composition, 1)
         self.project_output_note = self._wrapping_label("Composition guide. Final framing is determined during generation.",
                                                       object_name="muted")
+        self.project_output_note.setMinimumHeight(34)
         self.project_output_panel.body_layout().addWidget(self.project_output_note)
         automation = SectionCard("Framing and captions")
         auto_form = configure_form_layout(QFormLayout())
@@ -596,7 +608,9 @@ class MainWindow(QMainWindow):
         self.face_tracking.hide()  # Preserved for API compatibility; synchronized with Smart Reframing selector
         self.reframe_combo.currentIndexChanged.connect(self._on_reframe_mode_changed)
         self.captions = QCheckBox("Animated word captions"); self.captions.setChecked(bool(proj_defaults.get("captions", True)))
-        self.cache = QCheckBox("Cache downloads and transcripts"); self.cache.setChecked(bool(proj_defaults.get("cache_enabled", self.settings.data.get("cache_enabled", True))))
+        self.cache = QCheckBox("Reuse processing cache")
+        self.cache.setChecked(bool(proj_defaults.get("cache_enabled", self.settings.data.get("cache_enabled", True))))
+        self.cache.setAccessibleDescription("Reuse downloaded videos and transcripts for faster processing.")
         self.captions.toggled.connect(self._on_project_captions_toggled)
         self.cache.toggled.connect(self._persist_project_preferences)
         self.template_combo = configure_input(QComboBox())
@@ -609,23 +623,18 @@ class MainWindow(QMainWindow):
         auto_form.addRow("Caption template", self.template_combo)
         auto_form.setRowVisible(self.template_combo, self.captions.isChecked())
         auto_form.setRowVisible(self.reframe_style_combo, self.reframe_style_combo.isEnabled())
-        creative_column = QWidget()
-        creative_layout = QVBoxLayout(creative_column)
-        creative_layout.setContentsMargins(0, 0, 0, 0)
-        creative_layout.setSpacing(12)
-        creative_layout.addWidget(settings_group)
-        creative_layout.addWidget(automation)
-        self.project_settings_pair = ResponsiveProjectPair(creative_column, self.project_output_panel)
+        self.project_settings_pair = ResponsiveProjectPair(settings_group, self.project_output_panel)
         form.addWidget(self.project_settings_pair)
+        form.addWidget(automation)
         hl_group = SectionCard("Highlight Detection")
         self._highlight_form = configure_form_layout(QFormLayout())
         self.highlight_mode_combo = configure_input(QComboBox(hl_group))
         self.highlight_mode_combo.hide()
         modes = [
-            ("smart", "Smart Detection", "Automatic highlights · No API key", "zap"),
-            ("ai", "AI Analysis", "Context-aware · AI provider required", "brain"),
-            ("most_replayed", "Most Replayed", "Popular moments · YouTube replay required", "chart-no-axes-column"),
-            ("hybrid", "Hybrid Analysis", "Combines AI and YouTube replay", "layers"),
+            ("smart", "Smart Detection", "Local analysis · No API key", "zap"),
+            ("ai", "AI Analysis", "Uses your AI provider", "brain"),
+            ("most_replayed", "Most Replayed", "Requires YouTube replay data", "chart-no-axes-column"),
+            ("hybrid", "Hybrid Analysis", "Requires AI and replay data", "layers"),
         ]
         for mode, label, _description, _icon in modes:
             self.highlight_mode_combo.addItem(label, mode)
@@ -662,15 +671,20 @@ class MainWindow(QMainWindow):
 
         advanced = QFrame(objectName="card")
         advanced_layout = QVBoxLayout(advanced)
-        advanced_layout.setContentsMargins(2, 2, 2, 2)
+        advanced_layout.setContentsMargins(0, 0, 0, 0)
         advanced_layout.setSpacing(0)
         self.project_advanced_toggle = AnimatedChevronToggle("Advanced options")
+        self.project_advanced_toggle.setObjectName("projectAdvancedHeader")
         self.project_advanced_toggle.setAccessibleName("Advanced project options")
         advanced_layout.addWidget(self.project_advanced_toggle)
         self.project_advanced_body = QWidget()
         advanced_body = QVBoxLayout(self.project_advanced_body)
-        advanced_body.setContentsMargins(14, 0, 14, 10)
+        advanced_body.setContentsMargins(SPACING["md"], 0, SPACING["md"], SPACING["ms"])
+        advanced_body.setSpacing(SPACING["xs"])
+        advanced_body.addWidget(QFrame(objectName="divider"))
         advanced_body.addWidget(self.cache)
+        advanced_body.addWidget(self._wrapping_label("Reuse downloaded videos and transcripts for faster processing.",
+                                                    object_name="muted"))
         advanced_layout.addWidget(self.project_advanced_body)
         self.project_advanced_body.hide()
         self.project_advanced_toggle.toggled.connect(
@@ -678,23 +692,18 @@ class MainWindow(QMainWindow):
         )
         form.addWidget(advanced)
 
-        summary_row = QHBoxLayout()
-        summary_row.setContentsMargins(4, 0, 4, 0)
-        summary_row.setSpacing(10)
-        self.project_config_summary = self._wrapping_label("", object_name="muted")
-        self.project_config_shortcut = QPushButton("Settings", objectName="compactButton")
+        self.project_config_shortcut = QPushButton("Settings", objectName="projectSettingsShortcut")
         self.project_config_shortcut.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.project_config_shortcut.setAccessibleName("Project settings shortcut")
         self.project_config_shortcut.clicked.connect(self._open_project_settings)
-        summary_row.addWidget(self.project_config_summary, 1)
-        summary_row.addWidget(self.project_config_shortcut, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        form.addLayout(summary_row)
 
-        footer = QFrame(objectName="card")
+        footer = ProjectActionBar(self.project_config_shortcut)
         self.project_footer = footer
         actions = QHBoxLayout(footer)
-        actions.setContentsMargins(12, 7, 8, 7)
+        actions.setContentsMargins(SPACING["md"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
+        actions.setSpacing(SPACING["sm"])
         footer_text = QVBoxLayout()
-        footer_text.setSpacing(2)
+        footer_text.setSpacing(0)
         self.project_job_summary = self._wrapping_label("", object_name="cardTitle")
         self.project_readiness = self._wrapping_label("", object_name="muted")
         footer_text.addWidget(self.project_job_summary)
@@ -702,6 +711,7 @@ class MainWindow(QMainWindow):
         actions.addLayout(footer_text, 1)
         self.generate_button = QPushButton("Generate Shorts", objectName="primary")
         self.generate_button.clicked.connect(self.generate)
+        actions.addWidget(self.project_config_shortcut)
         actions.addWidget(self.generate_button)
         form.addStretch()
         scroll.setWidget(content)
@@ -714,8 +724,15 @@ class MainWindow(QMainWindow):
         for field in (self.min_duration, self.max_duration):
             field.valueChanged.connect(lambda: self._sync_highlight_mode_availability(refresh_replay=True))
         self._refresh_project_config_summary()
+        self._style_project_actions()
         self._refresh_project_footer()
         return outer
+
+    def _style_project_actions(self) -> None:
+        t = theme_manager().tokens
+        self.project_config_shortcut.setIcon(lucide_icon("settings", t["text_secondary"], 16))
+        self.project_advanced_toggle.setIcon(lucide_icon("sliders-horizontal", t["text_secondary"], 16))
+        self.project_advanced_toggle.set_chevron_color(t["text_secondary"])
 
     def _queue_page(self) -> QWidget:
         outer, page = self._page(
@@ -801,7 +818,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.clip_detail)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 4)
-        page.addWidget(splitter, 1)
+        self.clip_panes = ResponsivePanes(splitter, self.clips_library, self.clip_detail,
+                                          ("Library", "Preview"), 660)
+        page.addWidget(self.clip_panes, 1)
         return outer
 
     def _templates_page(self) -> QWidget:
@@ -1317,17 +1336,24 @@ class MainWindow(QMainWindow):
         count = self.clip_count.value()
         minimum, maximum = self.min_duration.value(), self.max_duration.value()
         ratio, resolution = self._resolved_output_format()
+        format_name = next(title.split(" (", 1)[0] for value, _ratio, title, *_ in self._OUTPUT_FORMATS
+                           if value == resolution)
         self.project_output_spec.setText(f"{ratio}  ·  {resolution.replace('x', ' × ')}")
         mode = self.highlight_mode_combo.currentText()
         mode_key = self.highlight_mode_combo.currentData()
         self.project_job_summary.setText(
-            f"{count} {'clip' if count == 1 else 'clips'}  ·  {minimum}–{maximum}s  ·  {ratio}  ·  {mode}"
+            f"{count} {'clip' if count == 1 else 'clips'} · {minimum}–{maximum}s · {format_name} {ratio} · {mode}"
         )
         if minimum > maximum:
             error = "Set the minimum duration at or below the maximum."
         if self.import_srt_check.isChecked() and (self._srt_error or self._srt_result is None):
             error = error or "Choose a valid subtitle file or turn off SRT import."
         preview = self.local_preview if self.source_stack.currentIndex() == 1 else self.youtube_preview
+        self.project_output_note.setText(
+            "Add a video to preview your composition." if preview.state == "empty" else
+            "Composition guide. Source thumbnail unavailable." if preview.thumbnail.image.isNull() else
+            "Composition guide. Final framing is determined during generation."
+        )
         self.project_composition.configure(
             preview.thumbnail.image, tuple(map(int, resolution.split("x"))),
             self.template_combo.currentText() if self.captions.isChecked() else "",
@@ -1347,7 +1373,11 @@ class MainWindow(QMainWindow):
             "unavailable": "Source added · Preview unavailable",
             "failed": "Source added · Preview failed",
         }
-        self.project_readiness.setText(error or state_text.get(preview.state, "Source ready"))
+        status = error or state_text.get(preview.state, "Source ready")
+        if not error and preview.state == "ready":
+            status = f"{status} · {self._project_config_status}"
+        self.project_readiness.setText(status)
+        self.project_readiness.setToolTip(self._project_config_detail)
         self.generate_button.setEnabled(not error)
 
     @Slot(object)
@@ -2279,11 +2309,11 @@ class MainWindow(QMainWindow):
         self._project_ai_ready = bool(str(provider_cfg.get("model") or "").strip() and self.settings.api_key(provider_key))
         mode = self.highlight_mode_combo.currentData()
         needs_ai = mode in {"ai", "hybrid"}
-        if hasattr(self, "project_config_summary"):
-            model = str(self.settings.data.get("whisper_model") or "small")
-            speech = model.replace("-", " ").title() if model in MODELS else "Whisper"
-            status = ("AI provider configured" if self._project_ai_ready else "AI provider required") if needs_ai else "No AI API required"
-            self.project_config_summary.setText(f"{status}  ·  {speech} transcription")
+        self._project_config_status = ("AI provider configured" if self._project_ai_ready else "AI provider required") if needs_ai else "No AI API required"
+        model = str(self.settings.data.get("whisper_model") or "small")
+        speech = model.replace("-", " ").title() if model in MODELS else "Whisper"
+        self._project_config_detail = f"{self._project_config_status} · {speech} transcription"
+        if hasattr(self, "project_config_shortcut"):
             self.project_config_shortcut.setToolTip("AI provider settings" if needs_ai else "Transcription settings")
         self._sync_highlight_mode_availability()
 
@@ -2316,30 +2346,28 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _aspect_ratio_icon(ratio_key: str, color_hex: str) -> QIcon:
         from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
-        dims = {
-            "9:16": (7, 13),
-            "4:5": (9, 12),
-            "1:1": (11, 11),
-            "16:9": (14, 8),
-        }
-        w, h = dims.get(ratio_key, (9, 12))
-        pix = QPixmap(16, 16)
-        pix.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pix)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor(color_hex), 1.5)
-        painter.setPen(pen)
-        x = (16 - w) / 2
-        y = (16 - h) / 2
-        painter.drawRoundedRect(int(round(x)), int(round(y)), w, h, 2, 2)
-        painter.end()
-        return QIcon(pix)
+        from PySide6.QtCore import QRectF
+        ratio_w, ratio_h = (int(value) for value in ratio_key.split(":"))
+        scale = 12 / max(ratio_w, ratio_h)
+        w, h = ratio_w * scale, ratio_h * scale
+        icon = QIcon()
+        for dpr in {1., 2., 3., QApplication.primaryScreen().devicePixelRatio()}:
+            pix = QPixmap(QSize(16, 16) * dpr)
+            pix.setDevicePixelRatio(dpr)
+            pix.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pix)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(color_hex), 1.5))
+            painter.drawRoundedRect(QRectF((16 - w) / 2, (16 - h) / 2, w, h), 1.5, 1.5)
+            painter.end()
+            icon.addPixmap(pix)
+        return icon
 
     _OUTPUT_FORMATS: tuple[tuple[str, str, str, str, bool], ...] = (
-        ("1080x1920", "9:16", "Vertical (9:16) — 1080 × 1920", "TikTok, Instagram Reels, YouTube Shorts", True),
-        ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280", "Faster export, smaller file", False),
+        ("1080x1920", "9:16", "Vertical (9:16) — 1080 × 1920", "Shorts, Reels, TikTok", True),
+        ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280", "Smaller exports", False),
         ("1080x1350", "4:5", "Portrait (4:5) — 1080 × 1350", "Instagram Feed", False),
-        ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080", "Instagram & Facebook Feed", False),
+        ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080", "Instagram, Facebook", False),
         ("1920x1080", "16:9", "Landscape (16:9) — 1920 × 1080", "YouTube", False),
     )
     _RESOLUTION_TO_ASPECT: dict[str, str] = {

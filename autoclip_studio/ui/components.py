@@ -13,6 +13,7 @@ from typing import Literal
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -128,6 +129,75 @@ class StatusBadge(QLabel):
         self.style().unpolish(self)
         self.style().polish(self)
         self.update()
+
+
+class EmptyState(QWidget):
+    """Compact status message for empty collections and filter results."""
+
+    def __init__(self, icon: str, title: str, detail: str) -> None:
+        super().__init__()
+        self._icon_name = icon
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(*(SPACING["md"],) * 4)
+        layout.setSpacing(SPACING["ms"])
+        self._icon = QLabel()
+        self._icon.setFixedSize(22, 22)
+        layout.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignTop)
+        labels = QVBoxLayout()
+        labels.setSpacing(SPACING["xs"])
+        for text, name in ((title, "cardTitle"), (detail, "muted")):
+            label = QLabel(text, objectName=name, wordWrap=True)
+            labels.addWidget(label)
+        layout.addLayout(labels, 1)
+        theme_manager().theme_changed.connect(self._sync_icon)
+        self._sync_icon()
+
+    def _sync_icon(self, _resolved: str = "") -> None:
+        self._icon.setPixmap(lucide_icon(self._icon_name, theme_manager().tokens["text_secondary"], 22)
+                             .pixmap(QSize(22, 22), self.devicePixelRatioF()))
+
+
+class ResponsivePanes(QWidget):
+    """Keep wide panes together and offer a native pane selector at narrow widths."""
+
+    def __init__(self, content: QWidget, left: QWidget, right: QWidget,
+                 labels: tuple[str, str], breakpoint: int) -> None:
+        super().__init__()
+        self.panes = left, right
+        self.breakpoint = breakpoint
+        self._narrow = False
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING["sm"])
+        self.selector = QWidget()
+        row = QHBoxLayout(self.selector)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING["xs"])
+        self.group = QButtonGroup(self)
+        for index, label in enumerate(labels):
+            button = QPushButton(label, objectName="sourceTab", checkable=True)
+            self.group.addButton(button, index)
+            row.addWidget(button)
+        row.addStretch()
+        self.group.button(0).setChecked(True)
+        self.group.idClicked.connect(self._sync_panes)
+        layout.addWidget(self.selector)
+        layout.addWidget(content, 1)
+        self.selector.hide()
+
+    def resizeEvent(self, event) -> None:
+        narrow = event.size().width() < self.breakpoint
+        if narrow != self._narrow:
+            self._narrow = narrow
+            self._sync_panes()
+        super().resizeEvent(event)
+
+    def _sync_panes(self) -> None:
+        self.selector.setVisible(self._narrow)
+        current = self.group.checkedId()
+        for pane_index, pane in enumerate(self.panes):
+            pane.setVisible(not self._narrow or pane_index == current)
 
 
 class MetricGrid(QWidget):

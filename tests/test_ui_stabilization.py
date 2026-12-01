@@ -164,6 +164,10 @@ def test_unified_controls_active_job_single_cancel_and_small_window_stability(tm
         theme_manager().apply("light")
         app.processEvents()
         assert win.clips_library.scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        win.clip_panes.group.button(1).click()
+        app.processEvents()
+        assert win.clip_detail.isVisible()
+        assert win.clip_detail.fullscreen_btn.isVisible()
         vol_right = win.clip_detail.volume_slider.geometry().right()
         fs_left = win.clip_detail.fullscreen_btn.geometry().left()
         assert vol_right < fs_left

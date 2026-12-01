@@ -187,17 +187,22 @@ def test_missing_file_states_individual_menus_and_quick_footer(tmp_path: Path, m
         win.resize(920, 680)
         for theme_name in ("light", "dark"):
             theme_manager().apply(theme_name)
+            win.clip_panes.group.button(0).click()
             win.clips_library.set_view_mode("grid")
             _app().processEvents()
+            assert win.clips_library.isVisible()
             assert win.clips_library.scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-            assert win.clip_detail.primary_btn.geometry().right() < win.clip_detail.open_folder_btn.geometry().left() + 2
-            assert win.clip_detail.open_folder_btn.geometry().right() < win.clip_detail.more_btn.geometry().left() + 2
-            assert win.clip_detail.stage.thumb_preview.width() <= win.clip_detail.stage.stack.width()
             assert win.clips_library.select_clips_btn.width() >= win.clips_library.select_clips_btn.sizeHint().width() - 2
             assert win.clips_library.export_all_btn.width() >= win.clips_library.export_all_btn.sizeHint().width() - 2
             cards_sorted = sorted(win.clips_library._cards.values(), key=lambda w: (w.y(), w.x()))
             if len(cards_sorted) >= 2 and cards_sorted[0].x() == cards_sorted[1].x():
                 assert cards_sorted[0].y() + cards_sorted[0].height() <= cards_sorted[1].y()
+            win.clip_panes.group.button(1).click()
+            _app().processEvents()
+            assert win.clip_detail.isVisible()
+            assert win.clip_detail.primary_btn.geometry().right() < win.clip_detail.open_folder_btn.geometry().left() + 2
+            assert win.clip_detail.open_folder_btn.geometry().right() < win.clip_detail.more_btn.geometry().left() + 2
+            assert win.clip_detail.stage.thumb_preview.width() <= win.clip_detail.stage.stack.width()
         win.clips_library.set_view_mode("list")
 
         # Verify Open File and Reveal in Folder platform helpers safely

@@ -2,17 +2,29 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from math import lcm
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QBoxLayout, QButtonGroup, QComboBox, QGridLayout, QHBoxLayout,
+    QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..captions import TEMPLATES
-from .icons import lucide_icon
-from .theme import theme_manager
+from .theme import RADIUS, SPACING, TYPOGRAPHY, theme_manager
+
+
+class ProjectActionBar(QFrame):
+    def __init__(self, settings_button: QPushButton) -> None:
+        super().__init__(objectName="projectActionBar")
+        self.settings_button = settings_button
+
+    def resizeEvent(self, event) -> None:
+        label = "" if event.size().width() < 570 else "Settings"
+        if self.settings_button.text() != label:
+            self.settings_button.setText(label)
+        super().resizeEvent(event)
 
 
 class ResponsiveProjectPair(QWidget):
@@ -20,7 +32,7 @@ class ResponsiveProjectPair(QWidget):
         super().__init__()
         self.columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
         self.columns.setContentsMargins(0, 0, 0, 0)
-        self.columns.setSpacing(12)
+        self.columns.setSpacing(SPACING["ms"])
         self.columns.addWidget(controls, 3)
         self.columns.addWidget(preview, 2)
 
@@ -39,32 +51,33 @@ class ProjectChoices(QWidget):
     """Visual selector backed by the existing preference and snapshot binding."""
 
     def __init__(self, binding: QComboBox, choices: list[tuple[str, str, str, str]],
-                 icon_for: Callable[[str, str], QIcon], *, columns: int = 2) -> None:
+                 icon_for: Callable[[str, str], QIcon], *, formats: bool = False) -> None:
         super().__init__()
         self.binding = binding
         self.icon_for = icon_for
+        self.formats = formats
+        self._columns = 0
         self.cards = {}
         self.group = QButtonGroup(self)
-        grid = QGridLayout(self)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(7)
-        for col in range(columns):
-            grid.setColumnStretch(col, 1)
-        for idx, (value, title, detail, icon) in enumerate(choices):
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(SPACING["sm"])
+        for value, title, detail, icon in choices:
             button = QPushButton(objectName="projectChoice")
             button.setCheckable(True)
             button.setAccessibleName(title)
             button.setAccessibleDescription(detail)
             button.setToolTip(detail)
-            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            button.setFixedHeight(76 if formats else 68)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.group.addButton(button)
             button.clicked.connect(lambda _checked=False, key=value: binding.setCurrentIndex(binding.findData(key)))
             layout = QVBoxLayout(button)
-            layout.setContentsMargins(10, 8, 10, 8)
-            layout.setSpacing(3)
+            layout.setContentsMargins(SPACING["ms"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
+            layout.setSpacing(SPACING["xs"])
             top = QHBoxLayout()
-            top.setSpacing(6)
+            top.setSpacing(SPACING["sm"])
             picture = QLabel()
             picture.setFixedSize(16, 16)
             picture.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -72,8 +85,9 @@ class ProjectChoices(QWidget):
             top.addWidget(self._label(title, "projectChoiceTitle"), 1)
             layout.addLayout(top)
             layout.addWidget(self._label(detail, "projectChoiceDetail"))
-            grid.addWidget(button, idx // columns, idx % columns)
+            layout.addStretch()
             self.cards[value] = (button, picture, icon)
+        self._arrange(2)
         binding.currentIndexChanged.connect(self.sync)
         theme_manager().theme_changed.connect(self.apply_theme)
         self.apply_theme()
@@ -91,22 +105,47 @@ class ProjectChoices(QWidget):
             selected = key == self.binding.currentData()
             button.setChecked(selected)
             color = tokens["brand_accent"] if selected else tokens["text_secondary"]
-            pic.setPixmap(self.icon_for(icon, color).pixmap(QSize(16, 16)))
+            pic.setPixmap(self.icon_for(icon, color).pixmap(QSize(16, 16), pic.devicePixelRatioF()))
+
+    def resizeEvent(self, event) -> None:
+        width = event.size().width()
+        columns = (5 if width >= 740 else 3 if width >= 468 else 2) if self.formats else 2
+        self._arrange(columns)
+        super().resizeEvent(event)
+
+    def _arrange(self, columns: int) -> None:
+        if columns == self._columns:
+            return
+        self._columns = columns
+        buttons = [button for button, _, _ in self.cards.values()]
+        for button in buttons:
+            self.grid.removeWidget(button)
+        # The last row shares its full width among the remaining cards.
+        units = lcm(columns, len(buttons) % columns or columns)
+        for index in range(self.grid.columnCount()):
+            self.grid.setColumnStretch(index, 0)
+        for index in range(units):
+            self.grid.setColumnStretch(index, 1)
+        for index, button in enumerate(buttons):
+            row, column = divmod(index, columns)
+            width = units // min(columns, len(buttons) - row * columns)
+            self.grid.addWidget(button, row, column * width, 1, width)
 
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
         self.setStyleSheet(f"""
             QPushButton#projectChoice {{
                 background: {t['bg_elevated']}; border: 1px solid {t['border_subtle']};
-                border-radius: 8px; padding: 0; min-height: 60px;
+                border-radius: {RADIUS['md']}px; padding: 0;
             }}
             QPushButton#projectChoice:hover {{ background: {t['bg_hover']}; }}
             QPushButton#projectChoice:checked, QPushButton#projectChoice:focus {{
                 border-color: {t['brand_accent']};
             }}
-            QPushButton#projectChoice:checked {{ background: {t['bg_surface']}; }}
+            QPushButton#projectChoice:checked {{ background: {t['brand_tint']}; }}
+            QPushButton#projectChoice:checked:hover {{ background: {t['brand_tint_hover']}; }}
             QLabel#projectChoiceTitle {{ color: {t['text_primary']}; font-weight: 600; background: transparent; }}
-            QLabel#projectChoiceDetail {{ color: {t['text_secondary']}; font-size: 11px; background: transparent; }}
+            QLabel#projectChoiceDetail {{ color: {t['text_secondary']}; font-size: {TYPOGRAPHY['secondary'][0]}px; background: transparent; }}
         """)
         self.sync()
 
@@ -166,8 +205,7 @@ class OutputComposition(QWidget):
             target.moveCenter(frame.center())
             painter.drawImage(target, self.image)
         else:
-            icon = lucide_icon("film", t["text_secondary"], 22).pixmap(22, 22)
-            painter.drawPixmap(int(frame.center().x()) - 11, int(frame.center().y()) - 11, icon)
+            self._paint_placeholder(painter, frame, QColor(t["brand_accent"]))
         if self.reframe == "split_screen":
             painter.setPen(QPen(QColor(t["brand_accent"]), 1, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(frame.left(), frame.center().y()), QPointF(frame.right(), frame.center().y()))
@@ -195,3 +233,29 @@ class OutputComposition(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QColor(t["border_subtle"]))
         painter.drawRoundedRect(frame, 5, 5)
+
+    @staticmethod
+    def _paint_placeholder(painter: QPainter, frame: QRectF, accent: QColor) -> None:
+        wash = QLinearGradient(frame.topLeft(), frame.bottomRight())
+        wash.setColorAt(0, QColor("#30343E"))
+        wash.setColorAt(1, QColor("#171920"))
+        painter.fillRect(frame, wash)
+        painter.save()
+        painter.translate(frame.topLeft())
+        painter.scale(frame.width(), frame.height())
+        backdrop = QPainterPath(QPointF(0, .70))
+        backdrop.cubicTo(.37, .53, .60, .35, 1, .39)
+        backdrop.lineTo(1, 1)
+        backdrop.lineTo(0, 1)
+        backdrop.closeSubpath()
+        painter.fillPath(backdrop, QColor("#22252D"))
+        painter.restore()
+        guides = frame.adjusted(frame.width() * .09, frame.height() * .08,
+                                -frame.width() * .09, -frame.height() * .08)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(237, 240, 247, 48), 1, Qt.PenStyle.DotLine))
+        painter.drawRect(guides)
+        painter.drawLine(QPointF(guides.center().x(), guides.top()), QPointF(guides.center().x(), guides.bottom()))
+        painter.drawLine(QPointF(guides.left(), guides.center().y()), QPointF(guides.right(), guides.center().y()))
+        painter.setPen(QPen(accent, 1.5))
+        painter.drawLine(guides.topLeft(), guides.topLeft() + QPointF(min(14., guides.width() / 4), 0))

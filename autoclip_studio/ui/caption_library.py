@@ -27,7 +27,8 @@ from ..captions import (
 )
 from ..diagnostics import log_error
 from ..process import CancelledError, ProcessManager
-from .style import protect_from_wheel
+from .components import EmptyState, ResponsivePanes
+from .style import FlowLayout, protect_from_wheel
 
 
 CATEGORIES = ("All", "Minimal", "Viral", "Animated", "Cinematic")
@@ -427,10 +428,11 @@ class CaptionLibrary(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
+        toolbar = FlowLayout(spacing=8)
+        toolbar.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit(placeholderText="Search templates…", clearButtonEnabled=True)
         self.search.setAccessibleName("Search caption templates")
+        self.search.setMinimumWidth(150)
         self.category = protect_from_wheel(QComboBox())
         self.category.setAccessibleName("Caption template category")
         self.category.addItems(CATEGORIES)
@@ -448,7 +450,7 @@ class CaptionLibrary(QWidget):
         self.offset_spin.setRange(-500, 500)
         self.offset_spin.setSingleStep(20)
         self.offset_spin.setSuffix(" ms")
-        self.offset_spin.setMinimumWidth(90)
+        self.offset_spin.setFixedWidth(100)
         self.offset_spin.setAccessibleName("Caption timing offset milliseconds")
         self.offset_spin.setToolTip("Fine-tune caption timing offset (-500 ms earlier to +500 ms later).")
         self.set_timing_preferences(sync_mode, offset_ms)
@@ -457,7 +459,7 @@ class CaptionLibrary(QWidget):
 
         create_button = QPushButton("Create Project", objectName="primary")
         create_button.clicked.connect(create)
-        toolbar.addWidget(self.search, 1)
+        toolbar.addWidget(self.search)
         toolbar.addWidget(self.category)
         toolbar.addWidget(self.sync_mode)
         toolbar.addWidget(self.offset_spin)
@@ -468,8 +470,10 @@ class CaptionLibrary(QWidget):
         self.notice.hide()
         layout.addWidget(self.notice)
 
-        workspace = QHBoxLayout()
-        workspace.setSpacing(14)
+        workspace_host = QWidget()
+        workspace = QHBoxLayout(workspace_host)
+        workspace.setContentsMargins(0, 0, 0, 0)
+        workspace.setSpacing(12)
         self.scroll = QScrollArea()
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setWidgetResizable(True)
@@ -481,15 +485,16 @@ class CaptionLibrary(QWidget):
         self.grid.setSpacing(10)
         self.grid.setContentsMargins(0, 0, 5, 0)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.empty_state = EmptyState("search", "No matching templates", "Try a different search or category.")
+        self.empty_state.setParent(self.body)
         self.scroll.setWidget(self.body)
         workspace.addWidget(self.scroll, 1)
 
         # Right-hand interactive Caption Positioning & Platform Safe Area panel
         pos_card = QFrame(objectName="sectionCard")
-        pos_card.setFixedWidth(284)
         pos_layout = QVBoxLayout(pos_card)
-        pos_layout.setContentsMargins(14, 14, 14, 14)
-        pos_layout.setSpacing(10)
+        pos_layout.setContentsMargins(16, 16, 16, 16)
+        pos_layout.setSpacing(8)
 
         pos_title = QLabel("Caption Positioning", objectName="captionTitle")
         pos_sub = QLabel(
@@ -554,8 +559,16 @@ class CaptionLibrary(QWidget):
         self.safe_platform_combo.currentIndexChanged.connect(self._on_positioning_widget_changed)
         self.reset_position_btn.clicked.connect(self.reset_positioning_defaults)
 
-        workspace.addWidget(pos_card, 0)
-        layout.addLayout(workspace, 1)
+        self.position_scroll = QScrollArea()
+        self.position_scroll.setWidgetResizable(True)
+        self.position_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.position_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.position_scroll.setFixedWidth(300)
+        self.position_scroll.setWidget(pos_card)
+        workspace.addWidget(self.position_scroll)
+        self.panes = ResponsivePanes(workspace_host, self.scroll, self.position_scroll,
+                                     ("Templates", "Positioning"), 680)
+        layout.addWidget(self.panes, 1)
 
         self.cards = {name: _Card(name, template, select, self._toggle, self._replay)
                       for name, template in TEMPLATES.items()}
@@ -666,7 +679,6 @@ class CaptionLibrary(QWidget):
         ]
         if self.active and self.active not in self.visible_cards:
             self.stop()
-        self.show_notice("" if self.visible_cards else "No matching templates. Try a different search or category.")
         self.scroll.verticalScrollBar().setValue(0)
         self._layout_cards(force=True)
 
@@ -681,6 +693,10 @@ class CaptionLibrary(QWidget):
         for name, card in self.cards.items():
             self.grid.removeWidget(card)
             card.setVisible(name in self.visible_cards)
+        self.grid.removeWidget(self.empty_state)
+        self.empty_state.setVisible(not self.visible_cards)
+        if not self.visible_cards:
+            self.grid.addWidget(self.empty_state, 0, 0, 1, columns)
         for index, name in enumerate(self.visible_cards):
             self.grid.addWidget(self.cards[name], index // columns, index % columns)
 
