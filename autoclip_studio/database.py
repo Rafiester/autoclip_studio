@@ -274,19 +274,26 @@ class Database:
         unique_ids = [cid for cid in dict.fromkeys(str(c) for c in clip_ids) if cid]
         if not unique_ids:
             return []
-        placeholders = ",".join("?" for _ in unique_ids)
+        rows = []
         with self._lock, closing(self._connect()) as db, db:
-            rows = [
-                dict(r)
-                for r in db.execute(f"SELECT * FROM clips WHERE id IN ({placeholders})", unique_ids)
-            ]
-            if rows:
-                db.execute(f"DELETE FROM clips WHERE id IN ({placeholders})", unique_ids)
-            return rows
+            for offset in range(0, len(unique_ids), 900):
+                batch = unique_ids[offset:offset + 900]
+                placeholders = ",".join("?" for _ in batch)
+                rows.extend(dict(r) for r in db.execute(f"SELECT * FROM clips WHERE id IN ({placeholders})", batch))
+                db.execute(f"DELETE FROM clips WHERE id IN ({placeholders})", batch)
+        return rows
 
     def other_clips_asset_refs(self, exclude_clip_ids: set[str]) -> set[Path]:
         """Collect all resolved media, thumbnail, and project source paths referenced outside `exclude_clip_ids`."""
         refs: set[Path] = set()
+
+        def add_reference(raw: str) -> None:
+            path = Path(raw)
+            try:
+                refs.add(path.resolve())
+            except (OSError, RuntimeError, ValueError):
+                refs.add(path.absolute())
+
         with closing(self._connect()) as db:
             for row in db.execute("SELECT id, path, thumbnail_path, thumbnail_raw_path FROM clips"):
                 if str(row["id"]) in exclude_clip_ids:
@@ -294,11 +301,11 @@ class Database:
                 for col in ("path", "thumbnail_path", "thumbnail_raw_path"):
                     raw = str(row[col] or "").strip()
                     if raw:
-                        refs.add(Path(raw).resolve())
+                        add_reference(raw)
             for row in db.execute("SELECT source FROM projects"):
                 raw_src = str(row["source"] or "").strip()
                 if raw_src and not raw_src.lower().startswith(("http://", "https://")):
-                    refs.add(Path(raw_src).resolve())
+                    add_reference(raw_src)
         return refs
 
     def projects(self, limit: int = 100) -> list[dict[str, Any]]:

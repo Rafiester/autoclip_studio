@@ -12,8 +12,9 @@ from typing import Callable
 if sys.platform == "darwin":
     os.environ.setdefault("QT_MEDIA_BACKEND", "darwin")
 
-from PySide6.QtCore import QFileInfo, QPoint, QSignalBlocker, QSize, QThread, QTimer, Qt, QUrl, Slot
+from PySide6.QtCore import QFileInfo, QLockFile, QPoint, QSignalBlocker, QSize, QThread, QTimer, Qt, QUrl, Slot
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon, QImage, QPixmap
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
@@ -36,6 +37,7 @@ from .project_naming import derive_project_name, resolve_existing_project_output
 from .providers import AIProvider, ProviderError
 from .smart_reframe import REFRAME_MODES, REFRAME_STYLES
 from .speech_engine import MODELS
+from .storage import CleanupResult, StorageService
 from .subtitles import SrtValidationError, SrtValidationResult, parse_srt_file
 from .thumbnails import export_thumbnail
 from .transcription import SpeechProgress
@@ -62,6 +64,7 @@ from .ui.sidebar import (
     ALL_ROUTES_BY_INDEX, ALL_ROUTES_BY_KEY, LEGACY_ROUTE_ALIASES, FloatingSidebar, ThemePreviewCard,
 )
 from .ui.speech_view import SpeechProgressView, SpeechSettingsView
+from .ui.storage_view import StorageView
 from .ui.style import (
     STYLESHEET, SectionCard, configure_form_layout, configure_input,
     install_global_wheel_protection, protect_from_wheel, theme_manager,
@@ -83,6 +86,7 @@ class MainWindow(QMainWindow):
     PAGE_DEPENDENCIES = 7
     PAGE_GENERAL = 8
     PAGE_APPEARANCE = 9
+    PAGE_STORAGE = 10
 
     NAV_ITEMS = [
         "Project", "Processing Queue", "Generated Clips", "Caption Templates",
@@ -97,7 +101,13 @@ class MainWindow(QMainWindow):
         if on_startup_stage is not None:
             on_startup_stage("Restoring workspace…", 0.52)
         self.database = Database()
-        self.database.recover_interrupted_projects()
+        self._storage_lock = QLockFile(str(self.database.path.with_suffix(".storage.lock").absolute()))
+        self._storage_lock.setStaleLockTime(0)
+        if self._storage_lock.tryLock(0):
+            try:
+                self.database.recover_interrupted_projects()
+            finally:
+                self._storage_lock.unlock()
         if on_startup_stage is not None:
             on_startup_stage("Preparing media engines…", 0.68)
         self.pipeline = Pipeline(self.database, self.settings)
@@ -179,6 +189,7 @@ class MainWindow(QMainWindow):
         ai_providers_page = self._settings_page()
         transcription_page = self._speech_settings_page()
         performance_page = self._performance_page()
+        storage_page = self._storage_page()
         dependencies_page = self._dependencies_page()
 
         self.settings_dialog = SettingsDialog(
@@ -234,6 +245,16 @@ class MainWindow(QMainWindow):
                     ),
                     performance_page,
                     self.performance_view._save,
+                ),
+                (
+                    SettingsCategorySpec(
+                        "settings.storage", "Storage & Cache", "hard-drive",
+                        "Inspect storage, clear cache, and manage generated files",
+                        explicit_save=False,
+                        footer_note="Cleanup requires confirmation and applies immediately.",
+                    ),
+                    storage_page,
+                    None,
                 ),
                 (
                     SettingsCategorySpec(
@@ -933,15 +954,14 @@ class MainWindow(QMainWindow):
         cache_form.addRow(self.general_cache_check)
 
         cache_row = QHBoxLayout(); cache_row.setSpacing(10)
-        self.cache_size_label = QLabel("Calculating…", objectName="muted")
-        clear_cache_btn = QPushButton("Clear temporary cache", objectName="subtle")
-        clear_cache_btn.clicked.connect(self._clear_temporary_cache)
+        manage_storage = QPushButton("Manage Storage && Cache", objectName="subtle")
+        manage_storage.clicked.connect(lambda: self.settings_dialog.select_category("settings.storage"))
         reset_settings = QPushButton("Reset to defaults", objectName="subtle")
         reset_settings.clicked.connect(self.reset_all_settings)
-        cache_row.addWidget(self.cache_size_label, 1)
-        cache_row.addWidget(clear_cache_btn)
+        cache_row.addWidget(manage_storage)
         cache_row.addWidget(reset_settings)
-        cache_form.addRow("Cache footprint", cache_row)
+        cache_row.addStretch()
+        cache_form.addRow(cache_row)
         page.addWidget(cache_card)
 
         self.general_status = self._wrapping_label("", object_name="muted")
@@ -992,29 +1012,6 @@ class MainWindow(QMainWindow):
         page.addStretch()
         return outer
 
-    def _refresh_cache_footprint(self) -> None:
-        if not hasattr(self, "cache_size_label"):
-            return
-        total = 0
-        if CACHE_DIR.is_dir():
-            for path in CACHE_DIR.rglob("*"):
-                if path.is_file():
-                    try:
-                        total += path.stat().st_size
-                    except OSError:
-                        pass
-        mb = total / (1024 * 1024)
-        self.cache_size_label.setText(f"{mb:.1f} MB in local cache" if mb >= 1.0 else f"{total / 1024:.0f} KB in local cache")
-
-    def _clear_temporary_cache(self) -> None:
-        if self.worker_thread is not None:
-            self.general_status.setText("Wait for active processing to finish before clearing cache.")
-            return
-        for sub in ("jobs", "youtube-metadata", "youtube-subtitles"):
-            shutil.rmtree(CACHE_DIR / sub, ignore_errors=True)
-        self._refresh_cache_footprint()
-        self.general_status.setText("Temporary job and metadata caches cleared (saved clips and settings preserved).")
-
     @staticmethod
     def _spin(minimum: int, maximum: int, value: int, suffix: str = "") -> QSpinBox:
         widget = QSpinBox(); widget.setRange(minimum, maximum); widget.setValue(value); widget.setSuffix(suffix)
@@ -1042,6 +1039,49 @@ class MainWindow(QMainWindow):
         page.addWidget(self.dependency_view, 1)
         return outer
 
+    def _storage_page(self) -> QWidget:
+        outer, page = self._page("Storage & Cache", "Inspect local usage and manage cached and generated files")
+        self.storage_view = StorageView(StorageService(self.database), self._storage_scan_options,
+                                        self._prepare_storage_cleanup, self.open_output_folder)
+        self.storage_view.cleanup_finished.connect(self._storage_cleanup_finished)
+        self.storage_view.idle.connect(self._finish_close)
+        page.addWidget(self.storage_view)
+        return outer
+
+    def _storage_scan_options(self) -> dict:
+        playing_path = (self.player.source().toLocalFile()
+                        if self.player.playbackState() != QMediaPlayer.PlaybackState.StoppedState else "")
+        return {
+            "output": str(self.settings.data.get("output_dir") or ""),
+            "in_use": (self.local_source_input.text().strip(), self.srt_input.text().strip(),
+                       playing_path, self.caption_library.player.source().toLocalFile()),
+            "busy_ids": self.thumb_runner.busy_ids(),
+        }
+
+    def _prepare_storage_cleanup(self, generated: bool) -> str:
+        if self.closing or self.worker_thread or self.utility_threads or self.caption_library.busy:
+            return "Cleanup is unavailable while media tasks are running. Try again when they finish."
+        if self.youtube_preview.busy or self.youtube_preview.debounce.isActive() or self.local_preview.busy:
+            return "A source preview is updating. Try again when it finishes."
+        if not self._storage_lock.tryLock(0):
+            return "Another AutoClip Studio window is processing or cleaning storage."
+        if generated and self.player.playbackState() == QMediaPlayer.PlaybackState.StoppedState:
+            self.clip_detail.release_media()
+        self.stack.setEnabled(False)
+        return ""
+
+    @Slot(object)
+    def _storage_cleanup_finished(self, report: CleanupResult) -> None:
+        self._storage_lock.unlock()
+        self.stack.setEnabled(not self.closing)
+        if report.in_trash or report.failed:
+            self.clips_library.sync_after_deletion(set(report.deleted_ids))
+            self.clip_rows = None
+            if not self.closing:
+                self.refresh_all(preserve_playback=self.player.playbackState() != QMediaPlayer.PlaybackState.StoppedState)
+        if not self.closing:
+            QTimer.singleShot(0, self.dispatch_next_queued_job)
+
     def _save_performance_settings(self, perf) -> None:
         self.settings.data["performance"] = asdict(perf)
         self.settings.save()
@@ -1063,8 +1103,8 @@ class MainWindow(QMainWindow):
             )
             if key == "settings.performance":
                 self.performance_view.ensure_loaded()
-        if key == "settings.general":
-            self._refresh_cache_footprint()
+        if key == "settings.storage":
+            self.storage_view.refresh()
         elif key == "settings.transcription" and hasattr(self, "speech_settings"):
             self.speech_settings.ensure_loaded()
         elif key == "settings.dependencies" and hasattr(self, "dependency_view"):
@@ -1398,6 +1438,8 @@ class MainWindow(QMainWindow):
         self._sync_highlight_mode_availability(refresh_replay=True)
 
     def generate(self) -> None:
+        if self.storage_view.cleaning:
+            return
         if self.speech_utility_active:
             QMessageBox.information(self, "Speech task active", "Wait for the current speech task to finish first.")
             return
@@ -1494,7 +1536,9 @@ class MainWindow(QMainWindow):
             self.refresh_all()
             self.show_page(self.PAGE_QUEUE)
             return
-        self._start_worker(project_id, options)
+        if not self._start_worker(project_id, options):
+            self.refresh_all()
+            self.show_page(self.PAGE_QUEUE)
 
     def _has_duplicate_project(self, snapshot: dict) -> bool:
         def signature(data: dict) -> dict:
@@ -1523,14 +1567,17 @@ class MainWindow(QMainWindow):
         *,
         resume_analysis: bool = False,
         explicit_retry: bool = False,
-    ) -> None:
-        if self.worker_thread is not None:
+    ) -> bool:
+        if self.worker_thread is not None or self.storage_view.cleaning or self.closing:
             self._log("WARNING", f"Skipped duplicate start for {project_id}: another job is already running.")
-            return
+            return False
         vid = youtube_id(options.source) if is_youtube_url(options.source) else ""
         if download_coordinator().is_download_active(project_id=project_id, video_id=vid or ""):
             self._log("WARNING", f"Download for {project_id} is already in progress.")
-            return
+            return False
+        if not self._storage_lock.tryLock(0):
+            self._log("INFO", "Another AutoClip Studio window is processing or cleaning storage. The project can be started from the queue.")
+            return False
         self.pipeline.manager.reset()
         self._active_project_id = project_id
         self.worker_thread = QThread(self)
@@ -1568,6 +1615,7 @@ class MainWindow(QMainWindow):
         self.show_download(not resume_analysis and is_youtube_url(options.source))
         self.worker_thread.start(); self.show_page(self.PAGE_QUEUE)
         self.refresh_all()
+        return True
 
     def _selected_project(self) -> dict | None:
         return self.queue_panel.selected_project()
@@ -1619,7 +1667,7 @@ class MainWindow(QMainWindow):
             self.dispatch_next_queued_job()
 
     def dispatch_next_queued_job(self) -> bool:
-        if self.queue_paused or self.worker_thread or self.speech_utility_active or self.closing:
+        if self.queue_paused or self.worker_thread or self.speech_utility_active or self.closing or self.storage_view.cleaning:
             return False
         queued = self.database.next_queued_project()
         if not queued:
@@ -1630,8 +1678,7 @@ class MainWindow(QMainWindow):
             self.database.update_project(queued["id"], status="failed", error="Saved project options could not be read.")
             self.refresh_all()
             return False
-        self._start_worker(queued["id"], options)
-        return True
+        return self._start_worker(queued["id"], options)
 
     def _project_output_folder(self, project: dict) -> Path:
         try:
@@ -1657,6 +1704,8 @@ class MainWindow(QMainWindow):
 
     @Slot(str, str)
     def _handle_queue_action(self, action: str, project_id: str) -> None:
+        if self.storage_view.cleaning:
+            return
         projects = self.project_rows or self.database.projects()
         project = next((p for p in projects if str(p["id"]) == project_id), None)
         if not project:
@@ -1975,6 +2024,7 @@ class MainWindow(QMainWindow):
         if self.worker_thread:
             self.worker_thread.deleteLater()
         self.worker_thread = None; self.worker = None; self._active_project_id = None
+        self._storage_lock.unlock()
         self.refresh_all()
         started_next = self.dispatch_next_queued_job()
         if not started_next:
@@ -1983,7 +2033,7 @@ class MainWindow(QMainWindow):
         self._refresh_queue_overview()
         self._finish_close()
 
-    def refresh_all(self) -> None:
+    def refresh_all(self, *, preserve_playback: bool = False) -> None:
         projects, clips = self.database.projects(), self.database.clips()
         projects_changed = projects != self.project_rows
         clips_changed = clips != self.clip_rows
@@ -2002,7 +2052,7 @@ class MainWindow(QMainWindow):
         for clip in clips:
             thumb_file = Path(clip.get("thumbnail_path") or "")
             clip_file = Path(clip["path"])
-            if clip_file.is_file() and not thumb_file.is_file():
+            if not self.storage_view.cleaning and clip_file.is_file() and not thumb_file.is_file():
                 self.thumb_runner.submit(
                     clip["id"], clip_file, title=clip["title"],
                     profile=self.settings.performance().profile,
@@ -2014,17 +2064,21 @@ class MainWindow(QMainWindow):
         with QSignalBlocker(self.clips_library):
             self.clips_library.set_clips(clips, busy_ids=busy_ids)
         self.clip_rows = clips
-        if on_clips_page:
+        if on_clips_page and not preserve_playback:
             self.preview_selected()
-        elif hasattr(self, "clip_detail") and not self.clip_detail.player.source().isEmpty():
+        elif not preserve_playback and hasattr(self, "clip_detail") and not self.clip_detail.player.source().isEmpty():
             self.clip_detail.release_media()
 
     @Slot(dict)
     def _on_clip_selected(self, clip: dict) -> None:
+        if self.storage_view.cleaning:
+            return
         cid = str(clip.get("id") or "")
         self.clip_detail.display_clip(clip or None, busy=bool(cid and self.thumb_runner.is_busy(cid)))
 
     def preview_selected(self) -> None:
+        if self.storage_view.cleaning:
+            return
         clip = self._selected_clip()
         cid = str(clip.get("id") or "") if clip else ""
         self.clip_detail.display_clip(clip, busy=bool(cid and self.thumb_runner.is_busy(cid)))
@@ -2168,6 +2222,8 @@ class MainWindow(QMainWindow):
         self.execute_clip_deletion(clips, delete_files=dialog.delete_files)
 
     def execute_clip_deletion(self, clips: list[dict], *, delete_files: bool = False) -> None:
+        if self.storage_view.cleaning:
+            return
         def _release_handles(target_paths: set[Path]) -> None:
             active_src = self.player.source().toLocalFile()
             current_clip = self._selected_clip()
@@ -2571,6 +2627,8 @@ class MainWindow(QMainWindow):
             self._start_speech_task,
             defer_probes=True,
         )
+        self.speech_settings.manage_cache_btn.clicked.connect(
+            lambda: self.settings_dialog.select_category("settings.storage"))
         layout.addWidget(self.speech_settings)
         layout.addStretch()
         return outer
@@ -2579,7 +2637,7 @@ class MainWindow(QMainWindow):
         self._refresh_project_config_summary()
 
     def _start_speech_task(self, function: Callable[[], object], done: Callable[[object], None]) -> bool:
-        if self.worker_thread or self.utility_threads:
+        if self.worker_thread or self.utility_threads or self.storage_view.cleaning:
             self.speech_settings.status.setText("Wait for the current task to finish.")
             return False
 
@@ -2660,7 +2718,7 @@ class MainWindow(QMainWindow):
     def _finish_close(self) -> None:
         if (self.closing and not self.worker_thread and not self.utility_threads
                 and not self.caption_library.busy and not self.youtube_preview.busy
-                and not self.local_preview.busy):
+                and not self.local_preview.busy and not self.storage_view.thread):
             self.close()
 
     def save_local_settings(self) -> None:
@@ -2746,7 +2804,8 @@ class MainWindow(QMainWindow):
             self.local_preview.cancel()
             self.pipeline.manager.cancel()
             self.utility_cancel.set()
-        if self.worker_thread or self.utility_threads or self.caption_library.busy or self.youtube_preview.busy or self.local_preview.busy:
+        if (self.worker_thread or self.utility_threads or self.caption_library.busy or self.youtube_preview.busy
+                or self.local_preview.busy or self.storage_view.thread):
             self.setEnabled(False)
             self.setWindowTitle("AutoClip Studio — Shutting down…")
             event.ignore()

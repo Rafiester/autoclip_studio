@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -27,6 +28,7 @@ class ClipDeletionReport:
     cleaned_missing_count: int = 0
     failed_items: list[tuple[str, str]] = field(default_factory=list)  # (title, error_message)
     skipped_shared_assets: int = 0
+    failed_assets: int = 0
 
 
 def open_clip_file(path: Path) -> bool:
@@ -133,7 +135,7 @@ def _prune_manifest_clips(project_dir: Path, removed_clip_paths: set[Path]) -> N
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    clips = data.get("clips")
+    clips = data.get("clips") if isinstance(data, dict) else None
     if not isinstance(clips, list):
         return
     filtered = []
@@ -151,14 +153,21 @@ def _prune_manifest_clips(project_dir: Path, removed_clip_paths: set[Path]) -> N
     if not changed:
         return
     data["clips"] = filtered
-    tmp_path = project_dir / "project.json.tmp"
+    tmp_path = None
     try:
-        tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=project_dir, prefix=".project-",
+                                suffix=".tmp", delete=False) as stream:
+            tmp_path = Path(stream.name)
+            json.dump(data, stream, indent=2, ensure_ascii=False)
         tmp_path.replace(manifest_path)
     except OSError as exc:
-        LOG.warning("Failed to update manifest %s after clip removal: %s", manifest_path, exc)
+        LOG.warning("Failed to update a project manifest after clip removal (%s).", type(exc).__name__)
     finally:
-        tmp_path.unlink(missing_ok=True)
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def delete_clips_transaction(
@@ -169,6 +178,8 @@ def delete_clips_transaction(
     trash_fn: Callable[[Path], tuple[bool, str]] | None = None,
     release_handles: Callable[[set[Path]], None] | None = None,
     protected_roots: tuple[Path, ...] = _DEFAULT_PROTECTED_ROOTS,
+    eligible: Callable[[Path], bool] | None = None,
+    can_update_manifest: Callable[[Path], bool] | None = None,
 ) -> ClipDeletionReport:
     """Safely remove clips from library and optionally move clip-specific files to Trash."""
     report = ClipDeletionReport(requested_count=len(clips))
@@ -206,6 +217,9 @@ def delete_clips_transaction(
         cid = str(clip.get("id") or "")
         title = str(clip.get("title") or cid or "Clip")
         clip_path = Path(str(clip.get("path") or ""))
+        if eligible is not None and not eligible(clip_path):
+            report.failed_items.append((title, "The file changed or is protected."))
+            continue
         had_file = clip_path.is_file()
 
         if had_file:
@@ -238,15 +252,21 @@ def delete_clips_transaction(
             t_path = Path(raw_t)
             if not t_path.is_file():
                 continue
+            if eligible is not None and not eligible(t_path):
+                report.skipped_shared_assets += 1
+                continue
             if is_protected_asset(t_path, protected_refs=remaining_refs, protected_roots=protected_roots):
                 report.skipped_shared_assets += 1
                 continue
-            trash(t_path)
+            ok, _ = trash(t_path)
+            if not ok or t_path.exists():
+                report.failed_assets += 1
 
     if succeeded_ids:
         database.delete_clips(succeeded_ids)
         report.deleted_ids = succeeded_ids
         for proj_dir, paths_set in manifest_updates.items():
-            _prune_manifest_clips(proj_dir, paths_set)
+            if can_update_manifest is None or can_update_manifest(proj_dir / "project.json"):
+                _prune_manifest_clips(proj_dir, paths_set)
 
     return report

@@ -284,6 +284,9 @@ class ThumbnailTaskRunner(QObject):
         fut = self._inflight.get(clip_id)
         return fut is not None and not fut.done()
 
+    def busy_ids(self) -> frozenset[str]:
+        return frozenset(cid for cid in tuple(self._inflight) if self.is_busy(cid))
+
     def submit(
         self,
         clip_id: str,

@@ -12,7 +12,7 @@ from PySide6.QtCore import QElapsedTimer, QThread, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
+    QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy,
     QSpinBox, QVBoxLayout, QWidget,
 )
 
@@ -243,16 +243,6 @@ _LANGUAGE_OPTIONS: tuple[tuple[str, str], ...] = (
     ("Vietnamese (vi)", "vi"),
     ("Thai (th)", "th"),
 )
-
-
-def _format_bytes(num_bytes: int) -> str:
-    if num_bytes < 1024:
-        return f"{num_bytes} B"
-    if num_bytes < 1024 ** 2:
-        return f"{num_bytes / 1024:.1f} KB"
-    if num_bytes < 1024 ** 3:
-        return f"{num_bytes / (1024 ** 2):.1f} MB"
-    return f"{num_bytes / (1024 ** 3):.2f} GB"
 
 
 def _shorten_hardware_name(name: str) -> str:
@@ -720,18 +710,14 @@ class SpeechSettingsView(QWidget):
         cache_lay = QVBoxLayout(cache_sub_content)
         cache_lay.setContentsMargins(14, 12, 14, 12)
         cache_lay.setSpacing(8)
-        self.cache_size_label = QLabel("", objectName="muted")
-        self.cache_size_label.setWordWrap(True)
-        cache_lay.addWidget(self.cache_size_label)
         cache_btns = FlowLayout(spacing=8)
         self.open_cache_btn = AnimatedHoverButton("Open Transcript Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
         self.open_cache_btn.setIcon(lucide_icon("database", t_icons["text_secondary"], 15))
         self.open_cache_btn.clicked.connect(self.open_transcript_cache)
-        self.clear_cache_btn = AnimatedHoverButton("Clear Transcript Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
-        self.clear_cache_btn.setIcon(lucide_icon("trash-2", t_icons["text_secondary"], 15))
-        self.clear_cache_btn.clicked.connect(self.clear_cache)
+        self.manage_cache_btn = AnimatedHoverButton("Manage Storage && Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.manage_cache_btn.setIcon(lucide_icon("hard-drive", t_icons["text_secondary"], 15))
         cache_btns.addWidget(self.open_cache_btn)
-        cache_btns.addWidget(self.clear_cache_btn)
+        cache_btns.addWidget(self.manage_cache_btn)
         cache_lay.addLayout(cache_btns)
         st_lay.addWidget(self.cache_sub_toggle)
         st_lay.addWidget(self.cache_sub_body)
@@ -1039,17 +1025,6 @@ class SpeechSettingsView(QWidget):
         else:
             self.engine_detect_label.setText("Purfview Faster-Whisper-XXL not detected (optional on Windows; Python Faster-Whisper is built-in).")
 
-        cache_dir = CACHE_DIR / "transcripts"
-        try:
-            if cache_dir.is_dir():
-                files = [p for p in cache_dir.glob("*.json") if re.fullmatch(r"[a-f0-9]{20}|[a-f0-9]{32}", p.stem)]
-                total_bytes = sum(p.stat().st_size for p in files)
-                self.cache_size_label.setText(f"Cached transcripts: {len(files)} files ({_format_bytes(total_bytes)})")
-            else:
-                self.cache_size_label.setText("Cached transcripts: 0 files (0 B)")
-        except OSError:
-            self.cache_size_label.setText("Cached transcripts: size unavailable")
-
     @staticmethod
     def _combo(items: tuple[str, ...], current: str) -> QComboBox:
         field = configure_input(QComboBox())
@@ -1150,23 +1125,6 @@ class SpeechSettingsView(QWidget):
 
     def open_transcript_cache(self) -> None:
         self._open(CACHE_DIR / "transcripts")
-
-    def clear_cache(self) -> None:
-        answer = QMessageBox.question(
-            self, "Clear Transcript Cache", "Remove reusable transcript cache files? Failed-project checkpoints and exports are kept.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        def clear() -> int:
-            paths = [p for p in (CACHE_DIR / "transcripts").glob("*.json")
-                     if re.fullmatch(r"[a-f0-9]{20}|[a-f0-9]{32}", p.stem)]
-            for path in paths:
-                path.unlink(missing_ok=True)
-            return len(paths)
-
-        self._start(clear, lambda count: (self._refresh_storage_summary(), self.status.setText(f"Removed {count} cached transcripts.")), "Clearing cache…")
 
     def _open(self, path: Path) -> None:
         try:

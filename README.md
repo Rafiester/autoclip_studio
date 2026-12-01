@@ -133,6 +133,12 @@ You can also launch `dist/AutoClipStudio.app` after building it locally. The bun
 3. Choose the clip count and duration range. Optionally supply an SRT or use available YouTube subtitles.
 4. Generate clips, then preview and export the results.
 
+### Manage local storage
+
+Open **Settings → Storage & Cache** to see managed storage, available disk space, and the last scan time. Select cache categories to estimate how much space you can clear. Clearing cache permanently removes eligible files and may require AutoClip Studio to download, transcribe, or analyze a source again.
+
+Use **Clear Generated Clips** to move verified library videos and their eligible thumbnails to the Trash or Recycle Bin. The confirmation shows the estimated size. The system may retain that space until the bin is emptied. AutoClip Studio keeps project history, transcript exports, original imports, and installed models. In-use files and job retry data are protected.
+
 ## Software architecture
 
 ```mermaid

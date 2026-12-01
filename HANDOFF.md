@@ -2,9 +2,22 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Global native UI refinement
+**Current Phase:** Storage & Cache management
 
 ## Execution Status
+
+### Storage & Cache management
+
+- Settings opens the inventory on demand between Performance and Dependencies. General and Transcription link to this page for cache cleanup. Scans and confirmed cleanup use the existing background thread mechanism. Opening the category, refreshing, and completing cleanup refresh the inventory. Disk space is reported per detected volume, and file sizes use decimal units.
+- Downloaded Videos recognizes published media in `cache/downloads`. Transcript Cache includes the existing Whisper JSON files with word timings and YouTube subtitle JSON. Analysis Cache covers AI and Smart Detection results in `cache/highlights`, replay and artwork in `cache/youtube-metadata`, crop and speaker-tracking plans in `cache/tracking`, and recognized yt-dlp JSON. Temporary Files includes known caption preview files and abandoned job captions or local download copies. The scanner leaves resumable `cache/downloads/workspaces`, saved analysis checkpoints, unrecognized files, and OS-level temporary directories alone. Current ingestion does not write a separate persistent extracted-audio cache.
+- The managed inventory includes the platform data root's cache, logs, database and settings plus verified content in the default and configured output roots. It counts file identities once and rejects linked paths, Windows reparse points, hard links for deletion, and paths outside the allowed roots. Installed models in `cache/models` are shown as protected usage. External model stores, dependency installations, application runtimes, credentials, templates, original sources, and imported subtitles are outside ordinary cleanup.
+- The Settings cleanup and desktop job startup share a per-database lock. Active processing blocks cleanup. Queued jobs retain matching downloads and reusable fingerprinted transcripts and analysis. Retry checkpoints, active previews, current playback, and thumbnail workers protect their files. Cleanup refreshes eligibility and verifies each confirmed file identity immediately before acting.
+- Generated cleanup checks SQLite records against an approved output location and matching project manifest, or the legacy project-ID folder and generated filename. It reuses the clip deletion transaction and OS Trash support. It removes only verified missing records and records whose media was successfully moved. Failed media deletions remain in the library. Shared thumbnails, transcript exports, and project/queue history are retained. A successful operation refreshes library counts and prunes removed manifest entries.
+- Windows verification rendered and fully decoded two **5.00 s, 360×640** Smart Detection clips using a local video and SRT in an isolated data directory. Between renders, Settings permanently removed **366 B** of analysis cache, moved **815.3 KB** of verified video and thumbnails to the native Recycle Bin, preserved the original video, subtitle, unrelated output and project history, and rebuilt the analysis cache on the next job. The existing NVENC smoke also passed with a **6.30 s** clip. Native Dark **1024×574** and Light **760×600** Settings captures at **156.25%** had no horizontal overflow. The local captures and rendered fixture are in `%TEMP%\oshorts-storage-native-c7e197f1adac4024aef2d18f1ba40e42`.
+- The Windows Storage, Queue, and Generated Clips rerun reported **16 passed, 1 skipped**. The broader Project, Settings, Queue, clips, theme, and speech regression run reported **33 passed**, with Queue and clips coverage repeated in the focused run. A separate native check verified the calculating state, canceled confirmation, and a real paused clip that remained protected. The account could create junctions and hard links and lacked permission to create the file symlink fixture.
+- macOS and separate physical storage volumes were unavailable. Exports without verifiable library ownership, including partial output in an unverified project folder, remain on disk. Reported bytes are logical file sizes. Moving files to Trash can leave the space allocated until the bin is emptied.
+- The render harness closed its native window and released the job lock. Its Python process lingered after the window closed and was stopped. The pre-change checkout reproduced that behavior after its native event loop returned successfully. The separate Settings and playback harness exited normally.
+- Pre-change checkpoint `storage-cache-pre-implementation` identifies `5b9925f`. The implementation is tagged `storage-cache-verified`.
 
 ### Global UI refinement
 

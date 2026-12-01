@@ -38,6 +38,7 @@ SETTINGS_CHILD_ROUTES: tuple[NavRouteSpec, ...] = (
     NavRouteSpec("settings.ai_providers", "AI Providers", "globe", 4),
     NavRouteSpec("settings.transcription", "Transcription", "captions", 5),
     NavRouteSpec("settings.performance", "Performance", "clock", 6),
+    NavRouteSpec("settings.storage", "Storage & Cache", "hard-drive", 10),
     NavRouteSpec("settings.dependencies", "Dependencies", "download", 7),
 )
 
@@ -64,6 +65,7 @@ LEGACY_ROUTE_ALIASES: dict[str, str] = {
     "transcription": "settings.transcription",
     "speech-to-text": "settings.transcription",
     "performance": "settings.performance",
+    "storage & cache": "settings.storage",
     "dependencies": "settings.dependencies",
     "dependency manager": "settings.dependencies",
 }
