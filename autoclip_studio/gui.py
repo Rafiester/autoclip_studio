@@ -448,18 +448,19 @@ class MainWindow(QMainWindow):
         self.max_duration = configure_input(self._spin(15, 180, int(proj_defaults.get("max_duration", 60)), " sec"))
         self.aspect = configure_input(QComboBox(), min_contents_length=8); self.aspect.addItems(["9:16", "1:1", "4:5", "16:9"])
         self.aspect.setCurrentText(str(proj_defaults.get("aspect_ratio", "9:16")))
-        self.resolution = configure_input(QComboBox(), min_contents_length=12); self.resolution.addItems(["1080x1920", "720x1280", "1080x1080", "1080x1350", "1920x1080"])
-        self.resolution.setCurrentText(str(proj_defaults.get("resolution", "1080x1920")))
+        self.resolution = configure_input(QComboBox(), min_contents_length=28)
+        self.resolution.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._populate_resolution_combo(str(proj_defaults.get("resolution", "1080x1920")))
         self.aspect.currentTextChanged.connect(self._aspect_changed)
         self.clip_count.valueChanged.connect(self._persist_project_preferences)
         self.min_duration.valueChanged.connect(self._persist_project_preferences)
         self.max_duration.valueChanged.connect(self._persist_project_preferences)
-        self.resolution.currentTextChanged.connect(self._persist_project_preferences)
+        self.resolution.currentIndexChanged.connect(self._persist_project_preferences)
         grid.addWidget(QLabel("Number of clips"), 0, 0); grid.addWidget(self.clip_count, 0, 1)
         grid.addWidget(QLabel("Minimum duration"), 0, 2); grid.addWidget(self.min_duration, 0, 3)
         grid.addWidget(QLabel("Maximum duration"), 1, 0); grid.addWidget(self.max_duration, 1, 1)
         grid.addWidget(QLabel("Aspect ratio"), 1, 2); grid.addWidget(self.aspect, 1, 3)
-        grid.addWidget(QLabel("Resolution"), 2, 0); grid.addWidget(self.resolution, 2, 1)
+        grid.addWidget(QLabel("Video size"), 2, 0); grid.addWidget(self.resolution, 2, 1, 1, 3)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         form.addWidget(settings_group)
@@ -1172,7 +1173,7 @@ class MainWindow(QMainWindow):
         options = ProjectOptions(
             source=source, clip_count=self.clip_count.value(), min_duration=self.min_duration.value(),
             max_duration=self.max_duration.value(), aspect_ratio=self.aspect.currentText(),
-            resolution=self.resolution.currentText(), face_tracking=(reframe_mode != "off"),
+            resolution=str(self.resolution.currentData() or "1080x1920"), face_tracking=(reframe_mode != "off"),
             reframe_mode=reframe_mode,
             reframe_style=reframe_style,
             captions=self.captions.isChecked(), caption_template=self.template_combo.currentText(),
@@ -1980,7 +1981,7 @@ class MainWindow(QMainWindow):
             "min_duration": int(self.min_duration.value()),
             "max_duration": int(self.max_duration.value()),
             "aspect_ratio": self.aspect.currentText(),
-            "resolution": self.resolution.currentText(),
+            "resolution": str(self.resolution.currentData() or "1080x1920"),
             "reframe_mode": str(self.reframe_combo.currentData() or "auto"),
             "reframe_style": str(self.reframe_style_combo.currentData() or "natural") if hasattr(self, "reframe_style_combo") else "natural",
             "captions": bool(self.captions.isChecked()),
@@ -1990,9 +1991,54 @@ class MainWindow(QMainWindow):
             "use_youtube_subtitles": bool(self.use_yt_subtitles_check.isChecked()),
         }, debounced=True)
 
+    @staticmethod
+    def _aspect_ratio_icon(ratio_key: str, color_hex: str) -> QIcon:
+        from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+        dims = {
+            "9:16": (7, 13),
+            "4:5": (9, 12),
+            "1:1": (11, 11),
+            "16:9": (14, 8),
+        }
+        w, h = dims.get(ratio_key, (9, 12))
+        pix = QPixmap(16, 16)
+        pix.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(color_hex), 1.5)
+        painter.setPen(pen)
+        x = (16 - w) / 2
+        y = (16 - h) / 2
+        painter.drawRoundedRect(int(round(x)), int(round(y)), w, h, 2, 2)
+        painter.end()
+        return QIcon(pix)
+
+    def _populate_resolution_combo(self, selected_resolution: str) -> None:
+        t = theme_manager().tokens
+        options: tuple[tuple[str, str, str, bool], ...] = (
+            ("1080x1920", "9:16", "Vertical (9:16) — 1080 × 1920 | TikTok, Instagram Reels, YouTube Shorts · Recommended", True),
+            ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280 | Faster export, smaller file", False),
+            ("1080x1350", "4:5", "Portrait (4:5) — 1080 × 1350 | Instagram Feed", False),
+            ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080 | Instagram & Facebook Feed", False),
+            ("1920x1080", "16:9", "Landscape (16:9) — 1920 × 1080 | YouTube", False),
+        )
+        self.resolution.blockSignals(True)
+        try:
+            self.resolution.clear()
+            for res_value, ratio_key, label, recommended in options:
+                icon = self._aspect_ratio_icon(ratio_key, t["brand_primary"] if recommended else t["text_secondary"])
+                self.resolution.addItem(icon, label, res_value)
+            idx = self.resolution.findData(selected_resolution)
+            self.resolution.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            self.resolution.blockSignals(False)
+
     def _aspect_changed(self, ratio: str) -> None:
         recommended = {"9:16": "1080x1920", "1:1": "1080x1080", "4:5": "1080x1350", "16:9": "1920x1080"}
-        self.resolution.setCurrentText(recommended.get(ratio, "1080x1920"))
+        target_res = recommended.get(ratio, "1080x1920")
+        idx = self.resolution.findData(target_res)
+        if idx >= 0:
+            self.resolution.setCurrentIndex(idx)
         self._persist_project_preferences()
 
     def _populate_model_combo(self, saved_model: str, cached_models: list[str]) -> None:
