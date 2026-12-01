@@ -101,12 +101,17 @@ def score_frame(
     return total, gray, True
 
 
-def extract_frame_at(clip_path: Path, timestamp: float) -> QImage:
-    """Extract a single frame at `timestamp` seconds from `clip_path` and release capture."""
-    capture = cv2.VideoCapture(str(clip_path))
-    try:
+class ThumbnailFrameReader:
+    """An OpenCV capture owned by one caller or worker thread."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._capture = cv2.VideoCapture(str(path))
+
+    def read(self, timestamp: float) -> QImage:
+        capture = self._capture
         if not capture.isOpened():
-            raise RuntimeError(f"Could not open video for frame extraction: {clip_path}")
+            raise RuntimeError(f"Could not open video for frame extraction: {self.path}")
         fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
         frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
         duration = frame_count / fps if fps > 0 and frame_count > 0 else 0.0
@@ -117,10 +122,20 @@ def extract_frame_at(clip_path: Path, timestamp: float) -> QImage:
             capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ok, frame = capture.read()
         if not ok or frame is None:
-            raise RuntimeError(f"Could not decode frame at {timestamp:.2f}s from {clip_path}")
+            raise RuntimeError(f"Could not decode frame at {timestamp:.2f}s from {self.path}")
         return _bgr_to_qimage(frame)
+
+    def close(self) -> None:
+        self._capture.release()
+
+
+def extract_frame_at(clip_path: Path, timestamp: float) -> QImage:
+    """Extract a single frame at `timestamp` seconds from `clip_path` and release capture."""
+    reader = ThumbnailFrameReader(clip_path)
+    try:
+        return reader.read(timestamp)
     finally:
-        capture.release()
+        reader.close()
 
 
 def _save_preview_and_raw(frame_bgr: np.ndarray, raw_path: Path, preview_path: Path, preview_width: int = 360) -> None:
@@ -159,6 +174,7 @@ def generate_clip_thumbnail(
     profile: str = "balanced",
     force: bool = False,
     existing_cache_key: str = "",
+    selected_frame: QImage | None = None,
 ) -> ThumbnailResult:
     """Select the best frame from `clip_path` (or extract `timestamp`) and save raw + preview images."""
     thumb_dir = output_dir or (clip_path.parent / "thumbnails")
@@ -175,7 +191,7 @@ def generate_clip_thumbnail(
         return ThumbnailResult(preview_path, raw_path, timestamp or 0.0, cache_key, 0.0)
 
     if timestamp is not None:
-        image = extract_frame_at(clip_path, timestamp)
+        image = selected_frame if selected_frame is not None else extract_frame_at(clip_path, timestamp)
         frame_bgr = _qimage_to_bgr(image)
         _save_preview_and_raw(frame_bgr, raw_path, preview_path)
         return ThumbnailResult(preview_path, raw_path, timestamp, cache_key, 100.0)

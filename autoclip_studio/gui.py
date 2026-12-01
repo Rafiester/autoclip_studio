@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from .caption_qc import CAPTION_QC_LOG_PREFIX
 from .captions import TEMPLATE_DEFAULT, TEMPLATES
 from .clip_cleanup import delete_clips_transaction, open_clip_file, reveal_in_file_manager
 from .config import SettingsStore, credential_store_name
@@ -1565,6 +1566,9 @@ class MainWindow(QMainWindow):
     def on_progress(self, value: int, message: str) -> None:
         if self.pipeline.manager.cancel_event.is_set() or self.pipeline.manager.pause_event.is_set():
             return
+        if message.startswith(CAPTION_QC_LOG_PREFIX):
+            self._log("INFO", message)
+            return
         if value >= 12 and not self.download_view.isHidden():
             self.show_download(False)
         if value == 12:
@@ -1775,13 +1779,19 @@ class MainWindow(QMainWindow):
         if not clip_path.is_file():
             return
         dialog = FramePickerDialog(clip_path, float(clip["duration"]), clip.get("thumbnail_timestamp"), self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            timestamp, frame = dialog.selected_timestamp, dialog.selected_frame
+        finally:
+            dialog.deleteLater()
+        if frame is None or not clip_path.is_file():
             return
         self.clips_library.set_clip_busy(clip["id"], True)
         self.clip_detail.display_clip(clip, busy=True)
         self.thumb_runner.submit(
             clip["id"], clip_path, title=clip["title"],
-            timestamp=dialog.selected_timestamp,
+            timestamp=timestamp, selected_frame=frame,
             profile=self.settings.performance().profile, force=True,
         )
 

@@ -99,6 +99,7 @@ def test_render_falls_back_and_publishes_only_valid_output(monkeypatch, tmp_path
     final = tmp_path / "clip.mp4"
     final.write_bytes(b"previous export")
     commands = []
+    progress = []
     manager = ProcessManager()
 
     def run(command, **_kwargs):
@@ -108,10 +109,17 @@ def test_render_falls_back_and_publishes_only_valid_output(monkeypatch, tmp_path
         assert staged != final
         staged.write_bytes(codec.encode())
         if codec in {"h264_nvenc", "h264_videotoolbox"}:
+            _kwargs["on_output"]("out_time_us=3000000")
+            _kwargs["on_output"]("progress=continue")
             raise subprocess.CalledProcessError(1, command, output="Simulated encoder failure")
+        for line in ("out_time_us=N/A", "progress=continue", "out_time=00:00:01.000",
+                     "progress=continue", "out_time_us=6500000", "progress=end"):
+            _kwargs["on_output"](line)
 
     def validate(path, _manager):
         assert path.read_bytes() == b"libx264"
+        assert final.read_bytes() == b"previous export"
+        assert progress == [0.5, 0.999]
         if validator_fails:
             raise RuntimeError("Simulated validation failure")
         return 6.0
@@ -128,11 +136,53 @@ def test_render_falls_back_and_publishes_only_valid_output(monkeypatch, tmp_path
     )
     if validator_fails:
         with pytest.raises(RuntimeError, match="validation failure"):
-            rendering.render_clip(*args, dimensions=(1280, 720))
+            rendering.render_clip(*args, dimensions=(1280, 720), on_encode_progress=progress.append)
         assert final.read_bytes() == b"previous export"
     else:
-        assert rendering.render_clip(*args, dimensions=(1280, 720)) == 6
+        assert rendering.render_clip(*args, dimensions=(1280, 720), on_encode_progress=progress.append) == 6
         assert final.read_bytes() == b"libx264"
     expected_hw = "h264_videotoolbox" if __import__("sys").platform == "darwin" else "h264_nvenc"
     assert commands == [expected_hw, "libx264"]
     assert list(tmp_path.glob("*.mp4")) == [final]
+
+
+def test_source_metadata_reuse_preserves_rotation_and_rejects_changed_source(monkeypatch, tmp_path):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"original")
+    probe_calls = []
+
+    def probe(path, _manager):
+        probe_calls.append(path)
+        return {"streams": [
+            {"codec_type": "video", "width": 1280, "height": 720, "avg_frame_rate": "25/1",
+             "r_frame_rate": "30/1", "side_data_list": [{"rotation": -90}]},
+            {"codec_type": "audio"},
+        ], "format": {"duration": "10.0"}}
+
+    monkeypatch.setattr(rendering, "probe", probe)
+    manager = ProcessManager()
+    metadata = rendering.source_metadata(source, manager)
+    assert metadata.dimensions == (720, 1280)
+    assert (metadata.fps, metadata.is_vfr, metadata.has_audio, metadata.duration) == (25, True, True, 10)
+    commands = []
+
+    def render(command, **_kwargs):
+        commands.append(command)
+        Path(command[-1]).write_bytes(b"rendered")
+
+    monkeypatch.setattr(manager, "run", render)
+    monkeypatch.setattr(rendering, "find_media_tool", lambda _name: "ffmpeg")
+    monkeypatch.setattr(rendering, "validate_mp4", lambda *_args: 6.0)
+    output = tmp_path / "clip.mp4"
+    args = (source, Highlight(0, 6, "Title", "", "", 70), Transcript(10, "en", []),
+            output, tmp_path / "work", (360, 640), "9:16", False, False,
+            "Impact", False, manager, lambda _message: None)
+    for _ in range(2):
+        assert rendering.render_clip(*args, metadata=metadata) == 6
+    assert probe_calls == [source]
+    assert all("asetpts=PTS-STARTPTS" in command for command in commands)
+    assert all(any(str(arg).startswith("fps=25") for arg in command) for command in commands)
+    source.write_bytes(b"replacement with different length")
+    with pytest.raises(RuntimeError, match="source video changed"):
+        rendering.render_clip(*args, metadata=metadata)
+    assert len(commands) == 2 and output.read_bytes() == b"rendered"

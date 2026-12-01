@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from autoclip_studio import dependencies as deps
@@ -152,13 +153,23 @@ def test_dependency_manager_ui_renders_in_main_window(tmp_path: Path, monkeypatc
     from autoclip_studio.gui import MainWindow
 
     monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "deps.db"))
+    # Exercise the modal and model rows without scanning the host cache and packages.
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.inspect_all_dependencies", lambda **_kwargs: [])
+    monkeypatch.setattr(deps, "find_model", lambda *_args: None)
     window = MainWindow()
     try:
-        idx = window.NAV_ITEMS.index("Dependencies")
-        window.show_page(idx)
+        dialog = window.open_settings("settings.dependencies", modal=False)
         app.processEvents()
+        assert dialog.active_category == "settings.dependencies"
+        assert dialog.detail_stack.currentWidget().widget().isAncestorOf(window.dependency_view)
+        assert dialog.isVisible()
+        for _ in range(150):
+            if window.dependency_view.check_btn.isEnabled():
+                break
+            QTest.qWait(100)
         assert window.dependency_view.model_combo.count() >= 7
         assert window.dependency_view.check_btn.isEnabled()
         assert window.dependency_view.repair_btn.isEnabled()
     finally:
+        window.settings_dialog.close()
         window.close()

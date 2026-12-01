@@ -196,20 +196,16 @@ def test_global_wheel_protection_preserves_values_scrolls_pages_and_allows_inten
             app.processEvents()
 
             # Check every QComboBox, QSpinBox, QDoubleSpinBox, QSlider across ALL pages
-            page_indices = [
-                win.PAGE_PROJECT,
-                win.PAGE_QUEUE,
-                win.PAGE_CLIPS,
-                win.PAGE_TEMPLATES,
-                win.PAGE_AI_PROVIDERS,
-                win.PAGE_TRANSCRIPTION,
-                win.PAGE_PERFORMANCE,
-                win.PAGE_DEPENDENCIES,
-            ]
-            for page_idx in page_indices:
-                win.show_page(page_idx)
+            for route in (*PRIMARY_NAV_ROUTES, *SETTINGS_CHILD_ROUTES):
+                if route in SETTINGS_CHILD_ROUTES:
+                    dialog = win.open_settings(route.key, modal=False)
+                    assert dialog.active_category == route.key
+                    page_widget = dialog.detail_stack.currentWidget().widget()
+                else:
+                    win.show_page(route.page_index)
+                    page_widget = win.stack.currentWidget()
                 app.processEvents()
-                page_widget = win.stack.widget(page_idx)
+                assert page_widget.isVisible()
 
                 for combo in page_widget.findChildren(QComboBox):
                     if combo.count() < 2:
@@ -251,6 +247,7 @@ def test_global_wheel_protection_preserves_values_scrolls_pages_and_allows_inten
                     _send_wheel(slider, angle_y=-120)
                     app.processEvents()
                     assert slider.value() == orig_val
+            win.settings_dialog.close()
 
         # Also verify standalone dialog slider (FramePickerDialog)
         fake_clip = tmp_path / "c.mp4"
@@ -327,5 +324,6 @@ def test_global_wheel_protection_preserves_values_scrolls_pages_and_allows_inten
         for ctrl in (win.clip_count, win.resolution, win.srt_offset, win.caption_library.y_slider):
             assert ctrl.focusPolicy() != Qt.FocusPolicy.NoFocus
     finally:
+        win.settings_dialog.close()
         win.set_appearance("dark")
         win.close()

@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from threading import Event
 
 import cv2
 import numpy as np
+from PySide6.QtCore import QThreadPool
 from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from autoclip_studio.database import Database
@@ -98,6 +101,61 @@ def test_manual_frame_selection_and_1080x1920_export(tmp_path: Path) -> None:
     assert exported.is_file()
     img = QImage(str(exported))
     assert img.width() == 1080 and img.height() == 1920
+
+
+def test_frame_picker_coalesces_seeks_and_releases_its_reader(tmp_path: Path, monkeypatch) -> None:
+    app = _app()
+    started = Event()
+    finish_first = Event()
+    released = Event()
+    reads = []
+
+    class Reader:
+        def __init__(self, path: Path) -> None:
+            assert path == tmp_path / "clip.mp4"
+
+        def read(self, timestamp: float) -> QImage:
+            reads.append(timestamp)
+            if len(reads) == 1:
+                started.set()
+                finish_first.wait(5)
+            image = QImage(16, 16, QImage.Format.Format_RGB888)
+            image.fill("red" if len(reads) == 1 else "blue")
+            return image
+
+        def close(self) -> None:
+            released.set()
+
+    monkeypatch.setattr("autoclip_studio.ui.clips_view.ThumbnailFrameReader", Reader)
+    dialog = FramePickerDialog(tmp_path / "clip.mp4", 10, initial_ts=2)
+    dialog.show()
+    try:
+        for _ in range(100):
+            if started.is_set():
+                break
+            QTest.qWait(10)
+        assert started.is_set()
+        for tick in range(42, 70):
+            dialog.slider.setValue(tick)
+        QTest.qWait(30)
+        dialog.accept()
+        assert dialog.isVisible() and not dialog.save_button.isEnabled()
+        finish_first.set()
+        for _ in range(100):
+            if dialog.selected_frame is not None:
+                break
+            QTest.qWait(10)
+        assert reads == [2, 69 / 20]
+        assert dialog.selected_frame.pixelColor(0, 0).name() == "#0000ff"
+        assert dialog.save_button.isEnabled()
+        dialog.accept()
+        assert dialog.result() == dialog.DialogCode.Accepted
+        assert released.wait(1)
+    finally:
+        finish_first.set()
+        dialog.close()
+        assert QThreadPool.globalInstance().waitForDone(5000)
+        app.processEvents()
 
 
 def test_database_thumbnail_persistence_and_clip_deletion(tmp_path: Path, monkeypatch) -> None:

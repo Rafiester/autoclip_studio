@@ -3,10 +3,12 @@ from __future__ import annotations
 import math
 import os
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from .caption_qc import CaptionQcIssue, check_captions
 from .models import Highlight, Transcript, Word
 
 SYNC_MODES = ("precise", "readable")
@@ -1077,6 +1079,7 @@ def write_ass(
     y_ratio: float = DEFAULT_CAPTION_Y_RATIO,
     avoid_faces: bool = True,
     face_regions: list[FaceZone] | tuple[FaceZone, ...] | None = None,
+    on_qc: Callable[[tuple[CaptionQcIssue, ...]], None] | None = None,
 ) -> None:
     template = TEMPLATES.get(template_name, TEMPLATES[TEMPLATE_DEFAULT])
     profile = _SYNC_PROFILES.get(str(sync_mode).lower(), _SYNC_PROFILES["precise"])
@@ -1088,6 +1091,9 @@ def write_ass(
         avoid_faces=avoid_faces,
         face_regions=face_regions,
     )
-    for cue in build_caption_cues(transcript, highlight, template, fps=fps, sync_mode=sync_mode, offset_ms=offset_ms):
+    cues = build_caption_cues(transcript, highlight, template, fps=fps, sync_mode=sync_mode, offset_ms=offset_ms)
+    for cue in cues:
         script.group(cue, profile)
     script.write(output)
+    if on_qc is not None:
+        on_qc(check_captions(cues))

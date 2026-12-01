@@ -3,15 +3,18 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import mkstemp
 from typing import Callable
 
+from .caption_qc import CAPTION_QC_LOG_PREFIX, CaptionQcIssue
 from .captions import DEFAULT_CAPTION_Y_RATIO, FaceZone, write_ass
 from .media import probe, validate_mp4
 from .models import Highlight, Transcript
 from .performance import ProfileLimits
-from .process import ProcessManager, find_media_tool
+from .process import CancelledError, ProcessManager, find_media_tool
 from .smart_reframe import FramingPlan, FramingSegment, analyze_smart_reframe, keyframes_to_crop_x_expression
 from .tracking import crop_x_expression, track_faces
 
@@ -30,57 +33,53 @@ def _parse_rate(value: object) -> float | None:
     return fps if 5.0 <= fps <= 240.0 else None
 
 
-def _stream_metadata(
-    source: Path,
-    manager: ProcessManager,
-    dimensions: tuple[int, int] | None,
-) -> tuple[tuple[int, int], float | None, bool, bool]:
-    """Return ((width, height), fps, is_vfr, has_audio) cleanly, tolerating synthetic/mocked calls."""
-    info: dict | None = None
-    if dimensions is None:
-        info = probe(source, manager)
-    elif source.is_file():
-        try:
-            info = probe(source, manager)
-        except Exception:
-            info = None
-    if not info:
-        return dimensions or (0, 0), None, False, False
+def _file_stamp(source: Path) -> tuple[int, int, int, int]:
+    stat = source.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
+
+@dataclass(frozen=True, slots=True)
+class SourceMetadata:
+    dimensions: tuple[int, int]
+    fps: float | None = None
+    is_vfr: bool = False
+    has_audio: bool = False
+    duration: float = 0.0
+    file_stamp: tuple[int, int, int, int] | None = None
+
+    def check_source(self, source: Path) -> None:
+        if self.file_stamp is not None and _file_stamp(source) != self.file_stamp:
+            raise RuntimeError("The source video changed during processing. Start a new project with the updated file.")
+
+
+def source_metadata(source: Path, manager: ProcessManager) -> SourceMetadata:
+    stamp = _file_stamp(source)
+    info = probe(source, manager)
     streams = info.get("streams", [])
     video = next((item for item in streams if item.get("codec_type") == "video"), None)
-    has_audio = any(item.get("codec_type") == "audio" for item in streams)
-    if dimensions is None:
-        if not video:
-            raise RuntimeError("The source has no video stream.")
-        width, height = int(video["width"]), int(video["height"])
-        for side_data in video.get("side_data_list", []):
-            rotation = side_data.get("rotation", 0)
-            if abs(rotation) % 180 == 90:
-                width, height = height, width
-                break
-        dims = (width, height)
-    else:
-        dims = dimensions
-
-    avg_fps = _parse_rate(video.get("avg_frame_rate") if video else None)
-    r_fps = _parse_rate(video.get("r_frame_rate") if video else None)
-    fps = avg_fps or r_fps
-    is_vfr = bool(avg_fps and r_fps and abs(r_fps - avg_fps) > 1.5)
-    return dims, fps, is_vfr, has_audio
-
-
-def source_dimensions(source: Path, manager: ProcessManager) -> tuple[int, int]:
-    info = probe(source, manager)
-    video = next((item for item in info.get("streams", []) if item.get("codec_type") == "video"), None)
     if not video:
         raise RuntimeError("The source has no video stream.")
     width, height = int(video["width"]), int(video["height"])
     for side_data in video.get("side_data_list", []):
         rotation = side_data.get("rotation", 0)
         if abs(rotation) % 180 == 90:
-            return height, width
-    return width, height
+            width, height = height, width
+            break
+    has_audio = any(item.get("codec_type") == "audio" for item in streams)
+    avg_fps = _parse_rate(video.get("avg_frame_rate"))
+    r_fps = _parse_rate(video.get("r_frame_rate"))
+    is_vfr = bool(avg_fps and r_fps and abs(r_fps - avg_fps) > 1.5)
+    try:
+        duration = float(info.get("format", {}).get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    metadata = SourceMetadata((width, height), avg_fps or r_fps, is_vfr, has_audio, duration, stamp)
+    metadata.check_source(source)
+    return metadata
+
+
+def source_dimensions(source: Path, manager: ProcessManager) -> tuple[int, int]:
+    return source_metadata(source, manager).dimensions
 
 
 _ENCODER_PROBE_CACHE: dict[tuple[str, str], bool] = {}
@@ -160,6 +159,8 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
                 caption_template: str, hardware: bool, manager: ProcessManager,
                 log: Callable[[str], None], *,
                 dimensions: tuple[int, int] | None = None,
+                metadata: SourceMetadata | None = None,
+                on_encode_progress: Callable[[float], None] | None = None,
                 encoder_support: dict[str, bool] | None = None,
                 profile_limits: ProfileLimits | None = None,
                 cache_enabled: bool = False,
@@ -172,7 +173,18 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
                 caption_avoid_faces: bool = True) -> float:
     work_dir.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    (src_width, src_height), source_fps, is_vfr, has_audio = _stream_metadata(source, manager, dimensions)
+    if metadata is None:
+        try:
+            metadata = source_metadata(source, manager)
+        except CancelledError:
+            raise
+        except (OSError, subprocess.CalledProcessError, RuntimeError):
+            if dimensions is None:
+                raise
+            metadata = SourceMetadata(dimensions)
+    metadata.check_source(source)
+    src_width, src_height = dimensions or metadata.dimensions
+    source_fps, is_vfr, has_audio = metadata.fps, metadata.is_vfr, metadata.has_audio
     ratio_left, ratio_right = (float(item) for item in aspect_ratio.split(":", 1))
     target_ratio = ratio_left / ratio_right
     if src_width / src_height > target_ratio:
@@ -207,6 +219,17 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
             for w in getattr(plan, "face_windows", ()) or ()
             if w.boxes
         ]
+
+        def report_caption_qc(issues: tuple[CaptionQcIssue, ...]) -> None:
+            if not issues:
+                return
+            counts = Counter(issue.rule for issue in issues)
+            summary = ", ".join(f"{rule} ×{count}" for rule, count in counts.items())
+            starts = list(dict.fromkeys(issue.start for issue in issues if issue.start is not None))
+            examples = ", ".join(f"{start:.2f}s" for start in starts[:3])
+            location = f" ({examples} in clip)" if examples else ""
+            log(f"{CAPTION_QC_LOG_PREFIX}{summary}{location}")
+
         write_ass(
             transcript, highlight, ass_path, output_size, caption_template,
             split_screen=plan.has_split,
@@ -216,6 +239,7 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
             y_ratio=caption_y_ratio,
             avoid_faces=caption_avoid_faces,
             face_regions=face_regions,
+            on_qc=report_caption_qc,
         )
 
     vfr_fps = source_fps if is_vfr and source_fps else None
@@ -236,6 +260,15 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
     descriptor, staging_path = mkstemp(prefix=".render-", suffix=".mp4", dir=output.parent)
     os.close(descriptor)
     staging = Path(staging_path)
+    furthest_encode = 0.0
+
+    def report_encoded(seconds: float) -> None:
+        nonlocal furthest_encode
+        fraction = min(seconds / duration, 0.999) if duration > 0 else 0.0
+        if on_encode_progress is not None and fraction > furthest_encode:
+            furthest_encode = fraction
+            on_encode_progress(fraction)
+
     try:
         encoder = "cpu"
         if hardware:
@@ -252,10 +285,10 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
             command = base + ["-c:v", "h264_nvenc", "-preset", nvenc_preset, "-cq", "21", str(staging)]
             try:
                 log(f"Rendering with NVIDIA NVENC ({nvenc_preset})")
-                manager.run(command, cwd=work_dir, on_output=_ffmpeg_logger(log), output_tail=50)
+                manager.run(command, cwd=work_dir, on_output=_ffmpeg_logger(log, report_encoded), output_tail=50)
             except subprocess.CalledProcessError as error:
                 log(f"NVENC failed; retrying with CPU encoder ({_last_line(error.output)})")
-                _render_cpu(base, staging, work_dir, manager, log, preset=cpu_preset)
+                _render_cpu(base, staging, work_dir, manager, log, report_encoded, preset=cpu_preset)
         elif encoder == "videotoolbox":
             use_hevc = video_codec.lower() in {"hevc", "h265"} and hevc_videotoolbox_available(manager)
             vt_args = (
@@ -266,14 +299,15 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
             command = base + vt_args + [str(staging)]
             try:
                 log(f"Rendering with Apple VideoToolbox ({vt_name})")
-                manager.run(command, cwd=work_dir, on_output=_ffmpeg_logger(log), output_tail=50)
+                manager.run(command, cwd=work_dir, on_output=_ffmpeg_logger(log, report_encoded), output_tail=50)
             except subprocess.CalledProcessError as error:
                 log(f"VideoToolbox failed; retrying with CPU encoder ({_last_line(error.output)})")
-                _render_cpu(base, staging, work_dir, manager, log, preset=cpu_preset)
+                _render_cpu(base, staging, work_dir, manager, log, report_encoded, preset=cpu_preset)
         else:
             log(f"Rendering with CPU encoder ({cpu_preset})")
-            _render_cpu(base, staging, work_dir, manager, log, preset=cpu_preset)
+            _render_cpu(base, staging, work_dir, manager, log, report_encoded, preset=cpu_preset)
         rendered_duration = validate_mp4(staging, manager)
+        metadata.check_source(source)
         manager.check_cancelled()
         staging.replace(output)
         return rendered_duration
@@ -282,10 +316,11 @@ def render_clip(source: Path, highlight: Highlight, transcript: Transcript,
 
 
 def _render_cpu(base: list[str], output: Path, work_dir: Path,
-                manager: ProcessManager, log: Callable[[str], None], *, preset: str = "medium") -> None:
+                manager: ProcessManager, log: Callable[[str], None],
+                on_encoded: Callable[[float], None], *, preset: str = "medium") -> None:
     manager.run(
         base + ["-c:v", "libx264", "-preset", preset, "-crf", "20", str(output)],
-        cwd=work_dir, on_output=_ffmpeg_logger(log), output_tail=50,
+        cwd=work_dir, on_output=_ffmpeg_logger(log, on_encoded), output_tail=50,
     )
 
 
@@ -335,12 +370,31 @@ def detect_hw_encoder(manager: ProcessManager) -> str:
     return "nvenc" if nvenc_available(manager) else "cpu"
 
 
-def _ffmpeg_logger(log: Callable[[str], None]) -> Callable[[str], None]:
+def _ffmpeg_logger(log: Callable[[str], None], on_encoded: Callable[[float], None]) -> Callable[[str], None]:
+    seconds: float | None = None
+    timestamp = ""
+
     def emit(line: str) -> None:
+        nonlocal seconds, timestamp
         if line.startswith("out_time="):
             timestamp = line.partition("=")[2]
-            if timestamp != "N/A":
+        elif line.startswith("out_time_us="):
+            try:
+                seconds = int(line.partition("=")[2]) / 1_000_000
+            except ValueError:
+                seconds = None
+        elif line in {"progress=continue", "progress=end"}:
+            if seconds is None and timestamp.count(":") == 2 and not timestamp.startswith("-"):
+                try:
+                    hours, minutes, seconds_text = timestamp.split(":")
+                    seconds = int(hours) * 3600 + int(minutes) * 60 + float(seconds_text)
+                except ValueError:
+                    pass
+            if seconds is not None and seconds >= 0:
+                on_encoded(seconds)
+            if timestamp and timestamp != "N/A":
                 log(f"Encoded {timestamp.split('.')[0]}")
+            seconds, timestamp = None, ""
         elif "Error" in line or "failed" in line.lower():
             log(line.strip())
     return emit

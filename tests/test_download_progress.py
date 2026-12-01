@@ -1,7 +1,8 @@
 import os
+from pathlib import Path
 
 import pytest
-from PySide6.QtGui import QFontMetrics
+from PySide6.QtGui import QFontDatabase, QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -14,7 +15,16 @@ from autoclip_studio.ui.download_view import format_bytes, format_time
 @pytest.fixture(scope="module")
 def app():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance() or QApplication([])
+    # Windows' offscreen QPA does not discover installed system fonts.
+    font_id = -1
+    if os.name == "nt" and application.platformName() == "offscreen" and "Consolas" not in QFontDatabase.families():
+        font_path = Path(os.environ["WINDIR"]) / "Fonts" / "consola.ttf"
+        font_id = QFontDatabase.addApplicationFont(str(font_path))
+        assert font_id >= 0, f"Could not load the Windows transfer font: {font_path}"
+    yield application
+    if font_id >= 0:
+        QFontDatabase.removeApplicationFont(font_id)
 
 
 def test_uses_decimal_units_and_readable_eta():

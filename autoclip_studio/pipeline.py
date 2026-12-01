@@ -14,14 +14,14 @@ from .diagnostics import LOG, SUCCESS, log_error, redact
 from .download_state import DownloadState, cleanup_workspace
 from .heatmap import HeatmapPoint, parse_heatmap
 from .highlights import select_highlights
-from .media import DownloadError, DownloadProgress, acquire_source, is_youtube_url, probe, youtube_id
+from .media import DownloadError, DownloadProgress, acquire_source, is_youtube_url, youtube_id
 from .models import ProjectOptions, RenderedClip, Transcript
 from .paths import CACHE_DIR, OUTPUT_DIR
 from .performance import HardwareMonitor, resolve_profile_limits
 from .process import CancelledError, PausedError, ProcessManager
 from .project_naming import allocate_project_output_dir, derive_project_name
 from .providers import AIProvider, ProviderError
-from .rendering import render_clip, source_dimensions
+from .rendering import render_clip, source_metadata
 from .subtitles import parse_srt_file
 from .thumbnails import generate_clip_thumbnail
 from .transcription import SpeechProgress, export_transcript, transcribe
@@ -79,6 +79,9 @@ class Pipeline:
             youtube_source = is_youtube_url(options.source)
             if resume_analysis:
                 source, dimensions, transcript = _load_analysis(checkpoint)
+                metadata = source_metadata(source, self.manager)
+                if metadata.dimensions != dimensions:
+                    raise RuntimeError("The prepared video dimensions changed. Start a new project to prepare it again.")
                 yt_meta_obj = _metadata_from_options(options)
             else:
                 yt_meta_obj = _metadata_from_options(options)
@@ -113,18 +116,17 @@ class Pipeline:
                 )
                 # Download succeeded — clear transient download recovery metadata.
                 self.database.update_project(project_id, download_state="")
-                dimensions = source_dimensions(source, self.manager)
+                metadata = source_metadata(source, self.manager)
+                dimensions = metadata.dimensions
                 self.monitor.wait_if_constrained(perf, self.manager.cancel_event, self._logger(progress, 11))
                 # Transcript priority: 1) User SRT -> 2) YouTube subtitles -> 3) Local/Cloud Speech-to-Text
                 transcript = None
                 if options.srt_path:
                     self._update(project_id, 12, "Importing external SRT subtitles (transcription skipped)", progress)
-                    info = probe(source, self.manager)
-                    vid_dur = float(info.get("format", {}).get("duration") or 0.0)
                     srt_result = parse_srt_file(
                         Path(options.srt_path),
                         offset_seconds=options.srt_offset_seconds,
-                        fallback_duration=vid_dur,
+                        fallback_duration=metadata.duration,
                     )
                     transcript = srt_result.transcript
                     LOG.info(
@@ -134,8 +136,7 @@ class Pipeline:
                     )
                 elif youtube_source and vid_id and options.use_youtube_subtitles and yt_meta_obj is not None:
                     self._update(project_id, 12, "Checking YouTube subtitles / automatic captions", progress)
-                    info = probe(source, self.manager)
-                    vid_dur = float(info.get("format", {}).get("duration") or yt_meta_obj.duration or 0.0)
+                    vid_dur = metadata.duration or yt_meta_obj.duration or 0.0
                     yt_sub = fetch_youtube_transcript(
                         vid_id,
                         self.manager,
@@ -209,19 +210,34 @@ class Pipeline:
             rendered: list[RenderedClip] = []
             encoder_support: dict[str, bool] = {}
             hardware_encoding = bool(self.settings.data.get("hardware_encoding", True))
+            render_progress = 48
             for index, highlight in enumerate(highlights, 1):
                 self.manager.check_cancelled()
-                self.monitor.wait_if_constrained(perf, self.manager.cancel_event, self._logger(progress, 48))
+                self.monitor.wait_if_constrained(perf, self.manager.cancel_event, self._logger(progress, render_progress))
                 start_progress = 48 + round((index - 1) / len(highlights) * 47)
-                self._update(project_id, start_progress, f"Rendering clip {index}/{len(highlights)}", progress)
+                end_progress = 48 + round(index / len(highlights) * 47)
+                render_progress = start_progress
+                render_message = f"Rendering clip {index}/{len(highlights)}"
+                self._update(project_id, render_progress, render_message, progress)
+
+                def on_encode_progress(fraction: float) -> None:
+                    nonlocal render_progress
+                    value = min(end_progress - 1, start_progress + int(fraction * (end_progress - start_progress)))
+                    if value > render_progress:
+                        render_progress = value
+                        self._update(project_id, value, f"{render_message} ({int(fraction * 100)}% encoded)", progress)
+
+                def render_log(message: str) -> None:
+                    self._logger(progress, render_progress)(message)
+
                 slug = _slug(highlight.title) or f"clip-{index}"
                 output = project_output / f"{index:02d}-{slug}.mp4"
                 duration = render_clip(
                     source, highlight, transcript, output, job_dir / f"clip-{index}",
                     options.output_size, options.aspect_ratio, options.face_tracking,
                     options.captions, options.caption_template,
-                    hardware_encoding, self.manager, self._logger(progress, start_progress),
-                    dimensions=dimensions, encoder_support=encoder_support,
+                    hardware_encoding, self.manager, render_log,
+                    metadata=metadata, on_encode_progress=on_encode_progress, encoder_support=encoder_support,
                     profile_limits=limits, cache_enabled=options.cache_enabled,
                     reframe_mode=options.reframe_mode if options.face_tracking else "off",
                     reframe_style=options.reframe_style,

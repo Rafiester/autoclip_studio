@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from threading import Condition
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QObject, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..thumbnails import (
-    ThumbnailResult, export_thumbnail, extract_frame_at,
+    ThumbnailFrameReader, ThumbnailResult, export_thumbnail,
     generate_clip_thumbnail, max_thumbnail_workers,
 )
 from .style import protect_from_wheel
@@ -85,6 +86,57 @@ class ClipThumbnailPreview(QWidget):
             painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, self._duration_text)
 
 
+class _FramePickerSignals(QObject):
+    decoded = Signal(int, object)
+
+
+class _FramePickerDecode(QRunnable):
+    """One decoder and one replaceable pending seek for the lifetime of a picker."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+        self.signals = _FramePickerSignals()
+        self._condition = Condition()
+        self._pending: tuple[int, float] | None = None
+        self._closed = False
+
+    def request(self, generation: int, timestamp: float) -> None:
+        with self._condition:
+            if not self._closed:
+                self._pending = generation, timestamp
+                self._condition.notify()
+
+    def stop(self) -> None:
+        with self._condition:
+            self._closed = True
+            self._pending = None
+            self._condition.notify()
+
+    def run(self) -> None:
+        reader = None
+        try:
+            while True:
+                with self._condition:
+                    self._condition.wait_for(lambda: self._closed or self._pending is not None)
+                    if self._closed:
+                        return
+                    generation, timestamp = self._pending
+                    self._pending = None
+                try:
+                    if reader is None:
+                        reader = ThumbnailFrameReader(self.path)
+                    image = reader.read(timestamp)
+                except Exception:
+                    image = None
+                with self._condition:
+                    if not self._closed and self._pending is None:
+                        self.signals.decoded.emit(generation, image)
+        finally:
+            if reader is not None:
+                reader.close()
+
+
 class FramePickerDialog(QDialog):
     """Manual timeline frame selector for choosing a clip's thumbnail."""
 
@@ -93,7 +145,12 @@ class FramePickerDialog(QDialog):
         super().__init__(parent)
         self.clip_path = clip_path
         self.duration = max(0.1, duration)
-        self.selected_timestamp = initial_ts if initial_ts is not None else self.duration * 0.5
+        initial = initial_ts if initial_ts is not None else self.duration * 0.5
+        self.selected_timestamp = max(0.0, min(self.duration, initial))
+        self.selected_frame: QImage | None = None
+        self._generation = 0
+        self._closed = False
+        self._started = False
         self.setWindowTitle("Select Thumbnail Frame")
         self.resize(420, 600)
 
@@ -119,26 +176,69 @@ class FramePickerDialog(QDialog):
         buttons = QHBoxLayout()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        save = QPushButton("Use This Frame", objectName="primary")
-        save.clicked.connect(self.accept)
+        self.save_button = QPushButton("Use This Frame", objectName="primary")
+        self.save_button.clicked.connect(self.accept)
         buttons.addStretch()
         buttons.addWidget(cancel)
-        buttons.addWidget(save)
+        buttons.addWidget(self.save_button)
         layout.addLayout(buttons)
 
-        self._update_preview(self.selected_timestamp)
+        self._worker = _FramePickerDecode(clip_path)
+        self.destroyed.connect(self._worker.stop)
+        self._worker.signals.decoded.connect(self._on_decoded, Qt.ConnectionType.QueuedConnection)
+        self._seek_timer = QTimer(self)
+        self._seek_timer.setSingleShot(True)
+        self._seek_timer.setInterval(12)
+        self._seek_timer.timeout.connect(self._request_preview)
+        self.slider.sliderReleased.connect(self._flush_preview)
+        self.preview.set_thumbnail(None, self.duration, loading=True)
+        self.save_button.setEnabled(False)
+        self.slider.setFocus()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._update_preview()
 
     def _on_slide(self, value: int) -> None:
         self.selected_timestamp = min(self.duration, value / 20.0)
         self.time_label.setText(f"{self.selected_timestamp:.2f}s / {self.duration:.2f}s")
-        self._update_preview(self.selected_timestamp)
+        self._update_preview()
 
-    def _update_preview(self, ts: float) -> None:
-        try:
-            image = extract_frame_at(self.clip_path, ts)
-            self.preview.set_thumbnail(image, self.duration)
-        except Exception:
-            self.preview.set_thumbnail(None, self.duration, status="Frame unavailable")
+    def _update_preview(self) -> None:
+        if self._closed:
+            return
+        self._generation += 1
+        self.save_button.setEnabled(False)
+        self.selected_frame = None
+        if self.isVisible():
+            self._seek_timer.start()
+
+    def _request_preview(self) -> None:
+        self._worker.request(self._generation, self.selected_timestamp)
+        if not self._started:
+            self._started = True
+            QThreadPool.globalInstance().start(self._worker)
+
+    def _flush_preview(self) -> None:
+        if self._seek_timer.isActive():
+            self._seek_timer.stop()
+            self._request_preview()
+
+    @Slot(int, object)
+    def _on_decoded(self, generation: int, image: QImage | None) -> None:
+        if self._closed or generation != self._generation:
+            return
+        self.selected_frame = image
+        self.preview.set_thumbnail(image, self.duration, status="Frame unavailable" if image is None else "")
+        self.save_button.setEnabled(image is not None)
+
+    def done(self, result: int) -> None:
+        if result == QDialog.DialogCode.Accepted and self.selected_frame is None:
+            return
+        self._closed = True
+        self._seek_timer.stop()
+        self._worker.stop()
+        super().done(result)
 
 
 class ExportThumbnailDialog(QDialog):
@@ -194,6 +294,7 @@ class ThumbnailTaskRunner(QObject):
         profile: str = "balanced",
         force: bool = False,
         existing_cache_key: str = "",
+        selected_frame: QImage | None = None,
     ) -> bool:
         if self._closed or self.is_busy(clip_id):
             return False
@@ -207,6 +308,7 @@ class ThumbnailTaskRunner(QObject):
                 profile=profile,
                 force=force,
                 existing_cache_key=existing_cache_key,
+                selected_frame=selected_frame,
             )
 
         future = self._executor.submit(work)

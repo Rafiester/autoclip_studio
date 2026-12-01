@@ -200,7 +200,8 @@ def test_ai_retry_resumes_from_disk_with_cache_disabled(monkeypatch, tmp_path):
         response(200, {"choices": [{"message": {"content": '{"highlights":[{"start":0,"end":30}]}'}}]}),
     ])
     monkeypatch.setattr("autoclip_studio.pipeline.acquire_source", acquire)
-    monkeypatch.setattr("autoclip_studio.pipeline.source_dimensions", lambda *_args: (1280, 720))
+    from autoclip_studio.rendering import SourceMetadata
+    monkeypatch.setattr("autoclip_studio.pipeline.source_metadata", lambda *_args: SourceMetadata((1280, 720)))
     monkeypatch.setattr("autoclip_studio.pipeline.transcribe", transcribe)
     monkeypatch.setattr("autoclip_studio.pipeline.render_clip", render)
     requests_sent = []

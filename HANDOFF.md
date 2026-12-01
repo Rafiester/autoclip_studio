@@ -1,9 +1,18 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Premium Animated Startup Splash Screen & Startup Optimization Complete
+**Current Phase:** OpenReel P0-A to P0-C implemented and P0-D profiled
 
 ## Execution Status
+
+### OpenReel P0 follow-through
+
+- P0-A now decodes thumbnail picker frames in a single background reader and saves the accepted preview image. Current media and timestamps remain compatible. The native heartbeat p95 was about 11 ms versus 93–95 ms before. The 25% final-paint target was met in one of the two isolated pairs.
+- P0-B shares one source metadata snapshot across each job and reports FFmpeg encode progress through validated publication. Five-clip fixtures used one source probe versus seven, kept five output validations and produced byte-identical MP4s.
+- P0-C emits advisory caption checks through the render log. ASS matched the baseline across all 12 templates. The bundled Third-party notices carry the upstream MIT license.
+- P0-D was profiled only. With 100 projects and 200 clips, the single-row update cost 1.08 s p95 including Qt events, and a single clip title change cost 2.45 s p95. Widget rebuilding dominated. Further implementation requires approval.
+- The full Windows suite reported **199 passed, 1 skipped**. Focused tests and the NVENC smoke passed again after the final advisory-routing guard. The three baseline regression tests now exercise the actual Settings modal and supported font contract. The separate close-during-dependency-scan failure reproduced on the baseline and current source and remains open.
+- The optional editor, advanced editing and meme workflows remain backlog. [Windows optimization report and rollback instructions](docs/research/OPENREEL_P0_OPTIMIZATION_REPORT.md)
 
 ### Completed Tasks
 - **Premium Animated Startup Splash Screen & Startup Optimization:** (Pre-modification checkpoint: `ec2b265`)

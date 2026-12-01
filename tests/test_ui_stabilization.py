@@ -136,6 +136,12 @@ def test_unified_controls_active_job_single_cancel_and_small_window_stability(tm
         assert win.cancel_button.text() == "Cancel Download"
         assert not win.download_view.cancel_button.isVisible()
 
+        win.on_progress(48, "Rendering clip 1/2")
+        advisory = "Caption quality advisory — estimated row length ×1 (0.20s in clip)"
+        win.on_progress(48, advisory)
+        assert win.queue_status.text() == "Rendering clip 1/2"
+        assert advisory in win.live_logs.log_text()
+
         win.show_download(False)
         win.show_speech(True)
         win.on_speech_progress(SpeechProgress(

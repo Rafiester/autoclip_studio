@@ -4,6 +4,18 @@ November 25, 2026
 
 Keep the existing PySide6 application, sequential job queue, and native Windows source and OneDir workflows. Preserve local and YouTube import, optional AI providers and no-key scoring, Whisper word timestamps, face tracking, caption templates, clip preview, MP4 output, and existing project data. Apply the work in small changes with the CPU paths available throughout.
 
+## December 1 OpenReel P0 follow-through
+
+| Phase | Status |
+| --- | --- |
+| P0-A Frame Picker | Background decoder, coalescing and exact displayed-image handoff verified on Windows. The final-paint p95 target showed fixture-dependent results. |
+| P0-B Source metadata and render progress | Verified once-per-job source probing for the test fixture, monotonic encode callbacks, old-output preservation on cancellation and byte-identical validated exports. |
+| P0-C Caption quality | Verified diagnostics-only integration. All 12 templates produced byte-identical ASS with the callback enabled. |
+| P0-D Gallery and queue refresh | Profiling complete. Any changed-card/row implementation needs approval. |
+| P1 Manual editing, P2 advanced editing, P3 meme editing | Future backlog. |
+
+See the [OpenReel P0 optimization report](research/OPENREEL_P0_OPTIMIZATION_REPORT.md) for the benchmark scripts, validation results, open issues and rollback boundaries.
+
 ## Baseline from this checkout
 
 - All 8 unit tests passed on Windows with Python 3.12.16 and PySide6 6.8.3.
