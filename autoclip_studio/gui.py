@@ -721,13 +721,11 @@ class MainWindow(QMainWindow):
         form.addRow("Model", self.model_input)
         form.addRow("Fallback models", self.fallback_models_input)
         form.addRow(self.auto_fallback_check)
-        form.addRow("Multimodal", self.multimodal_check)
+        form.addRow(self.multimodal_check)
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
-        save = QPushButton("Save settings", objectName="primary"); save.clicked.connect(self.save_provider)
-        test = QPushButton("Test connection"); test.clicked.connect(self.test_provider)
-        models = QPushButton("Load models"); models.clicked.connect(self.load_models)
-        buttons.addWidget(save)
+        test = QPushButton("Test connection", objectName="subtle"); test.clicked.connect(self.test_provider)
+        models = QPushButton("Load models", objectName="subtle"); models.clicked.connect(self.load_models)
         buttons.addWidget(test)
         buttons.addWidget(models)
         buttons.addStretch()
@@ -743,7 +741,7 @@ class MainWindow(QMainWindow):
     def _general_settings_page(self) -> QWidget:
         outer, page = self._page(
             "General",
-            "Configure default export paths, hardware encoding, caching, and application preferences",
+            "Default export folder, hardware encoding, and cache preferences",
         )
         local = SectionCard("Storage & encoding")
         local_form = configure_form_layout(QFormLayout())
@@ -752,38 +750,31 @@ class MainWindow(QMainWindow):
         self.output_input.setPlaceholderText(str(OUTPUT_DIR))
         self.output_input.setAccessibleName("Output folder")
         output_row = QHBoxLayout(); output_row.setSpacing(8); output_row.addWidget(self.output_input, 1)
-        output_browse = QPushButton("Browse"); output_browse.clicked.connect(self.browse_output); output_row.addWidget(output_browse)
-        hw_label = "Use Apple VideoToolbox when available" if sys.platform == "darwin" else "Use NVENC when available"
+        output_browse = QPushButton("Browse", objectName="subtle"); output_browse.clicked.connect(self.browse_output); output_row.addWidget(output_browse)
+        hw_label = "Use Apple VideoToolbox when available" if sys.platform == "darwin" else "Use NVENC hardware encoding when available"
         self.hardware_check = QCheckBox(hw_label)
         self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
         local_form.addRow("Output folder", output_row)
-        local_form.addRow("Encoding", self.hardware_check)
+        local_form.addRow(self.hardware_check)
         page.addWidget(local)
 
-        cache_card = SectionCard("Project defaults & cache")
+        cache_card = SectionCard("Defaults & cache")
         cache_form = configure_form_layout(QFormLayout())
         cache_card.body_layout().addLayout(cache_form)
         self.general_cache_check = QCheckBox("Reuse cached downloads, transcripts, and tracking data")
         self.general_cache_check.setChecked(bool(self.settings.project_defaults().get("cache_enabled", True)))
-        cache_form.addRow("Cache", self.general_cache_check)
+        cache_form.addRow(self.general_cache_check)
 
         cache_row = QHBoxLayout(); cache_row.setSpacing(10)
         self.cache_size_label = QLabel("Calculating…", objectName="muted")
-        clear_cache_btn = QPushButton("Clear temporary cache")
+        clear_cache_btn = QPushButton("Clear temporary cache", objectName="subtle")
         clear_cache_btn.clicked.connect(self._clear_temporary_cache)
+        reset_settings = QPushButton("Reset to defaults", objectName="subtle")
+        reset_settings.clicked.connect(self.reset_all_settings)
         cache_row.addWidget(self.cache_size_label, 1)
         cache_row.addWidget(clear_cache_btn)
+        cache_row.addWidget(reset_settings)
         cache_form.addRow("Cache footprint", cache_row)
-
-        actions = QHBoxLayout(); actions.setSpacing(10)
-        save_local = QPushButton("Save general settings", objectName="primary")
-        save_local.clicked.connect(self.save_local_settings)
-        reset_settings = QPushButton("Reset to defaults")
-        reset_settings.clicked.connect(self.reset_all_settings)
-        actions.addWidget(save_local)
-        actions.addWidget(reset_settings)
-        actions.addStretch()
-        cache_form.addRow(actions)
         page.addWidget(cache_card)
 
         self.general_status = self._wrapping_label("", object_name="muted")
@@ -870,6 +861,7 @@ class MainWindow(QMainWindow):
             self.settings.performance(),
             self._save_performance_settings,
         )
+        self.performance_view.save_button.hide()
         page.addWidget(self.performance_view, 1)
         return outer
 

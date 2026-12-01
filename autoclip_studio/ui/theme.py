@@ -534,7 +534,7 @@ QPushButton#transcriptionProfileCard {{
     border: 1.5px solid {t["border_subtle"]};
     border-radius: 12px;
     padding: 0;
-    min-height: 162px;
+    min-height: 92px;
     text-align: left;
 }}
 QPushButton#transcriptionProfileCard:hover {{
@@ -549,7 +549,7 @@ QPushButton#collapsibleHeader {{
     background: {t["bg_surface"]};
     border: 1px solid {t["border_subtle"]};
     border-radius: 10px;
-    padding: 10px 14px;
+    padding: 10px 14px 10px 34px;
     text-align: left;
     font-weight: 600;
     color: {t["text_primary"]};

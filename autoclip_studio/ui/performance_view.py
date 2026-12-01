@@ -61,10 +61,10 @@ class PerformanceView(QWidget):
         self.temp_resume.setSuffix(" °C")
         self.gaming_check = QCheckBox("Gaming Mode: defer heavy jobs while TslGame.exe is running")
         self.gaming_check.setChecked(settings.gaming_mode)
-        guard_form.addRow("Thermal guard", self.thermal_check)
+        guard_form.addRow(self.thermal_check)
         guard_form.addRow("Pause threshold", self.temp_limit)
         guard_form.addRow("Resume threshold", self.temp_resume)
-        guard_form.addRow("Gaming Mode", self.gaming_check)
+        guard_form.addRow(self.gaming_check)
 
         actions = QHBoxLayout()
         self.save_button = QPushButton("Save performance settings", objectName="primary")

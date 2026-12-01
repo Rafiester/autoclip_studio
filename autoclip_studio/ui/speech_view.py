@@ -29,7 +29,7 @@ from .components import MetricGrid, StageProgressHeader, make_button, sync_butto
 from .download_view import cancel_icon
 from .dropdown import configure_rich_combo, set_combo_item_meta
 from .icons import lucide_icon
-from .motion import AnimatedHoverButton, AnimatedProfileCard, animate_collapsible
+from .motion import AnimatedChevronToggle, AnimatedHoverButton, AnimatedProfileCard, animate_collapsible
 from .style import FlowLayout, configure_form_layout, configure_input
 from .theme import SPACING, theme_manager
 
@@ -218,9 +218,9 @@ _MODEL_LABELS = {
 }
 
 TRANSCRIPTION_PROFILES: tuple[tuple[str, str, str, str], ...] = (
-    ("fast", "Fast", "Prioritizes speed & low memory", "small"),
-    ("balanced", "Balanced", "Best speed-to-accuracy ratio", "large-v3-turbo"),
-    ("high_quality", "High Quality", "Maximum speech accuracy", "large-v3"),
+    ("fast", "Fast", "Speed first.", "small"),
+    ("balanced", "Balanced", "Recommended.", "large-v3-turbo"),
+    ("high_quality", "High Quality", "Accuracy first.", "large-v3"),
 )
 
 _LANGUAGE_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -255,6 +255,19 @@ def _format_bytes(num_bytes: int) -> str:
     return f"{num_bytes / (1024 ** 3):.2f} GB"
 
 
+def _shorten_hardware_name(name: str) -> str:
+    """Shorten verbose GPU/CPU marketing strings for clean card display without changing actual detection."""
+    cleaned = re.sub(r"\s+Laptop GPU\b", "", name.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+\d+\s*GB\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned or name.strip()
+
+
+def _format_vram_gb(mib: int) -> str:
+    gb = mib / 1024.0
+    return f"{round(gb)} GB" if abs(gb - round(gb)) < 0.25 else f"{gb:.1f} GB"
+
+
 def _detect_hardware_status(current: SpeechSettings) -> dict[str, object]:
     """Gather actual hardware, acceleration, and engine readiness without fabricating capabilities."""
     gpu = gpu_info()
@@ -274,23 +287,43 @@ def _detect_hardware_status(current: SpeechSettings) -> dict[str, object]:
 
     if is_macos:
         machine = platform.machine() or "Apple Silicon"
-        processor = f"Apple Silicon ({machine})" if "arm" in machine.lower() else (platform.processor() or machine)
-        acceleration = "MLX (Apple Silicon) · CPU" if mlx_ok else "CPU only"
+        full_hw = platform.processor() or machine
+        hw_title = "Apple Silicon" if "arm" in machine.lower() else _shorten_hardware_name(full_hw)
+        hw_sub = "MLX acceleration · Unified memory" if mlx_ok else "CPU inference"
+        hw_icon = "cpu"
+        hw_tooltip = f"{full_hw} ({machine})"
         if current.engine in {"auto", "mlx"} and mlx_ok:
-            engine_label = "MLX Whisper (Apple Silicon)"
+            eng_title = "MLX Whisper"
+            eng_sub = "Apple Silicon · Local engine"
+            eng_tooltip = "Apple Silicon MLX Whisper local transcription engine"
         else:
-            engine_label = "Python Faster-Whisper"
+            eng_title = "Python Faster-Whisper"
+            eng_sub = "Built-in engine"
+            eng_tooltip = "Built-in Python Faster-Whisper (CTranslate2)"
     else:
         if gpu is not None:
-            processor = f"{gpu.name} ({gpu.total_mib / 1024:.1f} GB VRAM)"
+            hw_title = _shorten_hardware_name(gpu.name)
+            accel_str = "CUDA acceleration" if cuda_ok else "CPU fallback"
+            hw_sub = f"{_format_vram_gb(gpu.total_mib)} VRAM · {accel_str}"
+            hw_icon = "gpu"
+            hw_tooltip = f"{gpu.name} · {gpu.free_mib:,}/{gpu.total_mib:,} MiB VRAM free"
         else:
-            processor = platform.processor() or platform.machine() or "CPU"
-        acceleration = "CUDA (NVIDIA GPU) · CPU" if cuda_ok else "CPU only"
+            full_cpu = platform.processor() or platform.machine() or "CPU"
+            hw_title = _shorten_hardware_name(full_cpu)
+            hw_sub = "CPU inference · No GPU acceleration detected"
+            hw_icon = "cpu"
+            hw_tooltip = full_cpu
+
         if executable is not None and current.engine in {"auto", "purfview"}:
-            ver = f" {purfview_info.version}" if purfview_info and purfview_info.version else ""
-            engine_label = f"Purfview Faster-Whisper-XXL{ver}"
+            ver_match = re.search(r"\b(\d+(?:\.\d+)+)\b", purfview_info.version or "") if purfview_info else None
+            ver = f"v{ver_match.group(1)} · " if ver_match else ""
+            eng_title = "Purfview Faster-Whisper XXL"
+            eng_sub = f"{ver}Local engine"
+            eng_tooltip = f"Executable: {executable}"
         else:
-            engine_label = "Python Faster-Whisper"
+            eng_title = "Python Faster-Whisper"
+            eng_sub = ("CUDA acceleration · Built-in engine" if py_cuda else "CPU inference · Built-in engine")
+            eng_tooltip = "Built-in Python Faster-Whisper (CTranslate2)"
 
     if current.engine == "purfview" and executable is None:
         status_text, status_tone = "Purfview not found", "warning"
@@ -315,9 +348,13 @@ def _detect_hardware_status(current: SpeechSettings) -> dict[str, object]:
         word_ts_supported = "--word_timestamps" in purfview_info.flags
 
     return {
-        "processor": processor,
-        "acceleration": acceleration,
-        "engine": engine_label,
+        "hw_title": hw_title,
+        "hw_sub": hw_sub,
+        "hw_icon": hw_icon,
+        "hw_tooltip": hw_tooltip,
+        "eng_title": eng_title,
+        "eng_sub": eng_sub,
+        "eng_tooltip": eng_tooltip,
         "status_text": status_text,
         "status_tone": status_tone,
         "recommended_profile": recommended_profile,
@@ -378,7 +415,7 @@ class SpeechSettingsView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(14)
 
-        # 1. Compact Hardware & Engine Status Card
+        # 1. Compact Hardware & Engine Status Card (vertical two-row stack)
         hw_card = QFrame(objectName="card")
         hw_lay = QVBoxLayout(hw_card)
         hw_lay.setContentsMargins(16, 14, 16, 14)
@@ -386,7 +423,7 @@ class SpeechSettingsView(QWidget):
 
         hw_header = QHBoxLayout()
         hw_header.setSpacing(8)
-        hw_title = QLabel("Hardware & Engine Status", objectName="cardTitle")
+        hw_title = QLabel("Hardware & Engine", objectName="cardTitle")
         hw_header.addWidget(hw_title, 1)
         tone_name = {
             "success": "speechBadgeSuccess",
@@ -396,18 +433,21 @@ class SpeechSettingsView(QWidget):
         hw_header.addWidget(self.hw_badge)
         hw_lay.addLayout(hw_header)
 
-        hw_grid = QGridLayout()
-        hw_grid.setHorizontalSpacing(16)
-        hw_grid.setVerticalSpacing(6)
-        hw_grid.setColumnStretch(0, 1)
-        hw_grid.setColumnStretch(1, 1)
-        self._hw_processor_val = self._status_kv(hw_grid, 0, 0, "Processor / GPU", str(hw["processor"]))
-        self._hw_accel_val = self._status_kv(hw_grid, 0, 1, "Acceleration", str(hw["acceleration"]))
-        self._hw_engine_val = self._status_kv(hw_grid, 1, 0, "Detected Engine", str(hw["engine"]))
-        hw_lay.addLayout(hw_grid)
+        hw_lay.addWidget(self._hw_info_row(
+            icon_name=str(hw["hw_icon"]),
+            title=str(hw["hw_title"]),
+            subtitle=str(hw["hw_sub"]),
+            tooltip=str(hw["hw_tooltip"]),
+        ))
+        hw_lay.addWidget(self._hw_info_row(
+            icon_name="cpu",
+            title=str(hw["eng_title"]),
+            subtitle=str(hw["eng_sub"]),
+            tooltip=str(hw["eng_tooltip"]),
+        ))
         root.addWidget(hw_card)
 
-        # 2. Transcription Profiles
+        # 2. Compact Transcription Profiles
         prof_card = QFrame(objectName="card")
         prof_lay = QVBoxLayout(prof_card)
         prof_lay.setContentsMargins(16, 14, 16, 14)
@@ -418,10 +458,7 @@ class SpeechSettingsView(QWidget):
         prof_title_col = QVBoxLayout()
         prof_title_col.setSpacing(2)
         prof_title_col.addWidget(QLabel("Transcription Profile", objectName="cardTitle"))
-        prof_sub = QLabel(
-            "Choose a preset tuned for your workflow. Selecting a profile updates model and automatic hardware defaults.",
-            objectName="muted",
-        )
+        prof_sub = QLabel("Choose your preferred speed and accuracy.", objectName="muted")
         prof_sub.setWordWrap(True)
         prof_title_col.addWidget(prof_sub)
         prof_header.addLayout(prof_title_col, 1)
@@ -438,10 +475,11 @@ class SpeechSettingsView(QWidget):
         self.profile_buttons: dict[str, QPushButton] = {}
         recommended_key = str(hw["recommended_profile"])
         for key, title, desc, model_id in TRANSCRIPTION_PROFILES:
+            effective_desc = "Recommended." if key == recommended_key else desc
             card_btn = self._build_profile_card(
                 key=key,
                 title=title,
-                description=desc,
+                description=effective_desc,
                 model_label=_MODEL_LABELS.get(model_id, model_id),
                 recommended=(key == recommended_key),
             )
@@ -476,8 +514,8 @@ class SpeechSettingsView(QWidget):
         root.addWidget(prefs_card)
 
         # 4. Collapsible Advanced Settings (collapsed by default)
-        self.advanced_toggle, self.advanced_body = self._build_collapsible("Advanced Settings", icon_name="sliders-horizontal")
-        adv_lay = QVBoxLayout(self.advanced_body)
+        self.advanced_toggle, self.advanced_body, adv_content = self._build_collapsible("Advanced Settings")
+        adv_lay = QVBoxLayout(adv_content)
         adv_lay.setContentsMargins(16, 14, 16, 14)
         adv_lay.setSpacing(10)
 
@@ -591,18 +629,21 @@ class SpeechSettingsView(QWidget):
         root.addWidget(self.advanced_toggle)
         root.addWidget(self.advanced_body)
 
-        # 5. Collapsible Models & Storage (collapsed by default)
-        self.storage_toggle, self.storage_body = self._build_collapsible("Models && Storage", icon_name="hard-drive")
-        st_lay = QVBoxLayout(self.storage_body)
-        st_lay.setContentsMargins(16, 14, 16, 14)
-        st_lay.setSpacing(14)
+        # 5. Collapsible Models & Storage (collapsed by default, consistent nested collapsibles)
+        self.storage_toggle, self.storage_body, st_content = self._build_collapsible("Models && Storage")
+        st_lay = QVBoxLayout(st_content)
+        st_lay.setContentsMargins(14, 12, 14, 12)
+        st_lay.setSpacing(8)
+        t_icons = theme_manager().tokens
 
-        # 5a. Manage Whisper Models
-        st_lay.addWidget(QLabel("Manage Whisper Models", objectName="cardTitle"))
+        # 5a. Manage Whisper Models (collapsible sub-section)
+        self.models_sub_toggle, self.models_sub_body, models_sub_content = self._build_collapsible("Manage Whisper Models", expanded=True)
+        models_sub_lay = QVBoxLayout(models_sub_content)
+        models_sub_lay.setContentsMargins(14, 12, 14, 12)
+        models_sub_lay.setSpacing(8)
         self.model_availability_label = QLabel("", objectName="muted")
         self.model_availability_label.setWordWrap(True)
-        st_lay.addWidget(self.model_availability_label)
-        t_icons = theme_manager().tokens
+        models_sub_lay.addWidget(self.model_availability_label)
         model_btns = FlowLayout(spacing=8)
         self.download_btn = AnimatedHoverButton("Download Selected Model", objectName="subtle", accent_color=t_icons["brand_primary"])
         self.download_btn.setIcon(lucide_icon("download", t_icons["text_secondary"], 15))
@@ -612,16 +653,15 @@ class SpeechSettingsView(QWidget):
         self.open_models_btn.clicked.connect(self.open_model_cache)
         model_btns.addWidget(self.download_btn)
         model_btns.addWidget(self.open_models_btn)
-        st_lay.addLayout(model_btns)
+        models_sub_lay.addLayout(model_btns)
+        st_lay.addWidget(self.models_sub_toggle)
+        st_lay.addWidget(self.models_sub_body)
 
-        # 5b. Engine Installation
-        self._engine_install_group = QWidget()
-        self._engine_install_group.setStyleSheet("background: transparent;")
-        eng_lay = QVBoxLayout(self._engine_install_group)
-        eng_lay.setContentsMargins(0, 0, 0, 0)
+        # 5b. Engine Installation (collapsible sub-section)
+        self.engine_sub_toggle, self.engine_sub_body, eng_sub_content = self._build_collapsible("Engine Installation")
+        eng_lay = QVBoxLayout(eng_sub_content)
+        eng_lay.setContentsMargins(14, 12, 14, 12)
         eng_lay.setSpacing(8)
-        eng_lay.addWidget(QFrame(objectName="divider"))
-        eng_lay.addWidget(QLabel("Engine Installation", objectName="cardTitle"))
         self.engine_detect_label = QLabel("", objectName="muted")
         self.engine_detect_label.setWordWrap(True)
         eng_lay.addWidget(self.engine_detect_label)
@@ -644,15 +684,19 @@ class SpeechSettingsView(QWidget):
         eng_lay.addLayout(eng_btns)
         # Purfview standalone controls are Windows-oriented; hide on macOS unless user already has a path set
         if sys.platform == "darwin" and not current.executable and not current.model_directory:
-            self._engine_install_group.setVisible(False)
-        st_lay.addWidget(self._engine_install_group)
+            self.engine_sub_toggle.setVisible(False)
+            self.engine_sub_body.setVisible(False)
+        st_lay.addWidget(self.engine_sub_toggle)
+        st_lay.addWidget(self.engine_sub_body)
 
-        # 5c. Cache Management
-        st_lay.addWidget(QFrame(objectName="divider"))
-        st_lay.addWidget(QLabel("Cache Management", objectName="cardTitle"))
+        # 5c. Cache Management (collapsible sub-section)
+        self.cache_sub_toggle, self.cache_sub_body, cache_sub_content = self._build_collapsible("Cache Management")
+        cache_lay = QVBoxLayout(cache_sub_content)
+        cache_lay.setContentsMargins(14, 12, 14, 12)
+        cache_lay.setSpacing(8)
         self.cache_size_label = QLabel("", objectName="muted")
         self.cache_size_label.setWordWrap(True)
-        st_lay.addWidget(self.cache_size_label)
+        cache_lay.addWidget(self.cache_size_label)
         cache_btns = FlowLayout(spacing=8)
         self.open_cache_btn = AnimatedHoverButton("Open Transcript Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
         self.open_cache_btn.setIcon(lucide_icon("database", t_icons["text_secondary"], 15))
@@ -662,7 +706,9 @@ class SpeechSettingsView(QWidget):
         self.clear_cache_btn.clicked.connect(self.clear_cache)
         cache_btns.addWidget(self.open_cache_btn)
         cache_btns.addWidget(self.clear_cache_btn)
-        st_lay.addLayout(cache_btns)
+        cache_lay.addLayout(cache_btns)
+        st_lay.addWidget(self.cache_sub_toggle)
+        st_lay.addWidget(self.cache_sub_body)
 
         root.addWidget(self.storage_toggle)
         root.addWidget(self.storage_body)
@@ -697,16 +743,31 @@ class SpeechSettingsView(QWidget):
         self._refresh_storage_summary()
 
     @staticmethod
-    def _status_kv(grid: QGridLayout, row: int, col: int, label: str, value: str) -> QLabel:
-        box = QVBoxLayout()
-        box.setSpacing(2)
-        k_lbl = QLabel(label, objectName="muted")
-        v_lbl = QLabel(value)
-        v_lbl.setWordWrap(True)
-        box.addWidget(k_lbl)
-        box.addWidget(v_lbl)
-        grid.addLayout(box, row, col)
-        return v_lbl
+    def _hw_info_row(*, icon_name: str, title: str, subtitle: str, tooltip: str = "") -> QWidget:
+        t = theme_manager().tokens
+        row = QWidget()
+        row.setStyleSheet("background: transparent;")
+        if tooltip:
+            row.setToolTip(tooltip)
+            row.setAccessibleDescription(tooltip)
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 2, 0, 2)
+        h.setSpacing(10)
+        ico = QLabel()
+        ico.setFixedSize(20, 20)
+        ico.setPixmap(lucide_icon(icon_name, t["text_secondary"], 18).pixmap(18, 18))
+        h.addWidget(ico, 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(1)
+        t_lbl = QLabel(title)
+        t_lbl.setWordWrap(True)
+        s_lbl = QLabel(subtitle, objectName="muted")
+        s_lbl.setWordWrap(True)
+        col.addWidget(t_lbl)
+        col.addWidget(s_lbl)
+        h.addLayout(col, 1)
+        return row
 
     @staticmethod
     def _build_profile_card(*, key: str, title: str, description: str, model_label: str, recommended: bool) -> QPushButton:
@@ -718,10 +779,10 @@ class SpeechSettingsView(QWidget):
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setProperty("profileKey", key)
         btn.setProperty("profileIconName", icon_name)
-        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lay = QVBoxLayout(btn)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(6)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(4)
 
         head_row = QHBoxLayout()
         head_row.setContentsMargins(0, 0, 0, 0)
@@ -734,47 +795,44 @@ class SpeechSettingsView(QWidget):
         t_lbl.setWordWrap(True)
         t_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         head_row.addWidget(t_lbl, 1)
-        lay.addLayout(head_row)
-
         if recommended:
-            rec = QLabel("Recommended", objectName="speechBadgeAccent")
-            rec.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-            rec.setMinimumWidth(rec.sizeHint().width() + 8)
-            lay.addWidget(rec, 0, Qt.AlignmentFlag.AlignLeft)
+            rec = QLabel("Recommended", objectName="muted")
+            rec.setStyleSheet(f"color: {t['brand_accent']}; font-size: 11px; font-weight: 600;")
+            head_row.addWidget(rec, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addLayout(head_row)
 
         d_lbl = QLabel(description, objectName="muted")
         d_lbl.setWordWrap(True)
         d_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(d_lbl)
 
-        lay.addStretch(1)
-
-        m_lbl = QLabel(f"Model: {model_label}", objectName="speechBadgeMuted")
-        m_lbl.setWordWrap(True)
-        m_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        m_lbl = QLabel(model_label, objectName="speechBadgeMuted")
+        m_lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         lay.addWidget(m_lbl)
         return btn
 
-    def _build_collapsible(self, title: str, *, icon_name: str = "") -> tuple[QPushButton, QFrame]:
+    def _build_collapsible(self, title: str, *, expanded: bool = False) -> tuple[QPushButton, QFrame, QWidget]:
         t = theme_manager().tokens
-        toggle = QPushButton(title, objectName="collapsibleHeader")
-        toggle.setCheckable(True)
-        toggle.setChecked(False)
+        toggle = AnimatedChevronToggle(title, chevron_color=t["text_secondary"])
+        toggle.setChecked(expanded)
         toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        toggle.setIcon(lucide_icon("chevron-right", t["text_secondary"], 16))
 
         body = QFrame(objectName="collapsibleBody")
-        body.setVisible(False)
+        body_wrap = QVBoxLayout(body)
+        body_wrap.setContentsMargins(0, 0, 0, 0)
+        body_wrap.setSpacing(0)
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        body_wrap.addWidget(content, 0, Qt.AlignmentFlag.AlignTop)
+        body.setVisible(expanded)
 
         def on_toggled(checked: bool) -> None:
-            tokens = theme_manager().tokens
-            toggle.setIcon(lucide_icon("chevron-down" if checked else "chevron-right", tokens["text_secondary"], 16))
-            animate_collapsible(body, checked)
+            animate_collapsible(body, checked, content=content)
             if checked and toggle is self.storage_toggle:
                 self._refresh_storage_summary()
 
         toggle.toggled.connect(on_toggled)
-        return toggle, body
+        return toggle, body, content
 
     def _apply_profile(self, profile_key: str) -> None:
         mapping = {k: m for k, _t, _d, m in TRANSCRIPTION_PROFILES}

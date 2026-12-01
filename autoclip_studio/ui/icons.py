@@ -295,6 +295,14 @@ def lucide_icon(name: str, color: str = "#F5F5F7", size: int = 16) -> QIcon:
             painter.drawLine(QPointF(pos, 18), QPointF(pos, 22))
             painter.drawLine(QPointF(2, pos), QPointF(6, pos))
             painter.drawLine(QPointF(18, pos), QPointF(22, pos))
+    elif name == "gpu":
+        painter.drawRoundedRect(QRectF(3, 6, 18, 12), 2, 2)
+        painter.drawLine(QPointF(2, 9), QPointF(3, 9))
+        painter.drawLine(QPointF(2, 15), QPointF(3, 15))
+        painter.drawLine(QPointF(7, 18), QPointF(7, 20))
+        painter.drawLine(QPointF(12, 18), QPointF(12, 20))
+        painter.drawEllipse(QPointF(9, 12), 2.5, 2.5)
+        painter.drawEllipse(QPointF(16, 12), 2.5, 2.5)
     elif name == "sliders-horizontal":
         for y, knob_x in ((6, 14), (12, 8), (18, 16)):
             painter.drawLine(QPointF(3, y), QPointF(knob_x - 2, y))

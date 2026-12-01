@@ -5,16 +5,16 @@ import os
 import sys
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QAbstractScrollArea, QPushButton, QScrollArea, QWidget
 
 
 @dataclass(frozen=True, slots=True)
 class MotionTokens:
     fast_ms: int = 120
     standard_ms: int = 150
-    expand_ms: int = 160
+    expand_ms: int = 190
     easing_out: QEasingCurve.Type = QEasingCurve.Type.OutCubic
     easing_in: QEasingCurve.Type = QEasingCurve.Type.InCubic
 
@@ -53,35 +53,77 @@ def prefers_reduced_motion() -> bool:
     return False
 
 
+def _find_scroll_area(widget: QWidget) -> QScrollArea | None:
+    cur = widget.parentWidget()
+    while cur is not None:
+        if isinstance(cur, QScrollArea):
+            return cur
+        if isinstance(cur, QAbstractScrollArea):
+            return None
+        cur = cur.parentWidget()
+    return None
+
+
+def _measure_content_height(body: QWidget, content: QWidget | None) -> int:
+    target = content if content is not None else body
+    parent = body.parentWidget()
+    avail_w = 0
+    if parent is not None and parent.contentsRect().width() > 0:
+        avail_w = parent.contentsRect().width()
+    elif body.width() > 0:
+        avail_w = body.width()
+    layout = target.layout()
+    if layout is not None:
+        layout.activate()
+        if avail_w > 0 and layout.hasHeightForWidth():
+            h = layout.totalHeightForWidth(avail_w)
+            if h > 0:
+                return h
+    if avail_w > 0 and target.hasHeightForWidth():
+        h = target.heightForWidth(avail_w)
+        if h > 0:
+            return h
+    return max(target.sizeHint().height(), target.minimumSizeHint().height(), 1)
+
+
 def animate_collapsible(
     body: QWidget,
     expand: bool,
     *,
+    content: QWidget | None = None,
     duration_ms: int = MOTION.expand_ms,
 ) -> None:
-    """Smoothly expand or collapse a section body using height-only QPropertyAnimation (no opacity effects)."""
+    """Smoothly expand or collapse a section body using height-only QPropertyAnimation and scroll stabilization."""
     existing = getattr(body, _COLLAPSIBLE_ANIM_ATTR, None)
     if isinstance(existing, QPropertyAnimation):
         existing.stop()
         existing.deleteLater()
         setattr(body, _COLLAPSIBLE_ANIM_ATTR, None)
 
+    scroll = _find_scroll_area(body)
+    saved_scroll = scroll.verticalScrollBar().value() if scroll is not None else None
+
     if prefers_reduced_motion():
         body.setMaximumHeight(16777215 if expand else 0)
         body.setVisible(expand)
+        if scroll is not None and saved_scroll is not None:
+            vbar = scroll.verticalScrollBar()
+            vbar.setValue(min(saved_scroll, vbar.maximum()))
         return
 
     if expand:
+        start_h = body.height() if body.isVisible() and body.height() > 0 else 0
+        # Pin maximumHeight BEFORE showing so Qt never paints or scrolls an unclipped intermediate frame.
+        body.setMaximumHeight(start_h)
         body.setVisible(True)
-        body.setMaximumHeight(16777215)
-        layout = body.layout()
-        if layout is not None:
-            layout.activate()
-        target_h = max(body.sizeHint().height(), body.minimumSizeHint().height(), 1)
-        start_h = body.height() if 0 < body.height() < target_h else 0
-        end_h = target_h
+        target_h = _measure_content_height(body, content)
+        end_h = max(target_h, start_h + 1)
     else:
-        start_h = max(body.height(), body.sizeHint().height(), 0)
+        start_h = max(body.height(), 0)
+        if not body.isVisible() or start_h == 0:
+            body.setVisible(False)
+            body.setMaximumHeight(16777215)
+            return
         end_h = 0
 
     anim = QPropertyAnimation(body, b"maximumHeight", body)
@@ -90,9 +132,19 @@ def animate_collapsible(
     anim.setEndValue(end_h)
     anim.setEasingCurve(MOTION.easing_out if expand else MOTION.easing_in)
 
+    def _keep_scroll(_value: object) -> None:
+        if expand and scroll is not None and saved_scroll is not None:
+            vbar = scroll.verticalScrollBar()
+            if not vbar.isSliderDown() and vbar.value() != saved_scroll and saved_scroll <= vbar.maximum():
+                vbar.setValue(saved_scroll)
+
     def _done() -> None:
         if expand:
             body.setMaximumHeight(16777215)
+            if scroll is not None and saved_scroll is not None:
+                vbar = scroll.verticalScrollBar()
+                if not vbar.isSliderDown() and saved_scroll <= vbar.maximum():
+                    vbar.setValue(saved_scroll)
         else:
             body.setVisible(False)
             body.setMaximumHeight(16777215)
@@ -100,9 +152,63 @@ def animate_collapsible(
             setattr(body, _COLLAPSIBLE_ANIM_ATTR, None)
         anim.deleteLater()
 
+    anim.valueChanged.connect(_keep_scroll)
     anim.finished.connect(_done)
     setattr(body, _COLLAPSIBLE_ANIM_ATTR, anim)
     anim.start()
+
+
+class AnimatedChevronToggle(QPushButton):
+    """Collapsible section header button with smooth 0°→90° chevron rotation."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None, *, chevron_color: str = "#9CA3AF") -> None:
+        super().__init__(text, parent)
+        self.setObjectName("collapsibleHeader")
+        self.setCheckable(True)
+        self.setChecked(False)
+        self._chevron_color = chevron_color
+        self._angle = 0.0  # 0 = pointing right, 90 = pointing down
+        self._rot_anim = QVariantAnimation(self)
+        self._rot_anim.setDuration(MOTION.expand_ms)
+        self._rot_anim.setEasingCurve(MOTION.easing_out)
+        self._rot_anim.valueChanged.connect(self._on_angle_step)
+        self.toggled.connect(self._on_toggled)
+
+    def set_chevron_color(self, color_hex: str) -> None:
+        self._chevron_color = color_hex
+        self.update()
+
+    def _on_angle_step(self, value: object) -> None:
+        self._angle = float(value) if value is not None else 0.0
+        self.update()
+
+    def _on_toggled(self, checked: bool) -> None:
+        target = 90.0 if checked else 0.0
+        if prefers_reduced_motion():
+            self._angle = target
+            self.update()
+            return
+        self._rot_anim.stop()
+        self._rot_anim.setStartValue(self._angle)
+        self._rot_anim.setEndValue(target)
+        self._rot_anim.start()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        cx = 20.0
+        cy = self.height() / 2.0
+        painter.translate(cx, cy)
+        painter.rotate(self._angle)
+        pen = QPen(QColor(self._chevron_color), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        p = QPainterPath()
+        p.moveTo(-2.5, -4.5)
+        p.lineTo(2.5, 0.0)
+        p.lineTo(-2.5, 4.5)
+        painter.drawPath(p)
+        painter.end()
 
 
 class AnimatedHoverButton(QPushButton):

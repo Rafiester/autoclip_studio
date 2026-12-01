@@ -1,11 +1,24 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** UI Regression Recovery & Safe Motion Refinement Complete
+**Current Phase:** Settings Animation Fix & Compact UI Polish Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Settings Animation Fix & Compact UI Polish:** (Pre-modification checkpoint: `344bcc6`)
+  - **Clip-Drawer Collapsible Animation & Chevron Rotation ([`autoclip_studio/ui/motion.py`](autoclip_studio/ui/motion.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
+    - Replaced direct child-squashing expansion with an `AlignTop` clip-drawer wrapper (`content` inside `QFrame#collapsibleBody`), pre-computing width-aware height (`_measure_content_height`), pinning `maximumHeight` *before* `setVisible(True)`, preserving the enclosing `QScrollArea` scrollbar position across `190 ms OutCubic` expansion ticks, and restoring `16777215` max height after completion.
+    - Added `AnimatedChevronToggle` (smooth `0° → 90°` Lucide chevron rotation) and reused this consistent collapsible drawer pattern across **Advanced Settings**, **Models & Storage**, **Manage Whisper Models**, **Engine Installation**, and **Cache Management**.
+  - **Compact Hardware & Engine Card & Profile Cards ([`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py), [`autoclip_studio/ui/icons.py`](autoclip_studio/ui/icons.py)):**
+    - Added crisp `"gpu"` Lucide icon and simplified Hardware & Engine Status into two vertically stacked icon rows (`NVIDIA GeForce RTX 3050` / `6 GB VRAM · CUDA acceleration` and `Purfview Faster-Whisper XXL` / `v1.1.1 · Local engine`), moving verbose names and executable paths into tooltips.
+    - Tightened **Transcription Profile** cards (`min-height: 92px`), concise descriptions (`Fast` → `Speed first.`, `Balanced` → `Recommended.`, `High Quality` → `Accuracy first.`), inline `Recommended` label, and `"Choose your preferred speed and accuracy."` subtitle while preserving model bindings and Custom profile detection.
+  - **Cross-Category Settings Consistency ([`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/performance_view.py`](autoclip_studio/ui/performance_view.py)):**
+    - Removed duplicate inner red Save buttons from General, AI Providers, and embedded Performance tabs so the modal footer owns the single primary `Save Changes` CTA, and aligned checkboxes cleanly onto single rows without wrapped label clutter.
+  - **Focused Visual & Pytest Verification:**
+    - `verify_settings_animation_and_compact.py` (native Windows Qt): **`SETTINGS_ANIMATION_COMPACT_OK`** — verified zero scroll jumps during/after `Advanced Settings` opening (`<= 2 px` tolerance), clean rapid 4× toggle stress test, chevron rotation (`0° ↔ 90°`), all nested **Models & Storage** drawers, Light/Dark & `940×640` small-window captures, and concise `before`/`after` visual comparison across Settings tabs.
+    - Targeted pytest suite (`tests/test_transcription_engines.py`, `tests/test_persistent_settings.py`, `tests/test_performance.py`, `tests/test_ui_theme.py`, `tests/test_theme_system.py`): **26 passed**.
+
 - **UI Regression Recovery & Safe Motion Refinement:** (Pre-modification checkpoint: `960e617`)
   - **Root-Cause Audit & Reverts ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/ui/queue_workspace.py`](autoclip_studio/ui/queue_workspace.py), [`autoclip_studio/ui/style.py`](autoclip_studio/ui/style.py), [`autoclip_studio/ui/motion.py`](autoclip_studio/ui/motion.py)):**
     - Removed `animate_modal_open()` from `SettingsDialog` (was animating `windowOpacity` on a `FramelessWindowHint` + `WA_TranslucentBackground` layered window with `QGraphicsDropShadowEffect`).
