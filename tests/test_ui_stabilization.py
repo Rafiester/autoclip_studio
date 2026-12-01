@@ -111,7 +111,8 @@ def test_unified_controls_active_job_single_cancel_and_small_window_stability(tm
             win.youtube_tab_btn.height(),
         }
         assert max(heights) - min(heights) <= 2
-        assert abs(win.clip_count.height() - win.resolution.height()) <= 2
+        assert win.resolution.isHidden()
+        assert all(card.isVisible() and card.height() >= 60 for card, *_ in win.project_formats.cards.values())
 
         # Automation card uses cohesive QFormLayout (not 50/50 stretched label grid)
         assert isinstance(win.reframe_combo.parentWidget().layout().itemAt(1).layout(), QFormLayout) or any(

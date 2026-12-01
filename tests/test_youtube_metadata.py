@@ -147,9 +147,9 @@ def test_new_project_preview_debounce_stale_results_retry_and_creation(monkeypat
         assert view.skeleton.isVisible()
         window.source_input.setText(f"https://youtu.be/{OTHER}")
         assert calls[0][1].cancel_event.is_set()
-        assert not view.isVisible()
+        assert view.state == "validating" and view.thumbnail.image.isNull()
         release.set()
-        _wait_for(view.retry.isVisible)
+        _wait_for(lambda: view.state == "failed" and view.retry.isEnabled())
         assert "Could not reach YouTube" in view.status.text()
         view.retry.click()
         _wait_for(lambda: view.result is not None)
@@ -166,7 +166,7 @@ def test_new_project_preview_debounce_stale_results_retry_and_creation(monkeypat
         assert submitted[0].youtube_metadata["video_id"] == OTHER
         assert json.loads(db.projects()[0]["options"])["project_name"] == "New video title"
         window.source_input.setText(str(tmp_path / "local.mp4"))
-        assert view.result is None and not view.isVisible()
+        assert view.result is None and view.state == "invalid" and view.thumbnail.image.isNull()
     finally:
         release.set()
         window.close()

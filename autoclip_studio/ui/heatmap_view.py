@@ -1,213 +1,227 @@
-"""Compact interactive YouTube Audience Replay Heatmap widget for the Project page."""
+"""Project replay inspection using timestamped YouTube activity."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from bisect import bisect_right
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..heatmap import HeatmapPoint, HighlightRegion, format_clock, parse_heatmap, summarize_heatmap
 from .components import StatusBadge
-from .theme import SPACING, theme_manager
+from .theme import theme_manager
 
 
 class _HeatmapGraph(QWidget):
-    """Interactive red-and-black replay intensity curve with highlighted peak regions and hover inspector."""
+    peak_selected = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setMinimumHeight(88)
-        self.setMaximumHeight(112)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(138)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Audience replay graph")
+        self.setAccessibleDescription("Use Left and Right to inspect replay peaks. Selection is informational.")
         self._points: list[HeatmapPoint] = []
+        self._starts: list[float] = []
         self._regions: list[HighlightRegion] = []
-        self._hover_idx: int = -1
-        self._duration: float = 0.0
+        self._hover_idx = -1
+        self._selected = -1
+        self._duration = 0.0
 
     def set_data(self, points: list[HeatmapPoint], regions: list[HighlightRegion], duration: float = 0.0) -> None:
         self._points = points
-        self._regions = regions
-        self._duration = max(duration, points[-1].end_time if points else 0.0)
-        self._hover_idx = -1
+        self._starts = [point.start_time for point in points]
+        self._regions = sorted(regions[:5], key=lambda region: region.peak_time)
+        self._duration = max(duration, max((point.end_time for point in points), default=0.0), 1.0)
+        self._hover_idx = self._selected = -1
+        self.setToolTip("")
+        self.peak_selected.emit(None)
         self.update()
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if not self._points or self.width() <= 2:
-            return
-        ratio = max(0.0, min(1.0, event.position().x() / max(1.0, float(self.width()))))
-        idx = min(len(self._points) - 1, int(ratio * len(self._points)))
-        if idx != self._hover_idx:
-            self._hover_idx = idx
-            pt = self._points[idx]
-            self.setToolTip(
-                f"{format_clock(pt.start_time)} – {format_clock(pt.end_time)}\n"
-                f"Relative replay intensity: {round(pt.value * 100)}%"
-            )
+    @property
+    def has_data(self) -> bool:
+        return bool(self._points)
+
+    def _plot(self) -> QRectF:
+        return QRectF(self.rect()).adjusted(29, 12, -28, -28)
+
+    def _position(self, time: float, intensity: float) -> QPointF:
+        rect = self._plot()
+        return QPointF(rect.left() + time / self._duration * rect.width(),
+                       rect.bottom() - intensity * rect.height())
+
+    def _select(self, index: int) -> None:
+        self._selected = index
+        item = self._regions[index] if index >= 0 else None
+        self.peak_selected.emit(item)
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        plot = self._plot()
+        if not self._points or not plot.adjusted(0, -6, 0, 0).contains(event.position()):
+            index = -1
+        else:
+            time = (event.position().x() - plot.left()) / plot.width() * self._duration
+            index = bisect_right(self._starts, time) - 1
+            if index >= 0 and time > self._points[index].end_time:
+                index = -1
+        if index != self._hover_idx:
+            self._hover_idx = index
+            if index >= 0:
+                point = self._points[index]
+                self.setToolTip(f"{format_clock(point.start_time)}–{format_clock(point.end_time)}"
+                                f"\nRelative replay intensity: {point.value:.0%}")
+            else:
+                self.setToolTip("")
             self.update()
 
     def leaveEvent(self, event) -> None:
-        if self._hover_idx != -1:
-            self._hover_idx = -1
-            self.update()
+        self._hover_idx = -1
+        self.setToolTip("")
+        self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, event) -> None:
-        t = theme_manager().tokens
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            for index, peak in enumerate(self._regions):
+                center = self._position(peak.peak_time, peak.peak_intensity)
+                if (center - event.position()).manhattanLength() <= 16:
+                    self._select(index)
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        keys = Qt.Key
+        key = event.key()
+        if self._regions and key in (keys.Key_Left, keys.Key_Right, keys.Key_Home, keys.Key_End, keys.Key_Escape):
+            last = len(self._regions) - 1
+            index = {
+                keys.Key_Left: max(0, self._selected - 1) if self._selected >= 0 else last,
+                keys.Key_Right: min(last, self._selected + 1),
+                keys.Key_Home: 0, keys.Key_End: last, keys.Key_Escape: -1,
+            }[key]
+            self._select(index)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        tokens = theme_manager().tokens
+        accent = QColor(tokens["brand_accent"])
+        text = QColor(tokens["text_secondary"])
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        clip = QPainterPath()
-        clip.addRoundedRect(bounds, 8, 8)
-        painter.setClipPath(clip)
-        painter.fillRect(bounds, QColor(t["bg_elevated"]))
-
-        if not self._points:
-            painter.setPen(QColor(t["text_secondary"]))
-            painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, "No audience replay heatmap available for this video")
-            return
-
-        pad_x = 6.0
-        pad_top = 10.0
-        pad_bottom = 10.0
-        plot_w = max(1.0, bounds.width() - pad_x * 2)
-        plot_h = max(1.0, bounds.height() - pad_top - pad_bottom)
-        total = max(1.0, self._duration)
-
-        # Draw subtle highlighted region bands
-        for region in self._regions:
-            rx0 = pad_x + (region.start / total) * plot_w
-            rx1 = pad_x + (region.end / total) * plot_w
-            painter.fillRect(QRectF(rx0, pad_top, max(2.0, rx1 - rx0), plot_h), QColor(229, 57, 53, 42))
-
-        # Build curve path
-        coords: list[QPointF] = []
-        for pt in self._points:
-            x = pad_x + (pt.midpoint / total) * plot_w
-            y = pad_top + (1.0 - pt.value) * plot_h
-            coords.append(QPointF(x, y))
-
+        painter.setPen(QColor(tokens["brand_accent"] if self.hasFocus() else tokens["border_subtle"]))
+        painter.setBrush(QColor(tokens["bg_surface"]))
+        painter.drawRoundedRect(bounds, 8, 8)
+        rect = self._plot()
+        painter.setPen(QColor(tokens["border_subtle"]))
+        for level in (0, .5, 1):
+            painter.drawLine(self._position(0, level), self._position(self._duration, level))
+        coords = [self._position(point.midpoint, point.value) for point in self._points]
         if coords:
             line = QPainterPath(coords[0])
-            for c in coords[1:]:
-                line.lineTo(c)
-            area = QPainterPath(line)
-            area.lineTo(QPointF(coords[-1].x(), pad_top + plot_h))
-            area.lineTo(QPointF(coords[0].x(), pad_top + plot_h))
-            area.closeSubpath()
-
-            grad = QLinearGradient(0, pad_top, 0, pad_top + plot_h)
-            grad.setColorAt(0.0, QColor(229, 57, 53, 120))
-            grad.setColorAt(1.0, QColor(229, 57, 53, 12))
-            painter.fillPath(area, grad)
-            painter.setPen(QPen(QColor("#FF5A4F"), 1.8))
+            for i, (point, coordinate) in enumerate(zip(self._points, coords)):
+                follows = i > 0 and point.start_time <= self._points[i - 1].end_time + .01
+                continues = i + 1 < len(coords) and self._points[i + 1].start_time <= point.end_time + .01
+                if follows:
+                    line.lineTo(coordinate)
+                else:
+                    line.moveTo(self._position(point.start_time, point.value))
+                    line.lineTo(coordinate)
+                if not continues:
+                    line.lineTo(self._position(point.end_time, point.value))
+            painter.setPen(QPen(accent, 2))
             painter.drawPath(line)
-
-        # Draw peak markers
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#FFD45A"))
-        for region in self._regions[:5]:
-            px = pad_x + (region.peak_time / total) * plot_w
-            py = pad_top + (1.0 - region.peak_intensity) * plot_h
-            painter.drawEllipse(QPointF(px, py), 3.2, 3.2)
-
-        # Draw hover crosshair
+        for index, region in enumerate(self._regions):
+            center = self._position(region.peak_time, region.peak_intensity)
+            if index == self._selected:
+                painter.setPen(QPen(accent, 1, Qt.PenStyle.DashLine))
+                painter.drawLine(center, QPointF(center.x(), rect.bottom()))
+            painter.setPen(QPen(accent, 2))
+            painter.setBrush(accent if index == self._selected else QColor(tokens["bg_surface"]))
+            radius = 5.5 if index == self._selected else 4.0
+            painter.drawEllipse(center, radius, radius)
         if 0 <= self._hover_idx < len(coords):
-            hc = coords[self._hover_idx]
-            painter.setPen(QPen(QColor(t["text_primary"]), 1.0, Qt.PenStyle.DashLine))
-            painter.drawLine(QPointF(hc.x(), pad_top), QPointF(hc.x(), pad_top + plot_h))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["text_primary"]))
-            painter.drawEllipse(hc, 3.8, 3.8)
+            center = coords[self._hover_idx]
+            painter.setPen(QPen(text, 1, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(center.x(), rect.top()), QPointF(center.x(), rect.bottom()))
+        painter.setPen(text)
+        font = painter.font()
+        font.setPixelSize(11)
+        painter.setFont(font)
+        for fraction in (0., .25, .5, .75, 1.) if rect.width() >= 420 else (0., .5, 1.):
+            x = self._position(self._duration * fraction, 0).x()
+            painter.drawText(QRectF(x - 28, rect.bottom() + 4, 56, 17),
+                             Qt.AlignmentFlag.AlignCenter, format_clock(self._duration * fraction))
 
 
 class AudienceHeatmapWidget(QFrame):
-    """Compact Audience Heatmap summary card shown beneath YouTubePreview."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, objectName="summaryPill")
+    def __init__(self) -> None:
+        super().__init__(objectName="card")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACING["md"], SPACING["ms"], SPACING["md"], SPACING["ms"])
-        layout.setSpacing(SPACING["sm"])
-
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(6)
         header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(SPACING["sm"])
-        self.title_label = QLabel("Audience Replay Heatmap", objectName="cardTitle")
+        self.title_label = QLabel("Audience replay", objectName="cardTitle")
         self.availability_chip = StatusBadge("Unavailable", status="neutral", parent=self)
-        self.mode_chip = StatusBadge("Mode: AI Analysis", status="neutral", parent=self)
-        header.addWidget(self.title_label)
+        header.addWidget(self.title_label, 1)
         header.addWidget(self.availability_chip)
-        header.addStretch()
-        header.addWidget(self.mode_chip)
         layout.addLayout(header)
-
         self.graph = _HeatmapGraph()
+        self.graph.peak_selected.connect(self._show_selection)
         layout.addWidget(self.graph)
-
-        self.peaks_label = QLabel("", objectName="muted")
-        self.peaks_label.setWordWrap(True)
+        self.peaks_label = QLabel(wordWrap=True, objectName="muted")
         self.peaks_label.setMinimumWidth(0)
         layout.addWidget(self.peaks_label)
-
-        self.regions_label = QLabel("", objectName="muted")
-        self.regions_label.setWordWrap(True)
-        self.regions_label.setMinimumWidth(0)
-        layout.addWidget(self.regions_label)
-
+        self.selection_label = QLabel(objectName="muted", wordWrap=True)
+        layout.addWidget(self.selection_label)
         self.hide()
-
-    def set_mode_label(self, mode_text: str) -> None:
-        self.mode_chip.setText(f"Mode: {mode_text}")
 
     def clear(self) -> None:
-        self.graph.set_data([], [], 0.0)
-        self.availability_chip.setText("Unavailable")
-        self.peaks_label.setText("")
-        self.regions_label.setText("")
+        self.graph.set_data([], [])
         self.hide()
+
+    def show_state(self, label: str, message: str) -> None:
+        self.availability_chip.set_status(label, "neutral")
+        if self.graph.has_data:
+            self.graph.set_data([], [])
+        self.graph.hide()
+        self.peaks_label.setText(message)
+        self.selection_label.hide()
+        self.show()
 
     def apply_theme(self, _resolved: str = "") -> None:
         self.graph.update()
 
-    def set_heatmap(
-        self,
-        raw_heatmap: object,
-        *,
-        duration: float | None = None,
-        min_duration: float = 25.0,
-        max_duration: float = 60.0,
-        mode_text: str = "Hybrid",
-    ) -> bool:
-        points = parse_heatmap(raw_heatmap, duration=duration)
-        summary = summarize_heatmap(
-            points,
-            min_duration=min_duration,
-            max_duration=max_duration,
-            video_duration=duration,
-        )
-        self.set_mode_label(mode_text)
-        if not summary.available:
-            self.availability_chip.set_status("Heatmap Unavailable", "neutral")
-            self.graph.set_data([], [], float(duration or 0.0))
-            self.peaks_label.setText("YouTube did not provide replay heatmap data for this video.")
-            self.regions_label.setText("")
-            self.show()
-            return False
+    def _show_selection(self, region: HighlightRegion | None) -> None:
+        if region is None:
+            message = "Click a peak or use the arrow keys to inspect it."
+        else:
+            message = f"Selected peak {format_clock(region.peak_time)} · {region.peak_intensity:.0%} relative intensity"
+        self.selection_label.setText(message)
 
-        self.availability_chip.set_status(f"Heatmap Available ({len(summary.points)} pts)", "ready")
+    def set_heatmap(self, raw_heatmap: object, *, duration: float | None = None,
+                    min_duration: float = 25.0, max_duration: float = 60.0) -> bool:
+        points = parse_heatmap(raw_heatmap, duration=duration)
+        summary = summarize_heatmap(points, min_duration=min_duration, max_duration=max_duration,
+                                    video_duration=duration)
+        if not summary.available:
+            return False
+        self.availability_chip.set_status("Available", "ready")
         self.graph.set_data(list(summary.points), list(summary.regions), float(duration or 0.0))
-        if summary.peak_timestamps:
-            peaks_str = ", ".join(format_clock(ts) for ts in summary.peak_timestamps[:5])
-            self.peaks_label.setText(f"Most replayed timestamps: {peaks_str}")
-        else:
-            self.peaks_label.setText("Relative replay curve detected (no isolated sharp spikes).")
-        if summary.regions:
-            reg_str = "  •  ".join(
-                f"{format_clock(r.start)}–{format_clock(r.end)} ({r.replay_score}/100)"
-                for r in summary.regions[:4]
-            )
-            self.regions_label.setText(f"Detected highlight regions: {reg_str}")
-        else:
-            self.regions_label.setText("")
-        self.show()
+        self.graph.show()
+        self.peaks_label.setText("Relative audience activity across the source. Peak selection is for inspection.")
+        self.selection_label.setVisible(bool(summary.regions))
         return True

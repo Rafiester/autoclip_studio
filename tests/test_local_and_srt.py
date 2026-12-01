@@ -174,7 +174,7 @@ def test_new_project_ui_tabs_and_srt_import(tmp_path: Path, monkeypatch) -> None
         assert window.clip_count.value() == 3
         assert window.min_duration.value() == 25
         assert window.max_duration.value() == 60
-        assert window.generate_button.isEnabled()
+        assert not window.generate_button.isEnabled()
 
         # Switch to Local File tab & import SRT
         window.set_source_tab(1)

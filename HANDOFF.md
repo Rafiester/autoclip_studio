@@ -2,13 +2,24 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** API-free Smart Detection implemented and validated on Windows
+**Current Phase:** Interactive Project workspace implemented and validated on Windows
 
 ## Execution Status
 
+### Interactive Project workspace
+
+- The Project page has paired Clip Settings and Output Preview panels on wide windows and a single column on narrow windows. The pinned Generate Shorts footer reports the requested settings, source state and inline validation. Identical active or queued submissions are rejected. Changes to the job configuration can still be queued.
+- YouTube and local sources reuse a shared preview card, the existing metadata loader and the single-frame thumbnail path. The card preserves its height across source states. Each preview owns one worker and only the latest replacement can publish metadata or artwork. Source thumbnails fade in using the shared motion duration and respect reduced motion.
+- The native replay plot uses timestamped source intervals, displays only received data and supports mouse inspection and keyboard peak navigation. Inserting the replay chart keeps the Clip Settings viewport position when the user is already below it. Peak selection is informational. The output composition uses a still image, output dimensions and caption-template metadata with an illustrative crop or split guide.
+- Format and detection cards use the existing values persisted by SettingsStore and included in the job snapshot. The new controls retain all five output presets, clip counts 1–10, the original duration ranges, subtitle paths and offsets, Smart Reframe modes, caption templates and Hybrid weighting. Advanced options reuse the shared collapsible animation. The compact configuration status links to the existing relevant Settings category.
+- Native Windows captures cover empty and fetching states, long titles, loaded thumbnails, replay available and unavailable, lookup failure, all five format previews, a narrow Light layout and the sticky footer. Replay views used previously captured YouTube metadata to make the visual states repeatable. Source screenshots are local only in `%TEMP%\oshorts-project-captures-069cddf0` and `%TEMP%\project-final-captures-a67e7a4b`.
+- The native local-video and SRT workflow produced a **13.50 s, 720×1280** Smart Detection MP4 with the Clean caption template. FFmpeg decoded the entire file. The existing hardware render smoke passed with NVENC and a **6.30 s** output. The native window closed after the job, and the standalone verification process required cleanup after window close. macOS runtime behavior remains unverified.
+- The broad Project-related Windows regression rerun passed **74 tests**. The final focused run passed **18 tests** after the retry handoff fix, including retry before worker teardown, rapid local source replacement, keyboard and pointer replay inspection, asynchronous scroll anchoring, conditional controls and job snapshot validation.
+- Pre-change checkpoint is `project-workspace-pre-redesign` at `f304735`. The verified local implementation is tagged `project-workspace-verified`.
+
 ### Smart Detection
 
-New workspaces without an AI key default to **Smart Detection**. Saved mode selections are restored as saved. The Project page uses the shared dropdown and offers explicit alternatives when a replay-dependent mode lacks data. The Queue can retry a failed provider or switch to Smart Detection using the prepared video and transcript. Hybrid can also switch to AI Analysis when replay is missing. Most Replayed ranks independently of the AI provider.
+New workspaces without an AI key default to **Smart Detection**. Saved mode selections are restored as saved. The Project page offers explicit alternatives when a replay-dependent mode lacks data. The Queue can retry a failed provider or switch to Smart Detection using the prepared video and transcript. Hybrid can also switch to AI Analysis when replay is missing. Most Replayed ranks independently of the AI provider.
 
 The worker uses the existing source and transcript paths in `pipeline.py`. The selector accepts cached Whisper transcripts, external SRT cues and YouTube manual or automatic captions. It emits the existing `Highlight` structure with title, source text, bounds, reason, Highlight Score and optional Replay score. The existing render, caption, validation, thumbnails, SQLite and `project.json` code consumes those results. The job completion dialog reports when fewer suitable moments were found than requested.
 

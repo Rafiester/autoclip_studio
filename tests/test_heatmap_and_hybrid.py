@@ -185,7 +185,7 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
 
         assert win.highlight_mode_combo.currentData() == "smart"
         assert win.highlight_mode_note.text() == "Ready to generate. No API configuration required."
-        assert win.project_config_shortcut.isHidden()
+        assert win.project_config_shortcut.toolTip() == "Transcription settings"
         win._select_highlight_mode("hybrid")
         # Metadata refresh preserves the selected mode.
         meta_with_hm = YouTubeMetadata(
