@@ -61,7 +61,7 @@ def parse_heatmap(raw_heatmap: object, duration: float | None = None) -> list[He
             start = float(item["start_time"])
             end = float(item["end_time"])
             value = float(item["value"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
         if not (math.isfinite(start) and math.isfinite(end) and math.isfinite(value)):
             continue

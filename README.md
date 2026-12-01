@@ -2,7 +2,7 @@
 
 AutoClip Studio is a native cross-platform desktop application for **macOS (Apple Silicon ARM64)** and **Windows (x86-64)** that transforms YouTube videos and local recordings into ranked, reframed, captioned vertical shorts. It is local-first, has no watermarks or application quotas, and does not require Docker, WSL, a VM, or a paid subscription.
 
-The entire media pipeline runs locally on your machine. An AI API key is optional: without a key, AutoClip Studio uses a local transcript-density, hook, and YouTube replay-heatmap scorer; with a key, it analyzes timestamped transcripts via **Google Gemini**, **OpenAI**, or any **OpenAI-compatible** endpoint.
+The media pipeline runs locally. Choose **Smart Detection** to find highlights without an API key using speech, audio, scene changes, and available YouTube replay data. **AI Analysis** and **Hybrid Analysis** use a configured **Google Gemini**, **OpenAI**, or **OpenAI-compatible** endpoint.
 
 ---
 
@@ -15,8 +15,8 @@ The entire media pipeline runs locally on your machine. An AI API key is optiona
 
 ### Flexible Ingest & Highlight Discovery
 - **YouTube & Local Video Import:** Paste a YouTube URL (with debounced metadata, thumbnail, and Most Replayed heatmap preview) or drag-and-drop a local video file.
-- **Flexible Subtitle Pipeline:** Priority chain supporting optional user-supplied `.srt` files (with offset sync, skipping transcription), YouTube manual/auto subtitle extraction, or local/cloud Speech-to-Text.
-- **Hybrid AI + Heatmap Highlight Ranking:** Combine AI transcript scoring with YouTube's **Most Replayed** audience heatmap (`Hybrid`, `AI Analysis`, or `Most Replayed` modes) with configurable weighting.
+- **Flexible Subtitle Pipeline:** Priority chain supporting optional user-supplied `.srt` files (with offset sync, skipping transcription), YouTube manual and automatic subtitles, or local Whisper transcription.
+- **Highlight Detection:** Smart Detection uses the available local signals and optional replay data. Most Replayed uses YouTube replay data. Hybrid Analysis combines replay data with AI transcript scoring through a configurable weighting.
 
 ### Intelligent Auto Director & Smart Reframing
 - **Single Active-Speaker Auto Reframing:** Tracks all visible participants in 9:16 portrait composition using OpenCV (YuNet / Haar) with lip-motion and voice-activity scoring, automatically locking onto one dominant speaker at a time (never splitting frames automatically; **Podcast Split Screen** remains selectable as an explicit manual mode).
@@ -101,7 +101,7 @@ The Windows source launcher owns its process tree and supports `--check`, `--set
 
 1. **Ingest:** Import a local video or download a YouTube source into a persistent workspace with `yt-dlp` (`--continue --part --sleep-requests`), verifying media integrity before caching.
 2. **Transcript:** Import user `.srt` if provided, reuse/extract YouTube subtitles when enabled, or transcribe locally via **MLX Whisper** (macOS) / **Faster-Whisper** or **Purfview XXL** (Windows).
-3. **Highlight Selection:** Rank candidate clips using the configured AI provider (`Gemini`, `OpenAI`, or custom OpenAI-compatible endpoint) and/or YouTube Most Replayed heatmap data, or fall back to the local no-key scorer.
+3. **Highlight Selection** ranks clips using the selected mode. Smart Detection automatically redistributes scoring weights when signals are missing. If another mode needs replay data or its AI provider fails, the Project or Queue page offers an explicit switch to Smart Detection.
 4. **Auto Director & Smart Reframing:** Detect faces and active speakers across selected highlight intervals, solve shot framing via offline Viterbi/DP optimization, and align cuts to exact source cut frames.
 5. **Captioning & Rendering:** Generate word-timed ASS captions and render vertical MP4 clips via FFmpeg using **VideoToolbox** (macOS) or **NVENC** (Windows) with automatic `libx264` CPU fallback.
 6. **Validation & Thumbnails:** Probe every rendered MP4 for valid streams and duration, generate clip thumbnails, persist metadata in SQLite, and write a `project.json` manifest beside the exported clips.

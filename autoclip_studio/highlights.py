@@ -18,7 +18,7 @@ from .process import CancelledError, ProcessManager
 from .providers import AIProvider, ProviderError
 
 
-HIGHLIGHT_MODES = ("hybrid", "ai", "most_replayed")
+HIGHLIGHT_MODES = ("smart", "hybrid", "ai", "most_replayed")
 
 SYSTEM_PROMPT = """You are an expert short-form video editor. Select contextually complete,
 high-retention excerpts from a timestamped transcript. Favor immediate hooks, useful insights,
@@ -205,12 +205,23 @@ def select_highlights(transcript: Transcript, count: int, min_duration: int,
                       cache_enabled: bool = False,
                       mode: str = "ai",
                       heatmap_points: list[HeatmapPoint] | None = None,
-                      ai_weight: float = 0.6) -> list[Highlight]:
+                      ai_weight: float = 0.6, has_audio: bool = True,
+                      media_duration: float = 0.0) -> list[Highlight]:
     effective_mode = mode if mode in HIGHLIGHT_MODES else "ai"
     points = list(heatmap_points or [])
+    if effective_mode == "smart":
+        from .smart_detection import smart_highlights
+
+        if 0 < media_duration < transcript.duration:
+            transcript = Transcript(media_duration, transcript.language, transcript.segments)
+        return smart_highlights(
+            transcript, count, min_duration, max_duration, points=points,
+            source=video_path, manager=manager, log=log, cache=cache_enabled, audio=has_audio,
+        )
     if effective_mode in {"hybrid", "most_replayed"} and not points:
-        log("YouTube audience heatmap is unavailable for this video; falling back to AI Analysis.")
-        effective_mode = "ai"
+        raise ProviderError("Replay data unavailable for this source.", category="heatmap")
+    if effective_mode in {"ai", "hybrid"} and provider is None:
+        raise ProviderError("Configure an AI provider or switch to Smart Detection.", category="credentials")
 
     cache_path = (
         _highlights_cache_path(
@@ -295,8 +306,7 @@ def select_highlights(transcript: Transcript, count: int, min_duration: int,
     if manager:
         manager.check_cancelled()
     if not candidates:
-        log("Using local transcript scoring (configure an API key for semantic AI ranking)")
-        candidates = local_highlights(transcript, max(count * 3, count), min_duration, max_duration, manager=manager)
+        raise ProviderError("The AI provider returned no usable highlights.", category="response")
 
     # Deterministically score every candidate in the backend.
     for item in candidates:

@@ -115,6 +115,7 @@ class ProjectOptions:
     ai_weight: float = 0.6
     use_youtube_subtitles: bool = False
     youtube_subtitle_language: str = ""
+    youtube_preview_failed: bool = False
 
     @property
     def output_size(self) -> tuple[int, int]:

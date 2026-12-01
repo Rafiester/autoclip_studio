@@ -1628,10 +1628,12 @@ class ClipDetailPlayerPanel(QFrame):
         ai_score = self._current_clip.get("ai_score")
         replay_score = self._current_clip.get("replay_score")
         mode_raw = str(self._current_clip.get("detection_mode") or "ai")
-        mode_names = {"hybrid": "Hybrid", "most_replayed": "Most Replayed", "ai": "AI Analysis"}
-        self.score_badge.setText(f"Combined {score}/100" if replay_score is not None else f"Score {score}/100")
+        mode_names = {"hybrid": "Hybrid", "most_replayed": "Most Replayed", "ai": "AI Analysis", "smart": "Smart Detection"}
+        score_label = "Highlight Score" if mode_raw == "smart" else ("Combined" if replay_score is not None else "Score")
+        self.score_badge.setText(f"{score_label} {score}/100")
         self.score_bar.setValue(max(0, min(100, score)))
         self.ai_score_chip.setText(f"AI: {int(ai_score)}/100" if ai_score is not None else f"AI: {score}/100")
+        self.ai_score_chip.setVisible(mode_raw != "smart")
         if replay_score is not None:
             self.replay_score_chip.setText(f"Replay: {int(replay_score)}/100")
             self.replay_score_chip.show()

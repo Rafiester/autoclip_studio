@@ -338,7 +338,8 @@ class DownloadCoordinator:
                 if video_id:
                     self._active_videos.discard(video_id)
 
-    def deduplicate_extraction(self, key: str, loader: Callable[[], T]) -> T:
+    def deduplicate_extraction(self, key: str, loader: Callable[[], T], *,
+                               check_cancelled: Callable[[], None] | None = None) -> T:
         """Coalesce simultaneous extraction requests for the same key into a single execution."""
         with self._lock:
             existing = self._in_flight_extractions.get(key)
@@ -351,7 +352,12 @@ class DownloadCoordinator:
                 is_owner = False
 
         if not is_owner:
-            flight.event.wait()
+            if check_cancelled is None:
+                flight.event.wait()
+            else:
+                while not flight.event.wait(.1):
+                    check_cancelled()
+                check_cancelled()
             if flight.error is not None:
                 raise flight.error
             return flight.result

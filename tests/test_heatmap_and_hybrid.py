@@ -176,12 +176,18 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
     from autoclip_studio.gui import MainWindow
 
     monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "ui.db"))
+    monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: SettingsStore(tmp_path / "ui.json"))
+    monkeypatch.setattr(SettingsStore, "api_key", lambda *_args: "")
     win = MainWindow()
     try:
         win.show()
         win.show_page(win.PAGE_PROJECT)
 
-        # YouTube metadata WITH heatmap -> defaults to Hybrid
+        assert win.highlight_mode_combo.currentData() == "smart"
+        assert win.highlight_mode_note.text() == "Ready to generate. No API configuration required."
+        assert win.project_config_shortcut.isHidden()
+        win._select_highlight_mode("hybrid")
+        # Metadata refresh preserves the selected mode.
         meta_with_hm = YouTubeMetadata(
             "dQw4w9WgXcQ", "Video With Heatmap", "Creator", 180, "1920 × 1080", 50000, "2026-01-01",
             heatmap=tuple(
@@ -197,21 +203,24 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
         assert "Available" in win.heatmap_widget.availability_chip.text()
         assert "Manual: id" in win.yt_subtitles_hint.text()
 
-        # YouTube metadata WITHOUT heatmap -> falls back to AI Analysis with clear notice
+        # Missing replay data offers both explicit alternatives for Hybrid.
         meta_no_hm = YouTubeMetadata(
             "abcdefghijk", "Video No Heatmap", "Creator", 180, "1920 × 1080", 100, "2026-01-01",
         )
         win._update_project_name(meta_no_hm)
         app.processEvents()
-        assert win.highlight_mode_combo.currentData() == "ai"
+        assert win.highlight_mode_combo.currentData() == "hybrid"
         assert win.highlight_mode_note.isVisible()
         assert "unavailable" in win.highlight_mode_note.text().lower()
 
-        # Local File tab -> falls back to AI Analysis with clear notice
+        assert win.highlight_switch_smart.isVisible()
+        assert win.highlight_switch_ai.isVisible()
         win.set_source_tab(1)
         app.processEvents()
-        assert win.highlight_mode_combo.currentData() == "ai"
-        assert "local video" in win.highlight_mode_note.text().lower()
+        assert win.highlight_mode_combo.currentData() == "hybrid"
+        win.highlight_switch_smart.click()
+        assert win.highlight_mode_combo.currentData() == "smart"
+        assert win.highlight_mode_note.text() == "Replay data unavailable. Using local analysis instead."
 
         # Generated Clips detail panel shows Combined, AI, Replay scores & selection reason
         win.show_page(win.PAGE_CLIPS)
@@ -228,6 +237,12 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
         assert "Replay: 97/100" in win.clip_detail.replay_score_chip.text()
         assert "Hybrid" in win.clip_detail.mode_chip.text()
         assert "Strong opening hook" in win.clip_detail.reason_label.text()
+        win.clip_detail.display_clip({
+            "id": "c2", "path": str(clip_file), "title": "Smart clip", "duration": 32.0,
+            "score": 83, "detection_mode": "smart",
+        })
+        assert win.clip_detail.score_badge.text() == "Highlight Score 83/100"
+        assert win.clip_detail.ai_score_chip.isHidden()
     finally:
         win.close()
         app.processEvents()

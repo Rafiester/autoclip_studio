@@ -62,8 +62,11 @@ def test_extracts_metadata_without_media_and_reuses_cache(monkeypatch, tmp_path)
 
     monkeypatch.setattr(manager, "run", run)
     monkeypatch.setattr(youtube_metadata, "_fetch_thumbnail", thumbnail)
+    fetched_at = youtube_metadata.time()
+    monkeypatch.setattr(youtube_metadata, "time", lambda: fetched_at)
     metadata, image = fetch_youtube_metadata(VIDEO, manager, cache_dir=tmp_path)
-    assert metadata == YouTubeMetadata(VIDEO, "Sample video", "Sample channel", 5076, "1080 × 1920", 1234, "2024-06-01")
+    assert metadata == YouTubeMetadata(VIDEO, "Sample video", "Sample channel", 5076, "1080 × 1920",
+                                       1234, "2024-06-01", fetched_at=fetched_at)
     assert image == b"test thumbnail"
     assert {"--skip-download", "--no-playlist", "--simulate", "--print"} <= set(requests[0])
     assert "--ffmpeg-location" not in requests[0]

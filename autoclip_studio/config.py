@@ -106,7 +106,7 @@ DEFAULTS: dict[str, Any] = {
         "reframe_style": "natural",
         "captions": True,
         "cache_enabled": True,
-        "highlight_mode": "hybrid",
+        "highlight_mode": "",
         "ai_weight_pct": 60,
         "multimodal": False,
         "use_youtube_subtitles": False,

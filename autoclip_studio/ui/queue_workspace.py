@@ -111,6 +111,17 @@ def parse_project_options(project: dict[str, Any] | None) -> dict[str, Any]:
     return dict(parsed) if isinstance(parsed, dict) else {}
 
 
+def _highlight_recovery_actions(project: dict[str, Any]) -> tuple[tuple[str, str, str], ...]:
+    mode = parse_project_options(project).get("highlight_mode")
+    switch_to_smart = ("switch_smart", "Switch to Smart Detection", "zap")
+    if mode == "smart":
+        return (("retry_analysis", "Retry Smart Detection", "refresh-cw"),)
+    if project.get("stage") == "Replay data unavailable":
+        use_ai = ("switch_ai", "Use AI Analysis", "brain")
+        return (switch_to_smart, use_ai) if mode == "hybrid" else (switch_to_smart,)
+    return (("retry_analysis", "Retry AI Analysis", "refresh-cw"), switch_to_smart)
+
+
 def project_display_name(project: dict[str, Any] | None) -> str:
     """Return a clean human-friendly project title from persisted metadata."""
     if not project:
@@ -246,11 +257,14 @@ def compute_pipeline_stages(
     has_srt = bool(str(options.get("srt_path") or "").strip())
     use_face = bool(options.get("face_tracking", True))
     use_captions = bool(options.get("captions", True))
+    mode = str(options.get("highlight_mode") or "ai")
+    analysis_title = {"smart": "Smart Detection", "most_replayed": "Most Replayed",
+                      "hybrid": "Hybrid Analysis"}.get(mode, "AI Highlights")
 
     stage_defs = [
         ("ingest", "Download" if is_yt else "Local Import", "YouTube" if is_yt else "Skipped"),
         ("speech", "SRT Import" if has_srt else "Transcription", "Skipped" if has_srt else "Audio"),
-        ("analysis", "AI Highlights", "Scoring"),
+        ("analysis", analysis_title, "Scoring"),
         ("tracking", "Face Tracking", "Skipped" if not use_face else "Reframe"),
         ("captions", "Captions", "Skipped" if not use_captions else "Styled"),
         ("export", "Export & Thumbs", "MP4 + PNG"),
@@ -272,7 +286,7 @@ def compute_pipeline_stages(
         return out
 
     # Determine active stage index from explicit stage hints first, then progress percentage
-    if status == "analysis_failed":
+    if status == "analysis_failed" or (mode == "smart" and progress == 40):
         active_idx = 2
     elif "download" in msg_lower:
         active_idx = 0
@@ -1104,6 +1118,8 @@ class JobCompletedDialog(QDialog):
         combined_duration: float,
         processing_seconds: float | None = None,
         parent: QWidget | None = None,
+        *,
+        requested_count: int | None = None,
     ) -> None:
         super().__init__(parent)
         self.project_id = project_id
@@ -1156,6 +1172,11 @@ class JobCompletedDialog(QDialog):
             stats_lay.addWidget(val, 1, col)
             stats_lay.setColumnStretch(col, 1)
         layout.addWidget(stats_card)
+        if requested_count is not None and clip_count < requested_count:
+            notice = QLabel(f"Smart Detection found {clip_count} suitable moments out of {requested_count} requested.",
+                            objectName="muted")
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
@@ -1270,8 +1291,9 @@ class JobRowCard(QFrame):
             btn.clicked.connect(lambda: self.action_triggered.emit("retry_auth", self.project_id))
             self.primary_action_btn = btn
         elif status == "analysis_failed":
-            btn = make_button("Retry AI Analysis", variant="primary", parent=self)
-            btn.clicked.connect(lambda: self.action_triggered.emit("retry_analysis", self.project_id))
+            action, label, _icon = _highlight_recovery_actions(project)[0]
+            btn = make_button(label, variant="primary", parent=self)
+            btn.clicked.connect(lambda: self.action_triggered.emit(action, self.project_id))
             self.primary_action_btn = btn
         elif status == "failed":
             has_partial = bool(self._dl_state and self._dl_state.downloaded_bytes > 0)
@@ -1463,8 +1485,9 @@ class JobRowCard(QFrame):
             act_cancel_q = menu.addAction(lucide_icon("x", danger, 14), "Cancel Queued Job")
             act_cancel_q.triggered.connect(lambda: self.action_triggered.emit("cancel_queued", self.project_id))
         elif status == "analysis_failed":
-            act_retry_ai = menu.addAction(lucide_icon("refresh-cw", t["brand_accent"], 14), "Retry AI Analysis")
-            act_retry_ai.triggered.connect(lambda: self.action_triggered.emit("retry_analysis", self.project_id))
+            for action, label, icon in _highlight_recovery_actions(self.project):
+                entry = menu.addAction(lucide_icon(icon, fg, 14), label)
+                entry.triggered.connect(lambda _checked=False, key=action: self.action_triggered.emit(key, self.project_id))
         elif status in ("failed", "cancelled"):
             act_retry_stage = menu.addAction(lucide_icon("refresh-cw", fg, 14), "Retry Failed Stage")
             act_retry_stage.triggered.connect(lambda: self.action_triggered.emit("retry_failed", self.project_id))

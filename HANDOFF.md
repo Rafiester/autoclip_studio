@@ -1,9 +1,55 @@
 # AutoClip Studio — Agent Handoff & Progress
 
-**Last Updated:** 2026-12-01  
-**Current Phase:** OpenReel P0-A to P0-C implemented and P0-D profiled
+**Last Updated:** 2026-12-02
+
+**Current Phase:** API-free Smart Detection implemented and validated on Windows
 
 ## Execution Status
+
+### Smart Detection
+
+New workspaces without an AI key default to **Smart Detection**. Saved mode selections are restored as saved. The Project page uses the shared dropdown and offers explicit alternatives when a replay-dependent mode lacks data. The Queue can retry a failed provider or switch to Smart Detection using the prepared video and transcript. Hybrid can also switch to AI Analysis when replay is missing. Most Replayed ranks independently of the AI provider.
+
+The worker uses the existing source and transcript paths in `pipeline.py`. The selector accepts cached Whisper transcripts, external SRT cues and YouTube manual or automatic captions. It emits the existing `Highlight` structure with title, source text, bounds, reason, Highlight Score and optional Replay score. The existing render, caption, validation, thumbnails, SQLite and `project.json` code consumes those results. The job completion dialog reports when fewer suitable moments were found than requested.
+
+#### Scoring and cache
+
+- `smart_detection.py` uses the original word timings when available and retains cue-level boundaries for subtitle tracks. It explores duration-constrained windows, prefers sentence boundaries and pauses, rejects known dangling clauses, and removes common non-speech cue markers from the scoring text. Speech coverage, pause length and text similarity screen out sparse or repetitive moments. Selected windows cannot overlap by more than 25% of the shorter clip. Near-duplicate text is screened separately.
+- Experimental weights are replay **30%**, speech **20%**, RMS audio **15%**, English/Indonesian phrases **15%**, sentence completeness **15%**, and scene changes **5%**. Each available feature is normalized to 0–1, and its weight is divided by the total available weight for that window. Pauses, incomplete sentences, noise and repetition reduce the score before conversion to 0–100. The score expresses the ranking heuristic.
+- Replay uses the existing peak merger and relative replay scorer. Missing, malformed or expired replay yields local analysis. A window outside replay coverage uses its other available signals. The Project preview and worker share in-flight metadata requests, and a cancelled preview can release the worker to continue without replay.
+- Audio analyzes the first audio stream with FFmpeg at 8 kHz mono, in blocks of at least two seconds. The 20th and 80th RMS percentiles establish source-relative levels. Constant, quiet or speech-external loudness supplies little or no evidence. The existing VAD-filtered Whisper timestamps contribute to speech coverage. The transcription paths do not publish a reusable audio waveform, so a cold job measures RMS directly from cached or imported media. Scene analysis reuses Smart Reframe's cut test on 64×36 grayscale samples at the boundaries of at most 24 candidates. Per-clip tracking plans are available later, during rendering. [FFmpeg filter reference](https://ffmpeg.org/ffmpeg-filters.html)
+- With the existing cache setting enabled, accepted results are written atomically under `cache/highlights/smart-*.json`. The digest includes source path and file stat, transcript contents, replay fingerprint, media signal configuration, requested count, duration limits, and algorithm version. A hit skips candidate generation, RMS and scene analysis. The offline repeat run also reused the existing transcription and face-tracking caches.
+
+#### Performance
+
+Windows 11, Ryzen 5 6600H, RTX 3050 6 GB, Python 3.12.16. The table shows first call / median of five subsequent calls / peak Python allocations from separate `tracemalloc` runs. The result-cache first call populates the cache. The measurement starts with the same source and transcript and excludes ingest, transcription and rendering. The Python allocation measure excludes child FFmpeg and native decoder memory.
+
+| Selection path | 600 s synthetic fixture, 99 cues | 2,613.794 s interview, 1,107 cues |
+| --- | --- | --- |
+| Previous local selector | 5.671 / 8.747 ms / 0.065 MiB | 133.799 / 120.617 ms / 0.656 MiB |
+| Smart, transcript only | 9.919 / 9.149 ms / 0.546 MiB | 151.503 / 157.269 ms / 8.640 MiB |
+| Smart, media analysis | 479.862 / 364.100 ms / 0.880 MiB | 8,595.189 / 6,342.370 ms / 10.967 MiB |
+| Smart, result cache | 445.753 / 0.972 ms / 0.050 MiB | 5,383.254 / 3.677 ms / 0.458 MiB |
+
+Run `.\.venv\Scripts\python.exe -m tests.smart_detection_benchmark --seconds 600 --trials 5` to reproduce the generated fixture. For the interview run, pass its downloaded MP4 and cached English subtitle transcript JSON with `--source` and `--transcript`. Raw logs, benchmark samples and renders from this run are in `%TEMP%\oshorts-smart-youtube`.
+
+Alternating fresh-process startup measurements against `smart-detection-pre-implementation`, with isolated data roots, gave warm medians of 2,808.25 ms before and 2,746.01 ms after from importing the GUI to the first processed window events. The scoring module loads on first Smart Detection use. Dependency manifests, setup and launcher sources matched the checkpoint.
+
+#### Windows verification
+
+| Workflow | Rendered result |
+| --- | --- |
+| Live YouTube with replay and manual English subtitles | 1 clip, 14.533 s, replay score 60. [Me at the zoo](https://www.youtube.com/watch?v=jNQXAC9IVRw) |
+| Live YouTube without replay, English podcast interview | 3 clips at 55.920 s, 42.160 s and 40.160 s. The queue logged the local-analysis fallback. [Undergraduate Research and Implications for Life Development](https://www.youtube.com/watch?v=vSg7o4ueKy0) |
+| Live YouTube without replay, Indonesian automatic captions | 1 clip, 27.280 s. The final boundary check excluded the music-only cue and extended the clip through the definition. [Cara Membuat Pertanyaan dalam Wawancara](https://www.youtube.com/watch?v=SPA081mNf6Y) |
+| Local offline with preinstalled Faster-Whisper tiny on CPU | 1 clip, 18.533 s. Network calls were blocked during the run. A second job reused the transcript and Smart results. |
+| Local offline with SRT | 1 clip, 14.400 s. Frame samples showed the first cue, the expected gap, and the second cue in the rendered captions. |
+
+- The live and offline files decoded completely in FFmpeg and probed as 360×640 H.264/AAC. Sampled frames from the filmed source kept the speaker in view. The native Windows **Generate Shorts** flow also created a 1080×1920 clip, disclosed that 1 of 2 requested highlights was suitable, populated Generated Clips, and advanced playback to 512 ms. The media integration smoke rendered 1,501,361 bytes over 6.30 s with NVENC.
+- The final full Windows pytest suite ran in three isolated file groups and reported **216 passed, 1 skipped**. The focused run passed **52 tests** in 116.38 s. It covered missing, malformed and expired replay, shared metadata cancellation, FFmpeg analysis cancellation, score normalization, overlap, cache invalidation, explicit provider recovery, retry labels, saved mode preferences, real CPU rendering and manifest integrity.
+- The local model came from the existing Hugging Face cache. The Smart Detection job paths were guarded to fail on AI credential access. Python Faster-Whisper detected the RTX 3050, reported its unavailable CUDA inference runtime and completed through CPU fallback with 36 timestamped words. Purfview Faster-Whisper-XXL r245.4 completed on CPU and CUDA with 35 timestamped words each. A complete offline Smart Detection job ran Purfview on CUDA, encoded with NVENC and produced a validated 11.40 s clip. macOS, MLX and VideoToolbox remain unverified on this Windows host. Provider regression tests used mocked responses.
+- Comparing the podcast selections with the producer's transcript showed a coherent passage about using student input to improve research access, an anecdote that assumed earlier context, and a clip whose title inherited a misrecognized phrase from the auto-captions. The podcast uses cover artwork, so the visual check used the filmed single-speaker source. A second podcast download stalled before receiving its first HLS fragment. Remaining quality work is evaluating more dialogue with accurate subtitles and multiple visible speakers. [Producer's episode transcript](https://www.centerforengagedlearning.org/wp-content/uploads/2024/11/MCWI-S2-E4-Transcript-Final.pdf)
+- Pre-change checkpoint `smart-detection-pre-implementation` identifies `470e697`. Finish any queued jobs created with the new version before rolling back because the old queue loader cannot read snapshots containing `youtube_preview_failed`. Use `git revert smart-detection-verified` to roll back the feature while preserving user files, then select a legacy mode for new jobs.
 
 ### OpenReel P0 follow-through
 
@@ -408,10 +454,10 @@
 - **YouTube Most Replayed Analysis & Hybrid AI Highlight Detection:**
   - **Audience Heatmap (`autoclip_studio/heatmap.py`, `autoclip_studio/youtube_metadata.py`):** Extended yt-dlp metadata extraction (`schema_version=2` in existing `youtube-metadata` cache, zero video download) to retrieve `heatmap`, `subtitles`, `automatic_captions`, and `language`. Implemented local normalization (`parse_heatmap`), peak detection, neighboring segment expansion, adjacent/overlapping region merging (`detect_highlight_regions`), and deterministic interval scoring (`region_replay_score`). Never fabricates replay data when unavailable.
   - **YouTube Subtitle Extraction (`autoclip_studio/youtube_subtitles.py`):** Added optional "Use YouTube subtitles when available" workflow supporting Indonesian, English, and other available languages; prefers manual subtitles in source/preferred language over automatic captions, strips WebVTT tags, deduplicates YouTube's rolling 2-line auto-captions without fabricating word-level timestamps or silently translating, validates coverage/synchronization, and enforces transcript priority: (1) User SRT → (2) YouTube subtitles/auto-captions → (3) local/cloud Speech-to-Text.
-  - **Hybrid AI & Most Replayed Ranking (`autoclip_studio/highlights.py`, `autoclip_studio/pipeline.py`, `autoclip_studio/models.py`, `autoclip_studio/database.py`):** Added `Hybrid (AI + Most Replayed)`, `AI Analysis`, and `Most Replayed` modes with deterministic backend weighted ranking (default 60% AI / 40% Replay, user-adjustable), compact replay-region prompt summaries preserving full-video coverage so strong non-peak moments remain eligible, sentence-boundary alignment around replay peaks, automatic fallback to AI Analysis for local videos or videos without heatmap data, and SQLite persistence of `ai_score`, `replay_score`, `reason`, and `detection_mode`.
+  - **Hybrid AI & Most Replayed Ranking (`autoclip_studio/highlights.py`, `autoclip_studio/pipeline.py`, `autoclip_studio/models.py`, `autoclip_studio/database.py`):** Added Hybrid, AI Analysis, and Most Replayed modes with deterministic backend ranking, compact replay-region prompt summaries, sentence-boundary alignment around replay peaks, and SQLite persistence of `ai_score`, `replay_score`, `reason`, and `detection_mode`. The Smart Detection section above describes the current fallback choices.
   - **UI Integration (`autoclip_studio/ui/heatmap_view.py`, `autoclip_studio/gui.py`, `autoclip_studio/ui/clips_workspace.py`):** Added compact interactive `AudienceHeatmapWidget` (hoverable replay intensity curve, peak markers, highlighted regions, availability & mode badges) beneath `YouTubePreview`, Highlight Detection mode selector, Hybrid AI/Replay weight control, YouTube subtitles checkbox/track summary, and Combined / AI / Replay score chips + "Why selected" rationale in Generated Clips details.
   - **Live YouTube & Unit Validation:** Verified real YouTube extraction (`dQw4w9WgXcQ`: 100 heatmap points + manual/auto subs; `jNQXAC9IVRw`: 100 heatmap points + 6-cue manual English subtitles extracted without Whisper; `00000000000`: clean unavailable error) and `tests/test_heatmap_and_hybrid.py` (5 new tests).
-  - **Limitations:** Replay intensity is a relative YouTube popularity signal (not an exact replay count, retention percentage, or virality guarantee); YouTube may omit `heatmap` on low-view, very new, or live videos (automatically falls back to AI Analysis); YouTube VTT tracks provide cue-level rather than word-level timestamps.
+  - **Limitations:** Replay intensity measures relative YouTube popularity. YouTube may omit `heatmap` on low-view, very new, or live videos. YouTube VTT tracks provide cue-level timestamps.
 - **Global UI/UX Refinement (UI/UX Pro Max):**
   - **Shared Layout & Style Architecture (`autoclip_studio/ui/style.py`):** Added reusable `configure_form_layout()` (`ExpandingFieldsGrow`, `AlignLeft | AlignTop`, `WrapLongRows`, consistent 18×12px spacing) and `configure_input()` (`Expanding` horizontal policy, `AdjustToMinimumContentsLengthWithIcon`, unelided dropdown popups) to eliminate macOS `QFormLayout` narrow/centered field collapse across the entire app while preserving Windows parity.
   - **Global Stylesheet Polish:** Added `QDoubleSpinBox` and `QDialog` dark-surface rules, unified input/button `min-height: 20px` alignment, styled `QComboBox::drop-down`, `QScrollBar:horizontal`, transparent `QGroupBox QStackedWidget`, and crisp dark-mode `QCheckBox::indicator:unchecked` borders.

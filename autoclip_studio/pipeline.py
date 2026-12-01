@@ -50,10 +50,10 @@ class Pipeline:
             speech_log: Callable[[str], None] | None = None) -> list[RenderedClip]:
         if resume_analysis:
             if not self.database.claim_analysis_retry(project_id, asdict(options)):
-                raise RuntimeError("This project is no longer waiting for an AI analysis retry.")
+                raise RuntimeError("This project is no longer waiting for a highlight analysis retry.")
         else:
             self.database.update_project(project_id, status="processing", progress=1, error="", stage="Starting")
-        LOG.info("Project %s %s", project_id, "retrying AI analysis" if resume_analysis else "started")
+        LOG.info("Project %s %s", project_id, "retrying highlight analysis" if resume_analysis else "started")
         job_dir = CACHE_DIR / "jobs" / project_id
         checkpoint = job_dir / "analysis.json"
         keep_job = False
@@ -78,21 +78,26 @@ class Pipeline:
             job_dir.mkdir(parents=True, exist_ok=True)
             youtube_source = is_youtube_url(options.source)
             if resume_analysis:
-                source, dimensions, transcript = _load_analysis(checkpoint)
+                source, dimensions, transcript, saved_metadata = _load_analysis(checkpoint)
                 metadata = source_metadata(source, self.manager)
                 if metadata.dimensions != dimensions:
                     raise RuntimeError("The prepared video dimensions changed. Start a new project to prepare it again.")
-                yt_meta_obj = _metadata_from_options(options)
+                yt_meta_obj = _metadata_from_options(options, saved_metadata)
             else:
                 yt_meta_obj = _metadata_from_options(options)
                 vid_id = youtube_id(options.source) if youtube_source else None
                 if youtube_source and vid_id and yt_meta_obj is None and (
-                    options.highlight_mode in {"hybrid", "most_replayed"} or options.use_youtube_subtitles
-                ):
+                    options.highlight_mode in {"smart", "hybrid", "most_replayed"} or options.use_youtube_subtitles
+                ) and not options.youtube_preview_failed:
                     try:
-                        yt_meta_obj, _ = fetch_youtube_metadata(vid_id, self.manager, explicit_retry=explicit_retry)
-                    except YouTubeMetadataError as meta_err:
+                        yt_meta_obj, _ = fetch_youtube_metadata(
+                            vid_id, self.manager, explicit_retry=explicit_retry, include_thumbnail=False,
+                        )
+                    except (YouTubeMetadataError, OSError) as meta_err:
                         LOG.warning("YouTube metadata unavailable for %s: %s", vid_id, meta_err)
+                    except CancelledError:
+                        self.manager.check_cancelled()
+                        LOG.info("Shared YouTube preview cancelled for %s. Continuing without preview metadata.", vid_id)
                 self._update(
                     project_id, 3,
                     "Downloading YouTube video" if youtube_source else "Importing local video (download skipped)",
@@ -161,21 +166,16 @@ class Pipeline:
             self.monitor.wait_if_constrained(perf, self.manager.cancel_event, self._logger(progress, 40))
             heatmap_points: list[HeatmapPoint] = (
                 parse_heatmap(yt_meta_obj.heatmap, duration=transcript.duration)
-                if yt_meta_obj is not None and yt_meta_obj.heatmap else []
+                if youtube_source and yt_meta_obj is not None and yt_meta_obj.has_heatmap else []
             )
-            effective_mode = options.highlight_mode
-            if not is_youtube_url(options.source) and effective_mode in {"hybrid", "most_replayed"}:
-                self._logger(progress, 40)("Local video selected; using AI Analysis (YouTube heatmap unavailable).")
-                effective_mode = "ai"
-            elif effective_mode in {"hybrid", "most_replayed"} and not heatmap_points:
-                self._logger(progress, 40)("No YouTube heatmap data available; falling back to AI Analysis.")
-                effective_mode = "ai"
+            mode = options.highlight_mode
+            if mode == "smart":
+                self._update(project_id, 40, "Smart Detection", progress)
+                if youtube_source and not heatmap_points:
+                    self._logger(progress, 40)("Replay data unavailable. Using local analysis instead.")
             try:
-                provider = self._provider(options.provider, options.model, warning)
-                if resume_analysis:
-                    if provider is None:
-                        raise ProviderError("No API key is configured. Save a key in AI Provider Settings, then retry.",
-                                            category="credentials")
+                provider = self._provider(options.provider, options.model, warning) if mode in {"ai", "hybrid"} else None
+                if resume_analysis and provider is not None:
                     progress(40, redact(
                         f"Retrying AI analysis with {provider.kind} model {provider.model} "
                         "using the prepared video and transcript", provider.api_key,
@@ -184,21 +184,23 @@ class Pipeline:
                     transcript, options.clip_count, options.min_duration, options.max_duration,
                     provider, self._logger(progress, 40), source, options.multimodal,
                     manager=self.manager, cache_enabled=options.cache_enabled,
-                    mode=effective_mode, heatmap_points=heatmap_points, ai_weight=options.ai_weight,
+                    mode=mode, heatmap_points=heatmap_points, ai_weight=options.ai_weight,
+                    has_audio=metadata.has_audio, media_duration=metadata.duration,
                 )
             except ProviderError as error:
                 self.manager.check_cancelled()
                 if not resume_analysis:
-                    _save_analysis(checkpoint, source, dimensions, transcript)
+                    _save_analysis(checkpoint, source, dimensions, transcript, yt_meta_obj)
                 keep_job = True
                 message = redact(str(error))
-                self.database.update_project(project_id, status="analysis_failed", progress=40, error=message)
-                LOG.error("Project %s AI analysis failed\n%s", project_id, message)
+                stage = "Replay data unavailable" if error.category == "heatmap" else "Highlight analysis failed"
+                self.database.update_project(project_id, status="analysis_failed", progress=40, error=message, stage=stage)
+                LOG.error("Project %s highlight analysis failed\n%s", project_id, message)
                 raise
             self.manager.check_cancelled()
             analysis_pending = False
             if not highlights:
-                raise RuntimeError("No usable highlights were found. Try shorter minimum duration or another video.")
+                raise RuntimeError("No usable highlights were found. Try a shorter minimum duration or a video with more speech.")
             resolved_dir_label = options.project_name.strip() or derive_project_name(
                 options.source,
                 youtube_title=yt_meta_obj.title if yt_meta_obj else "",
@@ -302,7 +304,7 @@ class Pipeline:
         except CancelledError:
             if analysis_pending and checkpoint.exists():
                 keep_job = True
-                self.database.update_project(project_id, status="analysis_failed", error="AI analysis retry cancelled")
+                self.database.update_project(project_id, status="analysis_failed", error="Highlight analysis retry cancelled")
             else:
                 if last_download_state[0] and last_download_state[0].workspace_dir:
                     cleanup_workspace(last_download_state[0].workspace_dir)
@@ -390,9 +392,9 @@ class Pipeline:
         return emit
 
 
-def _metadata_from_options(options: ProjectOptions) -> YouTubeMetadata | None:
-    raw = options.youtube_metadata
-    if not isinstance(raw, dict) or not raw.get("video_id"):
+def _metadata_from_options(options: ProjectOptions, prepared: object = None) -> YouTubeMetadata | None:
+    raw = prepared if prepared is not None else options.youtube_metadata
+    if not isinstance(raw, dict) or not raw.get("video_id") or raw["video_id"] != youtube_id(options.source):
         return None
     try:
         return YouTubeMetadata(
@@ -407,6 +409,7 @@ def _metadata_from_options(options: ProjectOptions) -> YouTubeMetadata | None:
             subtitle_languages=tuple(raw.get("subtitle_languages") or ()),
             auto_caption_languages=tuple(raw.get("auto_caption_languages") or ()),
             language=str(raw.get("language") or ""),
+            fetched_at=float(raw.get("fetched_at") or 0),
         )
     except (TypeError, ValueError, KeyError):
         return None
@@ -416,17 +419,19 @@ def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:55]
 
 
-def _save_analysis(path: Path, source: Path, dimensions: tuple[int, int], transcript: Transcript) -> None:
+def _save_analysis(path: Path, source: Path, dimensions: tuple[int, int], transcript: Transcript,
+                   metadata: YouTubeMetadata | None) -> None:
     pending = path.with_suffix(".tmp")
     try:
         with pending.open("w", encoding="utf-8") as stream:
-            json.dump({"source": str(source.resolve()), "dimensions": dimensions, "transcript": transcript.to_dict()}, stream)
+            json.dump({"source": str(source.resolve()), "dimensions": dimensions, "transcript": transcript.to_dict(),
+                       "youtube_metadata": asdict(metadata) if metadata else None}, stream)
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
 
 
-def _load_analysis(path: Path) -> tuple[Path, tuple[int, int], Transcript]:
+def _load_analysis(path: Path) -> tuple[Path, tuple[int, int], Transcript, object]:
     try:
         with path.open(encoding="utf-8") as stream:
             state = json.load(stream)
@@ -434,7 +439,7 @@ def _load_analysis(path: Path) -> tuple[Path, tuple[int, int], Transcript]:
         width, height = state["dimensions"]
         transcript = Transcript.from_dict(state["transcript"])
         if source.is_file() and transcript.segments and width > 0 and height > 0:
-            return source, (width, height), transcript
+            return source, (width, height), transcript, state.get("youtube_metadata")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     raise RuntimeError("The prepared video or transcript is unavailable. Start a new project to prepare it again.")

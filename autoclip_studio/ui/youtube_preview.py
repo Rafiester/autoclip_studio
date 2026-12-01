@@ -82,6 +82,7 @@ class YouTubePreview(QFrame):
         super().__init__(objectName="videoPreview")
         self.video_id: str | None = None
         self.result: YouTubeMetadata | None = None
+        self.metadata_unavailable = False
         self.thread: FunctionThread | None = None
         self.manager: ProcessManager | None = None
         self.waiting = False
@@ -150,6 +151,7 @@ class YouTubePreview(QFrame):
         self.cancel()
         self.video_id = video_id
         self.result = None
+        self.metadata_unavailable = False
         self.metadata_changed.emit(None)
         self.hide()
         self.thumbnail.display(None)
@@ -183,6 +185,9 @@ class YouTubePreview(QFrame):
             return
         self.waiting = False
         video_id, manager = self.video_id, ProcessManager()
+        if self.metadata_unavailable:
+            self.metadata_unavailable = False
+            self.metadata_changed.emit(None)
         self.manager = manager
         self.thread = FunctionThread(lambda: _load_preview(video_id, manager), self, operation="Video detection")
         self.thread.succeeded.connect(self._ready)
@@ -216,7 +221,9 @@ class YouTubePreview(QFrame):
     @Slot(str)
     def _failed(self, message: str) -> None:
         if self.manager and not self.manager.cancel_event.is_set():
+            self.metadata_unavailable = True
             self._message(message, retry=True)
+            self.metadata_changed.emit(None)
 
     @Slot()
     def _finished(self) -> None:

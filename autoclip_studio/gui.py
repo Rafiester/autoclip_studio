@@ -53,7 +53,7 @@ from .ui.performance_view import PerformanceView
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
     ActiveJobCard, CollapsibleLogsPanel, ErrorDetailsDialog, JobCompletedDialog, JobDetailsDialog,
-    JobQueuePanel, QueueOverviewBar, parse_download_state, project_display_name, project_thumbnail_path,
+    JobQueuePanel, QueueOverviewBar, parse_download_state, parse_project_options, project_display_name, project_thumbnail_path,
 )
 from .ui.sidebar import (
     ALL_ROUTES_BY_INDEX, ALL_ROUTES_BY_KEY, LEGACY_ROUTE_ALIASES, FloatingSidebar, ThemePreviewCard,
@@ -544,25 +544,42 @@ class MainWindow(QMainWindow):
         self._highlight_form = configure_form_layout(QFormLayout())
         hl_group.body_layout().addLayout(self._highlight_form)
         self.highlight_mode_combo = configure_rich_combo(configure_input(QComboBox()))
-        self.highlight_mode_combo.addItem("Hybrid (AI + Most Replayed)", "hybrid")
-        set_combo_item_meta(self.highlight_mode_combo, 0, description="Combines AI narrative scoring with YouTube replay peaks", icon_name="scale")
-        self.highlight_mode_combo.addItem("AI Analysis", "ai")
-        set_combo_item_meta(self.highlight_mode_combo, 1, description="Uses your configured AI model to find viral moments", recommended=True, icon_name="sparkles")
-        self.highlight_mode_combo.addItem("Most Replayed", "most_replayed")
-        set_combo_item_meta(self.highlight_mode_combo, 2, description="Uses YouTube viewer retention heatmap peaks", icon_name="zap")
-        saved_hl_mode = str(proj_defaults.get("highlight_mode", "ai"))
+        for mode, label, description, icon in (
+            ("smart", "Smart Detection", "Automatic highlights without an API key.", "zap"),
+            ("ai", "AI Analysis", "Context-aware highlight selection.", "brain"),
+            ("most_replayed", "Most Replayed", "Based on YouTube audience activity.", "chart-no-axes-column"),
+            ("hybrid", "Hybrid Analysis", "Combine AI and audience replay data.", "layers"),
+        ):
+            self.highlight_mode_combo.addItem(label, mode)
+            set_combo_item_meta(self.highlight_mode_combo, self.highlight_mode_combo.count() - 1,
+                                description=description, icon_name=icon)
+        saved_hl_mode = str(proj_defaults.get("highlight_mode") or "")
         hl_idx = self.highlight_mode_combo.findData(saved_hl_mode)
-        self.highlight_mode_combo.setCurrentIndex(hl_idx if hl_idx >= 0 else 1)
+        if hl_idx < 0:
+            provider = str(self.settings.data.get("active_provider") or "gemini")
+            hl_idx = self.highlight_mode_combo.findData("ai" if self.settings.api_key(provider) else "smart")
+        self.highlight_mode_combo.setCurrentIndex(hl_idx)
         self.highlight_mode_combo.currentIndexChanged.connect(self._on_highlight_mode_changed)
         self.highlight_mode_note = QLabel("", objectName="muted")
         self.highlight_mode_note.setWordWrap(True)
         self.highlight_mode_note.hide()
+        self.highlight_recovery = QWidget()
+        recovery_actions = QHBoxLayout(self.highlight_recovery)
+        recovery_actions.setContentsMargins(0, 0, 0, 0)
+        self.highlight_switch_smart = QPushButton("Switch to Smart Detection", objectName="compactButton")
+        self.highlight_switch_smart.clicked.connect(lambda: self._select_highlight_mode("smart"))
+        self.highlight_switch_ai = QPushButton("Use AI Analysis", objectName="compactButton")
+        self.highlight_switch_ai.clicked.connect(lambda: self._select_highlight_mode("ai"))
+        recovery_actions.addWidget(self.highlight_switch_smart)
+        recovery_actions.addWidget(self.highlight_switch_ai)
+        recovery_actions.addStretch()
         saved_ai_weight = max(0, min(100, int(proj_defaults.get("ai_weight_pct", 60))))
         self.hybrid_weight_spin = configure_input(self._spin(0, 100, saved_ai_weight, f"% AI / {100 - saved_ai_weight}% Replay"))
         self.hybrid_weight_spin.setToolTip("Adjust Hybrid ranking weight between AI content score and audience replay score")
         self.hybrid_weight_spin.valueChanged.connect(self._on_hybrid_weight_changed)
         self._highlight_form.addRow("Highlight detection", self.highlight_mode_combo)
         self._highlight_form.addRow("", self.highlight_mode_note)
+        self._highlight_form.addRow("", self.highlight_recovery)
         self._highlight_form.addRow("Hybrid weighting", self.hybrid_weight_spin)
         self._on_highlight_mode_changed()
         form.addWidget(hl_group)
@@ -1079,36 +1096,35 @@ class MainWindow(QMainWindow):
         self.hybrid_weight_spin.setEnabled(visible)
 
     def _on_highlight_mode_changed(self) -> None:
-        mode = self.highlight_mode_combo.currentData() or "ai"
+        mode = self.highlight_mode_combo.currentData() or "smart"
         self._set_hybrid_weight_visible(mode == "hybrid")
         if hasattr(self, "heatmap_widget"):
             self.heatmap_widget.set_mode_label(self.highlight_mode_combo.currentText())
         self._sync_highlight_mode_availability()
+        self._refresh_project_config_summary()
         self._persist_project_preferences()
+
+    def _select_highlight_mode(self, mode: str) -> None:
+        self.highlight_mode_combo.setCurrentIndex(self.highlight_mode_combo.findData(mode))
 
     def _sync_highlight_mode_availability(self) -> None:
         using_local = self.source_stack.currentIndex() == 1
         metadata = (getattr(self, "_latest_youtube_metadata", None) or self.youtube_preview.result) if not using_local else None
-        has_heatmap = bool(metadata and metadata.has_heatmap)
-        selected_mode = self.highlight_mode_combo.currentData() or "ai"
-        if using_local:
-            if selected_mode != "ai":
-                with QSignalBlocker(self.highlight_mode_combo):
-                    self.highlight_mode_combo.setCurrentIndex(self.highlight_mode_combo.findData("ai"))
-            self.highlight_mode_note.setText("Local video selected — using AI Analysis (YouTube heatmap unavailable).")
-            self.highlight_mode_note.show()
-            self._set_hybrid_weight_visible(False)
-            return
-        if metadata is not None and not has_heatmap:
-            if selected_mode != "ai":
-                with QSignalBlocker(self.highlight_mode_combo):
-                    self.highlight_mode_combo.setCurrentIndex(self.highlight_mode_combo.findData("ai"))
-            self.highlight_mode_note.setText("YouTube audience heatmap is unavailable for this video — falling back to AI Analysis.")
-            self.highlight_mode_note.show()
-            self._set_hybrid_weight_visible(False)
-            return
-        self.highlight_mode_note.hide()
-        self._set_hybrid_weight_visible((self.highlight_mode_combo.currentData() or "ai") == "hybrid")
+        replay_unavailable = using_local or self.youtube_preview.metadata_unavailable or (
+            metadata is not None and not metadata.has_heatmap
+        )
+        mode = self.highlight_mode_combo.currentData() or "smart"
+        needs_choice = replay_unavailable and mode in {"hybrid", "most_replayed"}
+        message = ""
+        if mode == "smart":
+            message = ("Replay data unavailable. Using local analysis instead."
+                       if replay_unavailable else "Ready to generate. No API configuration required.")
+        elif needs_choice:
+            message = "Replay data unavailable for this source."
+        self.highlight_mode_note.setText(message)
+        self.highlight_mode_note.setVisible(bool(message))
+        self.highlight_recovery.setVisible(needs_choice)
+        self.highlight_switch_ai.setVisible(mode == "hybrid")
 
     @Slot(object)
     def _update_project_name(self, metadata: YouTubeMetadata | None) -> None:
@@ -1118,19 +1134,13 @@ class MainWindow(QMainWindow):
             self.yt_subtitles_hint.hide()
             self._sync_highlight_mode_availability()
             return
-        has_heatmap = self.heatmap_widget.set_heatmap(
-            metadata.heatmap,
+        self.heatmap_widget.set_heatmap(
+            metadata.heatmap if metadata.has_heatmap else (),
             duration=metadata.duration,
             min_duration=self.min_duration.value(),
             max_duration=self.max_duration.value(),
-            mode_text="Hybrid (AI + Most Replayed)" if metadata.has_heatmap else "AI Analysis",
+            mode_text=self.highlight_mode_combo.currentText(),
         )
-        # Default to Hybrid when heatmap data is available; fallback to AI otherwise.
-        target_mode = "hybrid" if has_heatmap else "ai"
-        with QSignalBlocker(self.highlight_mode_combo):
-            idx = self.highlight_mode_combo.findData(target_mode)
-            if idx >= 0:
-                self.highlight_mode_combo.setCurrentIndex(idx)
         self.heatmap_widget.set_mode_label(self.highlight_mode_combo.currentText())
         if metadata.has_subtitles:
             parts = []
@@ -1189,23 +1199,28 @@ class MainWindow(QMainWindow):
         reframe_mode = str(self.reframe_combo.currentData() or "auto")
         reframe_style = str(self.reframe_style_combo.currentData() or "natural")
         provider_name = str(self.settings.data.get("active_provider") or "gemini")
-        resolved_cfg = self.settings.resolve_provider_config(provider_name)
-        if resolved_cfg["api_key"] and not resolved_cfg["model"]:
+        mode = str(self.highlight_mode_combo.currentData() or "smart")
+        needs_ai = mode in {"ai", "hybrid"}
+        resolved_cfg = self.settings.resolve_provider_config(provider_name) if needs_ai else {}
+        if needs_ai and not (resolved_cfg.get("api_key") and resolved_cfg.get("model")):
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Warning)
-            box.setWindowTitle("AI model required")
-            box.setText(f"No model ID is selected for the '{provider_name}' provider.")
-            box.setInformativeText("Open Settings → AI Providers to select or enter a model ID before generating.")
-            open_btn = box.addButton("Open Settings", QMessageBox.ButtonRole.AcceptRole)
+            box.setWindowTitle("AI provider required")
+            box.setText(f"Configure an API key and model for '{provider_name}' or switch to Smart Detection.")
+            switch_btn = box.addButton("Switch to Smart Detection", QMessageBox.ButtonRole.AcceptRole)
+            open_btn = box.addButton("Open Settings", QMessageBox.ButtonRole.ActionRole)
             box.addButton(QMessageBox.StandardButton.Cancel)
             box.exec()
             if box.clickedButton() is open_btn:
                 self.open_settings("settings.ai_providers")
+            elif box.clickedButton() is switch_btn:
+                self._select_highlight_mode("smart")
+                self.generate()
             return
         self.settings.flush()
         whisper_model = str(self.settings.data.get("whisper_model") or "small")
         whisper_device = str(self.settings.data.get("whisper_device") or "auto")
-        multimodal_enabled = bool(self.settings.project_defaults().get("multimodal", False)) and provider_name == "gemini"
+        multimodal_enabled = needs_ai and bool(self.settings.project_defaults().get("multimodal", False)) and provider_name == "gemini"
         caption_sync_mode, caption_offset_ms = self.settings.caption_timing()
         caption_y_ratio, caption_avoid_faces, _, _ = self.settings.caption_positioning()
         aspect_ratio, resolution = self._resolved_output_format()
@@ -1218,7 +1233,7 @@ class MainWindow(QMainWindow):
             captions=self.captions.isChecked(), caption_template=self.template_combo.currentText(),
             caption_sync_mode=caption_sync_mode, caption_offset_ms=caption_offset_ms,
             caption_y_ratio=caption_y_ratio, caption_avoid_faces=caption_avoid_faces,
-            provider=provider_name, model=resolved_cfg["model"],
+            provider=provider_name, model=resolved_cfg.get("model", ""),
             multimodal=multimodal_enabled,
             cache_enabled=self.cache.isChecked(), whisper_model=whisper_model,
             whisper_device=whisper_device, language=self.settings.speech().language or None,
@@ -1227,10 +1242,12 @@ class MainWindow(QMainWindow):
             youtube_metadata=asdict(metadata) if metadata else None,
             srt_path=srt_path,
             srt_offset_seconds=srt_offset,
-            highlight_mode=str(self.highlight_mode_combo.currentData() or "ai"),
+            highlight_mode=mode,
             ai_weight=round(self.hybrid_weight_spin.value() / 100.0, 2),
             use_youtube_subtitles=(not using_local and self.use_yt_subtitles_check.isChecked()),
             youtube_subtitle_language=self.settings.speech().language or "",
+            youtube_preview_failed=bool(youtube and self.youtube_preview.video_id == youtube_id(source)
+                                        and self.youtube_preview.metadata_unavailable),
         )
         project_id = self.database.create_project(source, asdict(options))
         self.template_combo.setCurrentText(self.default_template())
@@ -1306,13 +1323,22 @@ class MainWindow(QMainWindow):
         )
 
     def retry_analysis(self) -> None:
+        self._resume_highlights()
+
+    def _resume_highlights(self, mode: str | None = None) -> None:
         project = self._selected_project()
         if not project or self.worker_thread or self.speech_utility_active or project["status"] != "analysis_failed":
             return
         try:
             options = ProjectOptions(**json.loads(project["options"]))
         except (ValueError, TypeError):
-            QMessageBox.warning(self, "Cannot retry AI analysis", "This project's saved settings could not be read.")
+            QMessageBox.warning(self, "Cannot retry highlights", "This project's saved settings could not be read.")
+            return
+        if mode is not None:
+            options.highlight_mode = mode
+        if options.highlight_mode == "smart":
+            options.multimodal = False
+            self._start_worker(project["id"], options, resume_analysis=True)
             return
         options.provider = self.settings.data["active_provider"]
         resolved_cfg = self.settings.resolve_provider_config(options.provider)
@@ -1417,9 +1443,12 @@ class MainWindow(QMainWindow):
             )
             self._log("WARNING", f"Cancelled job {project_id} and cleaned partial files.")
             self.refresh_all()
-        elif action == "retry_analysis":
+        elif action in {"retry_analysis", "switch_smart", "switch_ai"}:
             self.queue_panel.select_project(project_id)
-            self.retry_analysis()
+            if action == "retry_analysis":
+                self.retry_analysis()
+            else:
+                self._resume_highlights("smart" if action == "switch_smart" else "ai")
         elif action in ("resume_download", "retry_auth", "retry_failed"):
             try:
                 options = ProjectOptions(**json.loads(project["options"]))
@@ -1597,6 +1626,8 @@ class MainWindow(QMainWindow):
         clips = [c for c in (self.clip_rows or self.database.clips()) if str(c.get("project_id") or "") == str(project_id)]
         combined_duration = sum(float(c.get("duration") or 0.0) for c in clips)
         title = project_display_name(project) if project else "Completed Project"
+        options = parse_project_options(project)
+        requested_count = options.get("clip_count") if options.get("highlight_mode") == "smart" else None
 
         if self._active_completion_dialog is not None:
             try:
@@ -1607,6 +1638,7 @@ class MainWindow(QMainWindow):
 
         dlg = JobCompletedDialog(
             str(project_id), title, len(clips) or count, combined_duration, elapsed_seconds, self,
+            requested_count=requested_count if isinstance(requested_count, int) else None,
         )
         dlg.view_clips_requested.connect(self._navigate_to_project_clips)
         dlg.destroyed.connect(lambda: setattr(self, "_active_completion_dialog", None))
@@ -1647,7 +1679,7 @@ class MainWindow(QMainWindow):
         rate_limited = project_status == "rate_limited"
         auth_required = project_status == "auth_required"
         summary = message.partition("\n")[0]
-        display_msg = f"{summary}\nSelect Retry AI Analysis to continue." if retryable else summary
+        display_msg = f"{summary}\nUse the job actions to retry or switch detection modes." if retryable else summary
         card_status = (
             "cancelled" if cancelled
             else ("analysis_failed" if retryable else (project_status if (rate_limited or auth_required) else "failed"))
@@ -2015,8 +2047,10 @@ class MainWindow(QMainWindow):
         w_model = str(self.settings.data.get("whisper_model") or "small").replace("-", " ").title()
         w_dev_raw = str(self.settings.data.get("whisper_device") or "auto").lower()
         w_dev = "CUDA" if w_dev_raw == "cuda" else ("CPU" if w_dev_raw == "cpu" else "Auto")
+        needs_ai = self.highlight_mode_combo.currentData() in {"ai", "hybrid"}
+        self.project_config_shortcut.setVisible(needs_ai)
         self.project_config_summary.setText(
-            f"AI: {ai_part}  ·  Transcription: {w_model} · {w_dev}"
+            (f"AI: {ai_part}  ·  " if needs_ai else "") + f"Transcription: {w_model} · {w_dev}"
         )
 
     def _persist_project_preferences(self) -> None:
@@ -2035,7 +2069,7 @@ class MainWindow(QMainWindow):
             "reframe_style": str(self.reframe_style_combo.currentData() or "natural") if hasattr(self, "reframe_style_combo") else "natural",
             "captions": bool(self.captions.isChecked()),
             "cache_enabled": bool(self.cache.isChecked()),
-            "highlight_mode": str(self.highlight_mode_combo.currentData() or "ai"),
+            "highlight_mode": str(self.highlight_mode_combo.currentData() or "smart"),
             "ai_weight_pct": int(self.hybrid_weight_spin.value()),
             "use_youtube_subtitles": bool(self.use_yt_subtitles_check.isChecked()),
         }, debounced=True)

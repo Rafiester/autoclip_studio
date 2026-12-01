@@ -54,10 +54,13 @@ class YouTubeMetadata:
     subtitle_languages: tuple[str, ...] = ()
     auto_caption_languages: tuple[str, ...] = ()
     language: str = ""
+    fetched_at: float = 0.0
 
     @property
     def has_heatmap(self) -> bool:
-        return bool(self.heatmap)
+        return (not self.fetched_at or time() - self.fetched_at <= _CACHE_TTL) and bool(
+            parse_heatmap(self.heatmap, duration=self.duration)
+        )
 
     @property
     def has_subtitles(self) -> bool:
@@ -284,6 +287,7 @@ def _extract(video_id: str, manager: ProcessManager, *, explicit_retry: bool = F
         subtitle_languages=_lang_keys(data.get("subtitles")),
         auto_caption_languages=_lang_keys(data.get("automatic_captions")),
         language=str(data.get("language") or "").strip(),
+        fetched_at=time(),
     )
     coordinator.record_success(video_id)
     return metadata, _thumbnail_urls(data)
@@ -295,6 +299,7 @@ def fetch_youtube_metadata(
     *,
     cache_dir: Path | None = None,
     explicit_retry: bool = False,
+    include_thumbnail: bool = True,
 ) -> tuple[YouTubeMetadata, bytes]:
     if youtube_id(youtube_watch_url(video_id)) != video_id:
         raise YouTubeMetadataError("Enter a complete link to a YouTube video or Short.", category="invalid_url")
@@ -309,6 +314,7 @@ def fetch_youtube_metadata(
         if int(record.get("schema_version") or 1) < _CACHE_SCHEMA_VERSION:
             raise ValueError("Upgrade cached metadata to include heatmap and subtitle tracks")
         raw_meta = dict(record["metadata"])
+        raw_meta.setdefault("fetched_at", record_path.stat().st_mtime)
         raw_meta["heatmap"] = tuple(raw_meta.get("heatmap") or ())
         raw_meta["subtitle_languages"] = tuple(raw_meta.get("subtitle_languages") or ())
         raw_meta["auto_caption_languages"] = tuple(raw_meta.get("auto_caption_languages") or ())
@@ -339,7 +345,12 @@ def fetch_youtube_metadata(
     try:
         metadata, urls = _read_cached_record()
     except (OSError, ValueError, TypeError, KeyError):
-        metadata, urls = download_coordinator().deduplicate_extraction(flight_key, _load_or_extract)
+        metadata, urls = download_coordinator().deduplicate_extraction(
+            flight_key, _load_or_extract, check_cancelled=manager.check_cancelled,
+        )
+    if not include_thumbnail:
+        manager.check_cancelled()
+        return metadata, b""
     try:
         thumbnail = thumbnail_path.read_bytes()
     except OSError:

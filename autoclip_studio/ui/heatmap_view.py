@@ -189,7 +189,7 @@ class AudienceHeatmapWidget(QFrame):
         if not summary.available:
             self.availability_chip.set_status("Heatmap Unavailable", "neutral")
             self.graph.set_data([], [], float(duration or 0.0))
-            self.peaks_label.setText("YouTube did not provide replay heatmap data for this video. Falling back to AI Analysis.")
+            self.peaks_label.setText("YouTube did not provide replay heatmap data for this video.")
             self.regions_label.setText("")
             self.show()
             return False

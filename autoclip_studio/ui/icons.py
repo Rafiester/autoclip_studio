@@ -276,6 +276,37 @@ def lucide_icon(name: str, color: str = "#F5F5F7", size: int = 16) -> QIcon:
         p.moveTo(13, 2); p.lineTo(3, 14); p.lineTo(12, 14); p.lineTo(11, 22); p.lineTo(21, 10); p.lineTo(12, 10)
         p.closeSubpath()
         painter.drawPath(p)
+    elif name == "brain":
+        p = QPainterPath()
+        p.moveTo(12, 5)
+        p.cubicTo(11, 1, 5, 2, 5, 6)
+        p.cubicTo(2, 7, 2, 11, 3.5, 12)
+        p.cubicTo(1, 15, 4, 19, 6, 18.5)
+        p.cubicTo(7, 23, 12, 22, 12, 18)
+        p.cubicTo(12, 22, 17, 23, 18, 18.5)
+        p.cubicTo(20, 19, 23, 15, 20.5, 12)
+        p.cubicTo(22, 11, 22, 7, 19, 6)
+        p.cubicTo(19, 2, 13, 1, 12, 5)
+        p.lineTo(12, 18)
+        p.moveTo(3.5, 12)
+        p.quadTo(6, 11, 8, 13)
+        p.moveTo(20.5, 12)
+        p.quadTo(18, 11, 16, 13)
+        painter.drawPath(p)
+    elif name == "chart-no-axes-column":
+        for x, y in ((5, 16), (12, 10), (19, 4)):
+            painter.drawLine(QPointF(x, 20), QPointF(x, y))
+    elif name == "layers":
+        p = QPainterPath(QPointF(12, 3))
+        p.lineTo(22, 8)
+        p.lineTo(12, 13)
+        p.lineTo(2, 8)
+        p.closeSubpath()
+        for y in (12, 16):
+            p.moveTo(2, y)
+            p.lineTo(12, y + 5)
+            p.lineTo(22, y)
+        painter.drawPath(p)
     elif name == "scale":
         painter.drawLine(QPointF(12, 3), QPointF(12, 21))
         painter.drawLine(QPointF(8, 21), QPointF(16, 21))

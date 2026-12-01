@@ -24,6 +24,7 @@ def main(source_value: str) -> None:
         resolution="360x640", face_tracking=False, captions=True,
         provider="gemini", model="gemini-2.5-flash", cache_enabled=True,
         whisper_model="tiny", whisper_device="cpu", output_dir=str(root / "output"),
+        highlight_mode="smart",
     )
     project_id = database.create_project(str(source), asdict(options))
     clips = Pipeline(database, settings).run(

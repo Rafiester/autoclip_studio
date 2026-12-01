@@ -138,6 +138,7 @@ def test_custom_provider_survives_multiple_restarts_and_single_save_load(tmp_pat
         app.processEvents()
 
         # Model auto-selected, persisted, AND reflected in Project summary without a second Save!
+        win1._select_highlight_mode("ai")
         assert win1.model_input.currentText() == "deepseek-v4-fast"
         assert "deepseek-v4-fast" in win1.project_config_summary.text()
 
@@ -176,6 +177,7 @@ def test_custom_provider_survives_multiple_restarts_and_single_save_load(tmp_pat
             # New Project preferences & window size preserved
             assert win.reframe_combo.currentData() == "split_screen"
             assert win.clip_count.value() == 5
+            assert win.highlight_mode_combo.currentData() == "hybrid"
             assert win.hybrid_weight_spin.value() == 75
             assert win.width() == 1340 and win.height() == 860
         finally:
