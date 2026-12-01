@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 34" width="420" height="34" role="img" aria-labelledby="title">
+  <title id="title">Local-first desktop, PySide6, FFmpeg</title>
+  <g fill="#212127" stroke="#5A535B">
+    <rect x=".5" y=".5" width="189" height="33" rx="7"/>
+    <rect x="199.5" y=".5" width="107" height="33" rx="7"/>
+    <rect x="316.5" y=".5" width="103" height="33" rx="7"/>
+  </g>
+  <circle cx="17" cy="17" r="4" fill="#FF5A4F"/>
+  <g fill="#F6F5F6" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" text-anchor="middle">
+    <text x="103" y="22">Local-first desktop</text>
+    <text x="253" y="22">PySide6</text>
+    <text x="368" y="22">FFmpeg</text>
+  </g>
+</svg>

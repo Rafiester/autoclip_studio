@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 154" width="340" height="154" role="img" aria-labelledby="title desc">
+  <title id="title">Intelligent reframing</title>
+  <desc id="desc">An active subject in a landscape frame is followed into a vertical crop.</desc>
+  <style>
+    .muted, .accent { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .muted { stroke: #AEA0AA }
+    .accent { stroke: #FF5A4F }
+  </style>
+  <rect x="1" y="1" width="338" height="152" rx="15" fill="#1D1B21" stroke="#4B424C"/>
+  <g>
+    <rect x="23" y="39" width="147" height="82" rx="9" class="muted"/>
+    <path d="M30 108l26-25 21 18m42-5 27-19 17 15" class="muted"/>
+    <circle cx="101" cy="66" r="11" class="accent"/>
+    <path d="M83 95c3-16 32-16 36 0M78 44h47v72H78zm105 36h40m-11-11 11 11-11 11" class="accent"/>
+    <rect x="253" y="22" width="57" height="111" rx="9" class="accent"/>
+    <circle cx="282" cy="61" r="12" class="accent"/>
+    <path d="M262 96c4-18 36-18 40 0m-33 15h26" class="muted"/>
+  </g>
+</svg>

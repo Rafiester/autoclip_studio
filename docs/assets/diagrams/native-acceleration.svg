@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 300" width="880" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">Native hardware acceleration</title>
+  <desc id="desc">On Windows, CUDA runs Whisper inference and NVENC encodes the video. On Apple Silicon, MLX runs Whisper inference and VideoToolbox encodes the video.</desc>
+  <rect x="1" y="1" width="878" height="298" rx="18" fill="#1D1B21" stroke="#4B424C"/>
+  <g fill="#2B262E" stroke="#554950">
+    <rect x="24" y="64" width="832" height="92" rx="10"/>
+    <rect x="24" y="177" width="832" height="92" rx="10"/>
+  </g>
+  <path d="M245 70v80m298-80v80M245 183v80m298-80v80" stroke="#51434B"/>
+  <g font-family="Poppins, Segoe UI, Arial, sans-serif">
+    <g font-size="23" fill="#C6B8C2">
+      <text x="47" y="44">Platform</text><text x="271" y="44">Speech inference</text><text x="568" y="44">Video encoding</text>
+      <text x="47" y="137">x86-64</text><text x="47" y="250">Apple Silicon</text>
+      <text x="271" y="137">Whisper backends</text><text x="271" y="250">MLX Whisper</text>
+      <text x="568" y="137">FFmpeg</text><text x="568" y="250">FFmpeg</text>
+    </g>
+    <g font-size="30" font-weight="600" fill="#F6F5F6">
+      <text x="47" y="105">Windows</text><text x="47" y="218">macOS</text>
+      <text x="271" y="105">NVIDIA CUDA</text><text x="271" y="218">MLX on Metal</text>
+      <text x="568" y="105">NVIDIA NVENC</text><text x="568" y="218">VideoToolbox</text>
+    </g>
+  </g>
+  <path d="M25 82v56m0 57v56" stroke="#FF5A4F" stroke-width="3" stroke-linecap="round"/>
+</svg>

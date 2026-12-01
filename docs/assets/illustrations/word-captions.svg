@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 154" width="340" height="154" role="img" aria-labelledby="title desc">
+  <title id="title">Word-level captions</title>
+  <desc id="desc">A portrait clip contains caption tokens, with the spoken word emphasized.</desc>
+  <style>
+    .muted, .accent { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .muted { stroke: #AEA0AA }
+    .accent { stroke: #FF5A4F }
+  </style>
+  <rect x="1" y="1" width="338" height="152" rx="15" fill="#1D1B21" stroke="#4B424C"/>
+  <g>
+    <rect x="34" y="19" width="65" height="115" rx="9" class="muted"/>
+    <path d="M44 79l20-18 26 18m-45 28h14m18 0h13" class="muted"/>
+    <path d="M62 107h12" class="accent" stroke-width="5"/>
+    <path d="M121 78h25m-7-7 7 7-7 7" class="muted"/>
+    <rect x="164" y="59" width="42" height="28" rx="5" class="muted"/>
+    <rect x="211" y="59" width="58" height="28" rx="5" fill="#653438" stroke="#FF5A4F" stroke-width="2"/>
+    <rect x="274" y="59" width="48" height="28" rx="5" class="muted"/>
+    <path d="M173 73h24m24 0h38m25 0h28m-146 34h156M212 99v16" class="muted"/>
+    <path d="M240 88v34" class="accent"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 154" width="340" height="154" role="img" aria-labelledby="title desc">
+  <title id="title">Smart Detection</title>
+  <desc id="desc">Speech activity and audio signals converge on a selected video interval.</desc>
+  <style>
+    .muted, .accent { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .muted { stroke: #AEA0AA }
+    .accent { stroke: #FF5A4F }
+  </style>
+  <rect x="1" y="1" width="338" height="152" rx="15" fill="#1D1B21" stroke="#4B424C"/>
+  <g>
+    <path d="M18 93h15l7-11 10 20 12-38 11 58 13-38 10 9h19m-94-42h58m-58-15h78" class="muted"/>
+    <path d="M121 56h35q11 0 11 11v9m-43 17h35" class="muted"/>
+    <path d="m176 53-18 27h12l-5 23 23-31h-13l5-19z" class="accent"/>
+    <path d="M199 78h32m-7-7 7 7-7 7" class="muted"/>
+    <rect x="248" y="51" width="74" height="54" rx="9" class="accent"/>
+    <path d="m280 68 16 10-16 10z" class="accent"/>
+  </g>
+</svg>

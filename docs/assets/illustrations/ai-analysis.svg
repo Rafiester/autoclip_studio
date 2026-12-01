@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 154" width="340" height="154" role="img" aria-labelledby="title desc">
+  <title id="title">AI analysis</title>
+  <desc id="desc">A transcript goes through a language model to produce candidate clips.</desc>
+  <style>
+    .muted, .accent { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .muted { stroke: #AEA0AA }
+    .accent { stroke: #FF5A4F }
+  </style>
+  <rect x="1" y="1" width="338" height="152" rx="15" fill="#1D1B21" stroke="#4B424C"/>
+  <g>
+    <rect x="22" y="32" width="71" height="92" rx="9" class="muted"/>
+    <path d="M37 55h42M37 70h33M37 85h42M37 100h21m48-22h29" class="muted"/>
+    <path d="M174 56c-9-14-27-6-27 5-11 6-9 19-2 24-3 12 7 20 16 17 5 12 13 7 13-2 0 9 8 14 13 2 9 3 19-5 16-17 7-5 9-18-2-24 0-11-18-19-27-5v44m-20-35c3 1 7 4 7 8m31-8c-4 1-7 4-7 8" class="accent"/>
+    <path d="M215 78h22" class="muted"/>
+    <rect x="246" y="39" width="72" height="27" rx="6" class="accent"/>
+    <rect x="246" y="74" width="72" height="19" rx="5" class="muted"/>
+    <rect x="246" y="101" width="72" height="19" rx="5" class="muted"/>
+    <path d="M258 53h46" class="accent"/>
+  </g>
+</svg>

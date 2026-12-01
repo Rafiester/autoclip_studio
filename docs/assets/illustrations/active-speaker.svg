@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 154" width="340" height="154" role="img" aria-labelledby="title desc">
+  <title id="title">Active speaker</title>
+  <desc id="desc">Face outlines and a voice activity trace distinguish the currently active speaker.</desc>
+  <style>
+    .muted, .accent { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .muted { stroke: #AEA0AA }
+    .accent { stroke: #FF5A4F }
+  </style>
+  <rect x="1" y="1" width="338" height="152" rx="15" fill="#1D1B21" stroke="#4B424C"/>
+  <g>
+    <g class="muted"><circle cx="78" cy="57" r="17"/><path d="M47 101c5-23 57-23 62 0M41 46V32h17m41 0h16v14m0 47v14H99m-41 0H41V93"/></g>
+    <g class="accent"><circle cx="177" cy="57" r="17"/><path d="M146 101c5-23 57-23 62 0m-68-55V32h17m41 0h16v14m0 47v14h-16m-41 0h-17V93M229 69h15l7-12 7 23 7-35 8 49 8-25h22"/></g>
+  </g>
+</svg>
