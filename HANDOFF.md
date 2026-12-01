@@ -1,11 +1,24 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Consolidate Aspect Ratio & Video Size Complete
+**Current Phase:** UI Regression Recovery & Safe Motion Refinement Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **UI Regression Recovery & Safe Motion Refinement:** (Pre-modification checkpoint: `960e617`)
+  - **Root-Cause Audit & Reverts ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/ui/queue_workspace.py`](autoclip_studio/ui/queue_workspace.py), [`autoclip_studio/ui/style.py`](autoclip_studio/ui/style.py), [`autoclip_studio/ui/motion.py`](autoclip_studio/ui/motion.py)):**
+    - Removed `animate_modal_open()` from `SettingsDialog` (was animating `windowOpacity` on a `FramelessWindowHint` + `WA_TranslucentBackground` layered window with `QGraphicsDropShadowEffect`).
+    - Removed `attach_dropdown_animation()` (`_DropdownPopupAnimator`) from `configure_input()` (was modifying global `QComboBox` popups and animating native popup `pos` / `windowOpacity`).
+    - Removed `QGraphicsOpacityEffect` from `animate_collapsible()` and reverted `CollapsibleLogsPanel` to non-animated toggle so no parent container opacity effects or unrelated workspace changes remain.
+    - Restored `_build_collapsible` chevrons, clean `subtle` button policies, seamless transparent background on `_engine_install_group`, and deduplicated popup secondary descriptions in `RichComboDelegate` ([`autoclip_studio/ui/dropdown.py`](autoclip_studio/ui/dropdown.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py)).
+  - **Safe Localized Animations Retained (`120–160 ms`):**
+    - Height-only `QPropertyAnimation` (`160 ms`, `OutCubic`) on Transcription **Advanced Settings** and **Models & Storage** collapsible bodies (reversing cleanly on rapid toggles, resetting `maximumHeight` on finish).
+    - Pure `paintEvent` `QVariantAnimation` (`130–150 ms`, `OutCubic`) hover/selection highlights via `AnimatedHoverButton` and `AnimatedProfileCard` in Settings.
+  - **Visual & Pytest Verification:**
+    - `verify_recovery_and_safe_motion.py` (native Windows Qt): **`RECOVERY_VISUAL_VERIFY_OK`** — verified all 6 Settings categories, Transcription profile cards, rapid expand/collapse of Advanced Settings & Models & Storage, open/keyboard/Escape dismissal of Output Format dropdown, Light/Dark themes, `960×660` small window & `1360×860` standard window captures, and zero settings mutation on Cancel.
+    - Targeted pytest suite (`tests/test_transcription_engines.py`, `tests/test_persistent_settings.py`, `tests/test_ui_theme.py`, `tests/test_theme_system.py`, `tests/test_floating_sidebar_navigation.py`, `tests/test_ui_stabilization.py`): **24 passed**.
+
 - **Consolidate Aspect Ratio & Video Size:** (Pre-modification checkpoint: `ee34e54`)
   - **Single Output Format Selector ([`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`tests/test_navigation_naming_and_wheel_protection.py`](tests/test_navigation_naming_and_wheel_protection.py), [`tests/test_ui_stabilization.py`](tests/test_ui_stabilization.py)):**
     - Removed the standalone `Aspect ratio` dropdown (`self.aspect`) from the Project page and renamed `Video size` to **`Output format`** (`self.output_format` alias to `self.resolution`) using `RichComboDelegate` and popup fade/slide motion.

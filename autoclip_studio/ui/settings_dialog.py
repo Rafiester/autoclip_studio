@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import lucide_icon
-from .motion import animate_modal_open
+from .motion import AnimatedHoverButton
 from .style import install_global_wheel_protection
 from .theme import theme_manager
 
@@ -254,18 +254,19 @@ class SettingsDialog(QDialog):
         self.footer_note_label.setWordWrap(True)
         footer_lay.addWidget(self.footer_note_label, 1)
 
-        self.secondary_btn = QPushButton("", objectName="subtle")
+        t = theme_manager().tokens
+        self.secondary_btn = AnimatedHoverButton("", objectName="subtle", accent_color=t["brand_primary"])
         self.secondary_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.secondary_btn.clicked.connect(self._run_secondary_action)
         self.secondary_btn.setVisible(False)
         footer_lay.addWidget(self.secondary_btn)
 
-        self.close_btn = QPushButton("Close")
+        self.close_btn = AnimatedHoverButton("Close", accent_color=t["brand_primary"])
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.clicked.connect(self.reject)
         footer_lay.addWidget(self.close_btn)
 
-        self.save_btn = QPushButton("Save Changes", objectName="primary")
+        self.save_btn = AnimatedHoverButton("Save Changes", objectName="primary", accent_color=t["brand_primary"])
         self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_btn.clicked.connect(self._save_active_category)
         footer_lay.addWidget(self.save_btn)
@@ -312,7 +313,6 @@ class SettingsDialog(QDialog):
         self._apply_responsive_size()
         self.center_on_parent()
         super().showEvent(event)
-        animate_modal_open(self)
 
     def eventFilter(self, watched, event: QEvent) -> bool:
         if watched is self.header_host:

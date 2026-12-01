@@ -29,7 +29,7 @@ from .components import MetricGrid, StageProgressHeader, make_button, sync_butto
 from .download_view import cancel_icon
 from .dropdown import configure_rich_combo, set_combo_item_meta
 from .icons import lucide_icon
-from .motion import animate_collapsible
+from .motion import AnimatedHoverButton, AnimatedProfileCard, animate_collapsible
 from .style import FlowLayout, configure_form_layout, configure_input
 from .theme import SPACING, theme_manager
 
@@ -602,10 +602,13 @@ class SpeechSettingsView(QWidget):
         self.model_availability_label = QLabel("", objectName="muted")
         self.model_availability_label.setWordWrap(True)
         st_lay.addWidget(self.model_availability_label)
+        t_icons = theme_manager().tokens
         model_btns = FlowLayout(spacing=8)
-        self.download_btn = make_button("Download Selected Model", variant="subtle", icon_name="download")
+        self.download_btn = AnimatedHoverButton("Download Selected Model", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.download_btn.setIcon(lucide_icon("download", t_icons["text_secondary"], 15))
         self.download_btn.clicked.connect(self.download)
-        self.open_models_btn = make_button("Open Model Cache", variant="subtle", icon_name="folder-open")
+        self.open_models_btn = AnimatedHoverButton("Open Model Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.open_models_btn.setIcon(lucide_icon("folder-open", t_icons["text_secondary"], 15))
         self.open_models_btn.clicked.connect(self.open_model_cache)
         model_btns.addWidget(self.download_btn)
         model_btns.addWidget(self.open_models_btn)
@@ -613,6 +616,7 @@ class SpeechSettingsView(QWidget):
 
         # 5b. Engine Installation
         self._engine_install_group = QWidget()
+        self._engine_install_group.setStyleSheet("background: transparent;")
         eng_lay = QVBoxLayout(self._engine_install_group)
         eng_lay.setContentsMargins(0, 0, 0, 0)
         eng_lay.setSpacing(8)
@@ -629,9 +633,11 @@ class SpeechSettingsView(QWidget):
             self.exe_path.setPlaceholderText(str(detected))
         eng_lay.addLayout(eng_form)
         eng_btns = FlowLayout(spacing=8)
-        self.get_engine_btn = make_button("Get Standalone Engine", variant="subtle", icon_name="external-link")
+        self.get_engine_btn = AnimatedHoverButton("Get Standalone Engine", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.get_engine_btn.setIcon(lucide_icon("external-link", t_icons["text_secondary"], 15))
         self.get_engine_btn.clicked.connect(self.get_engine)
-        self.import_engine_btn = make_button("Import Standalone Folder", variant="subtle", icon_name="folder-open")
+        self.import_engine_btn = AnimatedHoverButton("Import Standalone Folder", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.import_engine_btn.setIcon(lucide_icon("folder-open", t_icons["text_secondary"], 15))
         self.import_engine_btn.clicked.connect(self.import_engine)
         eng_btns.addWidget(self.get_engine_btn)
         eng_btns.addWidget(self.import_engine_btn)
@@ -648,9 +654,11 @@ class SpeechSettingsView(QWidget):
         self.cache_size_label.setWordWrap(True)
         st_lay.addWidget(self.cache_size_label)
         cache_btns = FlowLayout(spacing=8)
-        self.open_cache_btn = make_button("Open Transcript Cache", variant="subtle", icon_name="database")
+        self.open_cache_btn = AnimatedHoverButton("Open Transcript Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.open_cache_btn.setIcon(lucide_icon("database", t_icons["text_secondary"], 15))
         self.open_cache_btn.clicked.connect(self.open_transcript_cache)
-        self.clear_cache_btn = make_button("Clear Transcript Cache", variant="subtle", icon_name="trash-2")
+        self.clear_cache_btn = AnimatedHoverButton("Clear Transcript Cache", objectName="subtle", accent_color=t_icons["brand_primary"])
+        self.clear_cache_btn.setIcon(lucide_icon("trash-2", t_icons["text_secondary"], 15))
         self.clear_cache_btn.clicked.connect(self.clear_cache)
         cache_btns.addWidget(self.open_cache_btn)
         cache_btns.addWidget(self.clear_cache_btn)
@@ -706,8 +714,7 @@ class SpeechSettingsView(QWidget):
         icon_map = {"fast": "zap", "balanced": "scale", "high_quality": "audio-lines"}
         icon_name = icon_map.get(key, "zap")
 
-        btn = QPushButton(objectName="transcriptionProfileCard")
-        btn.setCheckable(True)
+        btn = AnimatedProfileCard(accent_color=t["brand_primary"])
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setProperty("profileKey", key)
         btn.setProperty("profileIconName", icon_name)
@@ -754,17 +761,14 @@ class SpeechSettingsView(QWidget):
         toggle.setCheckable(True)
         toggle.setChecked(False)
         toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        toggle.setIcon(lucide_icon(icon_name or "chevron-right", t["text_secondary"], 16))
+        toggle.setIcon(lucide_icon("chevron-right", t["text_secondary"], 16))
 
         body = QFrame(objectName="collapsibleBody")
         body.setVisible(False)
 
         def on_toggled(checked: bool) -> None:
             tokens = theme_manager().tokens
-            if icon_name:
-                toggle.setIcon(lucide_icon(icon_name, tokens["brand_primary"] if checked else tokens["text_secondary"], 16))
-            else:
-                toggle.setIcon(lucide_icon("chevron-down" if checked else "chevron-right", tokens["text_secondary"], 16))
+            toggle.setIcon(lucide_icon("chevron-down" if checked else "chevron-right", tokens["text_secondary"], 16))
             animate_collapsible(body, checked)
             if checked and toggle is self.storage_toggle:
                 self._refresh_storage_summary()

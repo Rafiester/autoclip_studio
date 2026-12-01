@@ -45,8 +45,8 @@ class RichComboDelegate(QStyledItemDelegate):
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         base = super().sizeHint(option, index)
         desc = str(index.data(DESCRIPTION_ROLE) or "")
-        height = 50 if desc else 36
-        return QSize(max(base.width() + 44, 240), height)
+        height = 46 if desc else 32
+        return QSize(max(base.width() + 28, 180), height)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         t = theme_manager().tokens
@@ -105,6 +105,8 @@ class RichComboDelegate(QStyledItemDelegate):
 
         title = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         desc = str(index.data(DESCRIPTION_ROLE) or "")
+        if desc and title.endswith(f" · {desc}"):
+            title = title[: -len(f" · {desc}")]
 
         title_font = QFont(option.font)
         title_font.setWeight(QFont.Weight.DemiBold if is_current else QFont.Weight.Medium)

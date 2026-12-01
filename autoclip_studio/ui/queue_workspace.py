@@ -28,7 +28,6 @@ from .components import make_button, sync_button_icon
 from .download_view import DownloadView
 from .icons import lucide_icon
 from .log_view import LogView
-from .motion import animate_collapsible
 from .speech_view import SpeechProgressView
 from .style import protect_from_wheel
 from .theme import theme_manager
@@ -1867,5 +1866,5 @@ class CollapsibleLogsPanel(QFrame):
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = bool(expanded)
-        animate_collapsible(self.drawer, self._expanded)
+        self.drawer.setVisible(self._expanded)
         self.apply_theme()
