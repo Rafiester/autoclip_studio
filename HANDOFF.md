@@ -1,11 +1,25 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Settings Modal Polish & Project UI Simplification Complete
+**Current Phase:** Smart Transcription Settings Redesign Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Smart Transcription Settings Redesign:** (Pre-modification checkpoint: `db066d8`)
+  - **Progressive Disclosure & Hardware-Aware UI ([`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
+    - Added a compact **Hardware & Engine Status** card reporting actual detected GPU/processor, acceleration (`CUDA` / `MLX` / `CPU`), active engine, and readiness badge without fabricating capabilities.
+    - Added three selectable **Transcription Profile** cards (**Fast** → `Small`, **Balanced** → `Large V3 Turbo`, **High Quality** → `Large V3`) with hardware-aware `Recommended` badge and automatic **Custom Configuration** detection when manual overrides are present.
+    - Simplified the default view to Hardware Status, Profile Selection, human-readable **Spoken language** selector (`_LanguageComboBox` preserving `.text()`/`.setText()` compatibility), **Export transcript** toggle, compact **Built-in Speech Optimization** summary (VAD + word-level timestamps), and collapsed **Advanced Settings** and **Models & Storage** sections.
+    - Moved technical controls (Engine, Model, Processing device, Compute precision, Batch size, CPU fallback, VAD, Word-level timestamps) into **Advanced Settings** with plain-English tooltips, hardware recommendations, and platform-specific option hiding (e.g., hiding `CUDA`/`Purfview` on macOS and `MLX` on Windows).
+    - Consolidated model downloads, standalone engine paths/import, and transcript cache size/clearing into three compact groups inside **Models & Storage**.
+  - **Settings Footer Integration ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):**
+    - Added optional `secondary_action_label` / `secondary_action` support to `SettingsCategorySpec` and wired **`Test Engine`** into the `SettingsDialog` footer alongside **`Close`** and **`Save Changes`**, removing the duplicate inner Save button.
+  - **Lightweight Verification:**
+    - `verify_smart_transcription_ui.py`: **`TRANSCRIPTION_UI_VERIFY_OK`** (verified custom-setting preservation, collapsed defaults, `Balanced` profile resolution, `Save Changes` persistence, `MainWindow.generate()` config inheritance, zero horizontal overflow, and Dark/Light screenshots).
+    - Native Windows QPA check: **`NATIVE_WINDOWS_TRANSCRIPTION_OK`**.
+    - Targeted pytest suite (`test_transcription_engines.py`, `test_persistent_settings.py`, `test_ui_theme.py`, `test_theme_system.py`, `test_floating_sidebar_navigation.py`): **21 passed**. Note: macOS Apple Silicon `MLX` UI/runtime paths were not tested in this Windows environment.
+
 - **Settings Modal Polish & Project UI Simplification:** (Pre-modification checkpoint: `150bde2`)
   - **Frameless Settings Modal & Single Close Control ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
     - Converted `SettingsDialog` to a frameless modal (`Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint`, `WA_TranslucentBackground`) wrapped in `QFrame#settingsModalShell` with rounded corners, border, and `QGraphicsDropShadowEffect`, eliminating duplicate OS title bar controls and keeping a single header `X` close button (`close_icon_btn`), header dragging (`startSystemMove` with delta fallback), parent-centered `showEvent`, and `Escape` close support.

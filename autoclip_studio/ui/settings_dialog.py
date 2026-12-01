@@ -35,6 +35,8 @@ class SettingsCategorySpec:
     description: str
     explicit_save: bool = True
     footer_note: str = "Click Save Changes to persist updates made in this category."
+    secondary_action_label: str = ""
+    secondary_action: Callable[[], None] | None = None
 
 
 class _SettingsCategoryButton(QPushButton):
@@ -251,6 +253,12 @@ class SettingsDialog(QDialog):
         self.footer_note_label.setWordWrap(True)
         footer_lay.addWidget(self.footer_note_label, 1)
 
+        self.secondary_btn = QPushButton("", objectName="subtle")
+        self.secondary_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.secondary_btn.clicked.connect(self._run_secondary_action)
+        self.secondary_btn.setVisible(False)
+        footer_lay.addWidget(self.secondary_btn)
+
         self.close_btn = QPushButton("Close")
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.clicked.connect(self.reject)
@@ -340,12 +348,21 @@ class SettingsDialog(QDialog):
             self._buttons_by_key[key].setChecked(True)
         spec = self._specs_by_key[key]
         self.footer_note_label.setText(spec.footer_note)
+        has_secondary = bool(spec.secondary_action_label and spec.secondary_action is not None)
+        self.secondary_btn.setText(spec.secondary_action_label if has_secondary else "")
+        self.secondary_btn.setVisible(has_secondary)
+        self.secondary_btn.setEnabled(has_secondary)
         has_save = bool(spec.explicit_save and self._save_handlers.get(key) is not None)
         self.save_btn.setVisible(has_save)
         self.save_btn.setEnabled(has_save)
         if self._on_category_activated is not None:
             self._on_category_activated(key)
         self.category_changed.emit(key)
+
+    def _run_secondary_action(self) -> None:
+        spec = self._specs_by_key.get(self._active_key)
+        if spec is not None and spec.secondary_action is not None:
+            spec.secondary_action()
 
     def _save_active_category(self) -> None:
         handler = self._save_handlers.get(self._active_key)

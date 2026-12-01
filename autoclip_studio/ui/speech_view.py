@@ -1,30 +1,35 @@
 from __future__ import annotations
 
-import re
-from dataclasses import asdict
 import os
+import platform
+import re
+import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QElapsedTimer, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
+    QSpinBox, QVBoxLayout, QWidget,
 )
 
 from ..config import SettingsStore
 from ..paths import CACHE_DIR
 from ..performance import detect_acceleration_backends
 from ..speech_engine import (
-    MODELS, XXL_RELEASES, SpeechSettings, download_speech_model, find_executable, inspect_speech,
-    install_standalone, model_cache_root,
+    MODELS, XXL_RELEASES, SpeechSettings, download_speech_model, find_executable, find_model,
+    gpu_info, inspect_purfview, inspect_speech, install_standalone, mlx_whisper_available,
+    model_cache_root, python_cuda, subtitle_edit_engine,
 )
 from ..transcription import SpeechProgress
 from .components import MetricGrid, StageProgressHeader, make_button, sync_button_icon
 from .download_view import cancel_icon
-from .style import configure_form_layout, configure_input
-from .theme import SPACING
+from .icons import lucide_icon
+from .style import FlowLayout, configure_form_layout, configure_input
+from .theme import SPACING, theme_manager
 
 
 def _clock(seconds: float | None) -> str:
@@ -198,6 +203,163 @@ class SpeechProgressView(QWidget):
         self.metrics_grid.set_value("Elapsed", _clock(self.elapsed + self.clock.elapsed() / 1000))
 
 
+_MODEL_LABELS = {
+    "tiny": "Tiny",
+    "base": "Base",
+    "small": "Small",
+    "small-q4": "Small Q4",
+    "medium": "Medium",
+    "large-v2": "Large V2",
+    "large-v3": "Large V3",
+    "large-v3-turbo": "Large V3 Turbo",
+    "large-v3-turbo-q4": "Large V3 Turbo Q4",
+}
+
+TRANSCRIPTION_PROFILES: tuple[tuple[str, str, str, str], ...] = (
+    ("fast", "Fast", "Prioritizes speed & low memory", "small"),
+    ("balanced", "Balanced", "Best speed-to-accuracy ratio", "large-v3-turbo"),
+    ("high_quality", "High Quality", "Maximum speech accuracy", "large-v3"),
+)
+
+_LANGUAGE_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("Auto-detect (Recommended)", ""),
+    ("English (en)", "en"),
+    ("Indonesian (id)", "id"),
+    ("Spanish (es)", "es"),
+    ("French (fr)", "fr"),
+    ("German (de)", "de"),
+    ("Japanese (ja)", "ja"),
+    ("Korean (ko)", "ko"),
+    ("Chinese (zh)", "zh"),
+    ("Portuguese (pt)", "pt"),
+    ("Arabic (ar)", "ar"),
+    ("Hindi (hi)", "hi"),
+    ("Italian (it)", "it"),
+    ("Russian (ru)", "ru"),
+    ("Dutch (nl)", "nl"),
+    ("Turkish (tr)", "tr"),
+    ("Vietnamese (vi)", "vi"),
+    ("Thai (th)", "th"),
+)
+
+
+def _format_bytes(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 ** 2:
+        return f"{num_bytes / 1024:.1f} KB"
+    if num_bytes < 1024 ** 3:
+        return f"{num_bytes / (1024 ** 2):.1f} MB"
+    return f"{num_bytes / (1024 ** 3):.2f} GB"
+
+
+def _detect_hardware_status(current: SpeechSettings) -> dict[str, object]:
+    """Gather actual hardware, acceleration, and engine readiness without fabricating capabilities."""
+    gpu = gpu_info()
+    is_macos = sys.platform == "darwin"
+    executable = find_executable(current.executable)
+    purfview_info = None
+    if executable is not None:
+        try:
+            purfview_info = inspect_purfview(executable)
+        except Exception:
+            purfview_info = None
+
+    py_cuda = False if is_macos else python_cuda()
+    mlx_ok = mlx_whisper_available() if is_macos else False
+    purfview_cuda = bool(purfview_info and purfview_info.cuda)
+    cuda_ok = purfview_cuda or py_cuda
+
+    if is_macos:
+        machine = platform.machine() or "Apple Silicon"
+        processor = f"Apple Silicon ({machine})" if "arm" in machine.lower() else (platform.processor() or machine)
+        acceleration = "MLX (Apple Silicon) · CPU" if mlx_ok else "CPU only"
+        if current.engine in {"auto", "mlx"} and mlx_ok:
+            engine_label = "MLX Whisper (Apple Silicon)"
+        else:
+            engine_label = "Python Faster-Whisper"
+    else:
+        if gpu is not None:
+            processor = f"{gpu.name} ({gpu.total_mib / 1024:.1f} GB VRAM)"
+        else:
+            processor = platform.processor() or platform.machine() or "CPU"
+        acceleration = "CUDA (NVIDIA GPU) · CPU" if cuda_ok else "CPU only"
+        if executable is not None and current.engine in {"auto", "purfview"}:
+            ver = f" {purfview_info.version}" if purfview_info and purfview_info.version else ""
+            engine_label = f"Purfview Faster-Whisper-XXL{ver}"
+        else:
+            engine_label = "Python Faster-Whisper"
+
+    if current.engine == "purfview" and executable is None:
+        status_text, status_tone = "Purfview not found", "warning"
+    elif current.engine == "mlx" and not mlx_ok:
+        status_text, status_tone = "MLX unavailable", "warning"
+    elif is_macos and mlx_ok:
+        status_text, status_tone = "MLX Ready", "success"
+    elif not is_macos and cuda_ok:
+        status_text, status_tone = "CUDA Ready", "success"
+    else:
+        status_text, status_tone = "CPU Ready", "muted"
+
+    if is_macos:
+        recommended_profile = "balanced" if mlx_ok else "fast"
+    elif gpu is not None and cuda_ok:
+        recommended_profile = "balanced" if gpu.total_mib >= 3500 else "fast"
+    else:
+        recommended_profile = "fast"
+
+    word_ts_supported = True
+    if purfview_info is not None and current.engine in {"auto", "purfview"} and purfview_info.flags:
+        word_ts_supported = "--word_timestamps" in purfview_info.flags
+
+    return {
+        "processor": processor,
+        "acceleration": acceleration,
+        "engine": engine_label,
+        "status_text": status_text,
+        "status_tone": status_tone,
+        "recommended_profile": recommended_profile,
+        "cuda_ok": cuda_ok,
+        "mlx_ok": mlx_ok,
+        "executable": executable,
+        "word_ts_supported": word_ts_supported,
+        "gpu": gpu,
+    }
+
+
+class _LanguageComboBox(QComboBox):
+    """Human-readable language selector preserving .text() / .setText() compatibility."""
+
+    def __init__(self, initial_code: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setEditable(True)
+        for label, code in _LANGUAGE_OPTIONS:
+            self.addItem(label, code)
+        self.setText(initial_code)
+        if self.lineEdit() is not None:
+            self.lineEdit().setPlaceholderText("Auto-detect, or enter a 2-3 letter code (e.g. en, id)")
+
+    def setText(self, value: str) -> None:
+        clean = (value or "").strip().lower()
+        idx = self.findData(clean)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+        else:
+            self.setCurrentText(clean)
+
+    def text(self) -> str:
+        idx = self.currentIndex()
+        current_text = self.currentText().strip()
+        if idx >= 0 and self.itemText(idx) == current_text:
+            return str(self.itemData(idx) or "")
+        match = re.search(r"\(([a-z]{2,3})\)$", current_text.lower())
+        if match:
+            return match.group(1)
+        if current_text.lower().startswith("auto"):
+            return ""
+        return current_text
+
+
 class SpeechSettingsView(QWidget):
     def __init__(self, settings: SettingsStore, update_project: Callable[[], None],
                  start_task: Callable[[Callable, Callable], bool]) -> None:
@@ -205,69 +367,487 @@ class SpeechSettingsView(QWidget):
         self.settings = settings
         self.update_project = update_project
         self.start_task = start_task
+        self._hydrating = True
         current = settings.speech()
-        form = configure_form_layout(QFormLayout(self))
+        hw = _detect_hardware_status(current)
+        self._hw_status = hw
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(14)
+
+        # 1. Compact Hardware & Engine Status Card
+        hw_card = QFrame(objectName="card")
+        hw_lay = QVBoxLayout(hw_card)
+        hw_lay.setContentsMargins(16, 14, 16, 14)
+        hw_lay.setSpacing(10)
+
+        hw_header = QHBoxLayout()
+        hw_header.setSpacing(8)
+        hw_title = QLabel("Hardware & Engine Status", objectName="cardTitle")
+        hw_header.addWidget(hw_title, 1)
+        tone_name = {
+            "success": "speechBadgeSuccess",
+            "warning": "speechBadgeWarning",
+        }.get(str(hw["status_tone"]), "speechBadgeMuted")
+        self.hw_badge = QLabel(str(hw["status_text"]), objectName=tone_name)
+        hw_header.addWidget(self.hw_badge)
+        hw_lay.addLayout(hw_header)
+
+        hw_grid = QGridLayout()
+        hw_grid.setHorizontalSpacing(16)
+        hw_grid.setVerticalSpacing(6)
+        hw_grid.setColumnStretch(0, 1)
+        hw_grid.setColumnStretch(1, 1)
+        self._hw_processor_val = self._status_kv(hw_grid, 0, 0, "Processor / GPU", str(hw["processor"]))
+        self._hw_accel_val = self._status_kv(hw_grid, 0, 1, "Acceleration", str(hw["acceleration"]))
+        self._hw_engine_val = self._status_kv(hw_grid, 1, 0, "Detected Engine", str(hw["engine"]))
+        hw_lay.addLayout(hw_grid)
+        root.addWidget(hw_card)
+
+        # 2. Transcription Profiles
+        prof_card = QFrame(objectName="card")
+        prof_lay = QVBoxLayout(prof_card)
+        prof_lay.setContentsMargins(16, 14, 16, 14)
+        prof_lay.setSpacing(10)
+
+        prof_header = QHBoxLayout()
+        prof_header.setSpacing(8)
+        prof_title_col = QVBoxLayout()
+        prof_title_col.setSpacing(2)
+        prof_title_col.addWidget(QLabel("Transcription Profile", objectName="cardTitle"))
+        prof_sub = QLabel(
+            "Choose a preset tuned for your workflow. Selecting a profile updates model and automatic hardware defaults.",
+            objectName="muted",
+        )
+        prof_sub.setWordWrap(True)
+        prof_title_col.addWidget(prof_sub)
+        prof_header.addLayout(prof_title_col, 1)
+
+        self.custom_profile_badge = QLabel("Custom Configuration", objectName="speechBadgeWarning")
+        self.custom_profile_badge.setVisible(False)
+        prof_header.addWidget(self.custom_profile_badge, 0, Qt.AlignmentFlag.AlignTop)
+        prof_lay.addLayout(prof_header)
+
+        prof_row = QHBoxLayout()
+        prof_row.setSpacing(10)
+        self._profile_group = QButtonGroup(self)
+        self._profile_group.setExclusive(False)
+        self.profile_buttons: dict[str, QPushButton] = {}
+        recommended_key = str(hw["recommended_profile"])
+        for key, title, desc, model_id in TRANSCRIPTION_PROFILES:
+            card_btn = self._build_profile_card(
+                key=key,
+                title=title,
+                description=desc,
+                model_label=_MODEL_LABELS.get(model_id, model_id),
+                recommended=(key == recommended_key),
+            )
+            card_btn.clicked.connect(lambda _c=False, k=key: self._apply_profile(k))
+            self._profile_group.addButton(card_btn)
+            self.profile_buttons[key] = card_btn
+            prof_row.addWidget(card_btn, 1)
+        prof_lay.addLayout(prof_row)
+        root.addWidget(prof_card)
+
+        # 3. Default Creator Preferences (Language, Export, Built-in Speech Optimization)
+        prefs_card = QFrame(objectName="card")
+        prefs_lay = QVBoxLayout(prefs_card)
+        prefs_lay.setContentsMargins(16, 14, 16, 14)
+        prefs_lay.setSpacing(10)
+        prefs_lay.addWidget(QLabel("Preferences", objectName="cardTitle"))
+
+        prefs_form = configure_form_layout(QFormLayout())
+        self.language = configure_input(_LanguageComboBox(current.language))
+        self.language.setToolTip("Spoken language in your source video. Auto-detect works well for most videos.")
+        prefs_form.addRow("Spoken language", self.language)
+
+        self.srt = QCheckBox("Export transcript JSON and SRT beside the clips")
+        self.srt.setChecked(current.export_srt)
+        self.srt.setToolTip("Save .json and .srt transcript files alongside exported video clips.")
+        prefs_form.addRow("Export transcript", self.srt)
+        prefs_lay.addLayout(prefs_form)
+
+        self.optimization_summary = QLabel("", objectName="muted")
+        self.optimization_summary.setWordWrap(True)
+        prefs_lay.addWidget(self.optimization_summary)
+        root.addWidget(prefs_card)
+
+        # 4. Collapsible Advanced Settings (collapsed by default)
+        self.advanced_toggle, self.advanced_body = self._build_collapsible("Advanced Settings")
+        adv_lay = QVBoxLayout(self.advanced_body)
+        adv_lay.setContentsMargins(16, 14, 16, 14)
+        adv_lay.setSpacing(10)
+
+        self.advanced_hint = QLabel("", objectName="muted")
+        self.advanced_hint.setWordWrap(True)
+        adv_lay.addWidget(self.advanced_hint)
+
+        adv_form = configure_form_layout(QFormLayout())
+        self._adv_form = adv_form
+
         self.engine = configure_input(QComboBox())
-        engines = [("Auto (Purfview CUDA preferred)", "auto"), ("Purfview Faster-Whisper-XXL", "purfview"),
-                   ("Python Faster-Whisper", "python"), ("MLX Whisper (Apple Silicon)", "mlx")]
+        engines: list[tuple[str, str]] = [("Auto (Recommended)", "auto")]
+        if sys.platform != "darwin" or current.engine == "purfview":
+            engines.append(("Purfview Faster-Whisper-XXL", "purfview"))
+        engines.append(("Python Faster-Whisper", "python"))
+        if sys.platform == "darwin" or current.engine == "mlx":
+            engines.append(("MLX Whisper (Apple Silicon)", "mlx"))
         for name, value in engines:
             self.engine.addItem(name, value)
         self.engine.setCurrentIndex(max(0, self.engine.findData(current.engine)))
+        self.engine.setToolTip(
+            "Auto chooses the fastest verified engine (Purfview CUDA on Windows, MLX on Apple Silicon, or Python Faster-Whisper)."
+        )
+
         self.model = self._combo(MODELS, settings.data["whisper_model"])
-        self.device = self._combo(("auto", "cuda", "cpu"), settings.data["whisper_device"])
+        self.model.setToolTip("Whisper model size. Larger models improve accuracy but require more memory and time.")
+
+        devices = ("auto", "cpu") if sys.platform == "darwin" else ("auto", "cuda", "cpu")
+        cur_dev = settings.data["whisper_device"]
+        if sys.platform == "darwin" and cur_dev == "cuda":
+            cur_dev = "auto"
+        self.device = self._combo(devices, cur_dev)
+        self.device.setToolTip(
+            "CUDA: NVIDIA GPU acceleration · MLX: Apple Silicon optimized computation · CPU: processor-based transcription."
+        )
+
         self.compute = self._combo(("auto", "float16", "int8_float16", "int8", "float32"), current.compute_type)
+        self.compute.setToolTip(
+            "FP16: 16-bit floating-point computation · INT8: quantized model representation for reduced memory usage · "
+            "INT8 + FP16: quantized weights combined with FP16 computation."
+        )
+
         self.batch = configure_input(QSpinBox())
         self.batch.setRange(0, 16)
         self.batch.setSpecialValueText("Auto")
-        self.batch.setToolTip("Auto uses validated sequential inference. Manual batch sizes are capped by free VRAM.")
+        self.batch.setToolTip(
+            "Batch size: number of audio chunks processed together. Auto uses validated sequential or safe VRAM limits."
+        )
         self.batch.setValue(current.batch_size)
-        self.language = configure_input(QLineEdit(current.language))
-        self.language.setPlaceholderText("Auto when empty, or a manual code such as en or id")
-        self.vad = QCheckBox("Filter non-speech with VAD")
-        self.vad.setChecked(current.vad)
-        self.words = QCheckBox("Generate word-level timestamps")
-        self.words.setChecked(current.word_timestamps)
+
         self.fallback = QCheckBox("Allow CPU fallback")
         self.fallback.setChecked(current.cpu_fallback)
-        self.srt = QCheckBox("Export transcript JSON and SRT beside the clips")
-        self.srt.setChecked(current.export_srt)
-        for name, widget in (("Engine", self.engine), ("Model", self.model), ("Device", self.device),
-                             ("Compute type", self.compute), ("Batch size", self.batch), ("Language", self.language)):
-            form.addRow(name, widget)
-        self.exe_path = self._path(form, "Executable", current.executable, directory=False)
-        self.model_path = self._path(form, "Model directory", current.model_directory, directory=True)
-        detected = find_executable(current.executable)
+        self.fallback.setToolTip("CPU fallback: continue using CPU when GPU processing fails.")
+
+        self.vad = QCheckBox("Filter non-speech with VAD")
+        self.vad.setChecked(current.vad)
+        self.vad.setToolTip("VAD: speech detection and non-speech filtering to prevent silence hallucinations.")
+
+        self.words = QCheckBox("Generate word-level timestamps")
+        self.words.setChecked(current.word_timestamps)
+        self.words.setToolTip("Enable word-level timing for animated captions where supported by the engine.")
+
+        for name, widget in (
+            ("Engine", self.engine),
+            ("Model", self.model),
+            ("Processing device", self.device),
+            ("Compute precision", self.compute),
+            ("Batch size", self.batch),
+        ):
+            adv_form.addRow(name, widget)
+        for checkbox in (self.fallback, self.vad, self.words):
+            adv_form.addRow(checkbox)
+        adv_lay.addLayout(adv_form)
+
+        root.addWidget(self.advanced_toggle)
+        root.addWidget(self.advanced_body)
+
+        # 5. Collapsible Models & Storage (collapsed by default)
+        self.storage_toggle, self.storage_body = self._build_collapsible("Models && Storage")
+        st_lay = QVBoxLayout(self.storage_body)
+        st_lay.setContentsMargins(16, 14, 16, 14)
+        st_lay.setSpacing(14)
+
+        # 5a. Manage Whisper Models
+        st_lay.addWidget(QLabel("Manage Whisper Models", objectName="cardTitle"))
+        self.model_availability_label = QLabel("", objectName="muted")
+        self.model_availability_label.setWordWrap(True)
+        st_lay.addWidget(self.model_availability_label)
+        model_btns = FlowLayout(spacing=8)
+        self.download_btn = QPushButton("Download Selected Model", objectName="subtle")
+        self.download_btn.clicked.connect(self.download)
+        self.open_models_btn = QPushButton("Open Model Cache", objectName="subtle")
+        self.open_models_btn.clicked.connect(self.open_model_cache)
+        model_btns.addWidget(self.download_btn)
+        model_btns.addWidget(self.open_models_btn)
+        st_lay.addLayout(model_btns)
+
+        # 5b. Engine Installation
+        self._engine_install_group = QWidget()
+        eng_lay = QVBoxLayout(self._engine_install_group)
+        eng_lay.setContentsMargins(0, 0, 0, 0)
+        eng_lay.setSpacing(8)
+        eng_lay.addWidget(QFrame(objectName="divider"))
+        eng_lay.addWidget(QLabel("Engine Installation", objectName="cardTitle"))
+        self.engine_detect_label = QLabel("", objectName="muted")
+        self.engine_detect_label.setWordWrap(True)
+        eng_lay.addWidget(self.engine_detect_label)
+        eng_form = configure_form_layout(QFormLayout())
+        self.exe_path = self._path(eng_form, "Executable", current.executable, directory=False)
+        self.model_path = self._path(eng_form, "Model directory", current.model_directory, directory=True)
+        detected = hw["executable"]
         if detected:
             self.exe_path.setPlaceholderText(str(detected))
-        for checkbox in (self.vad, self.words, self.fallback, self.srt):
-            form.addRow(checkbox)
-        actions = QGridLayout()
-        actions.setHorizontalSpacing(10)
-        actions.setVerticalSpacing(8)
-        actions.setColumnStretch(0, 1)
-        actions.setColumnStretch(1, 1)
-        for index, (name, callback) in enumerate((
-            ("Save Speech Settings", self.save), ("Test Engine", self.test),
-            ("Download Model", self.download), ("Open Model Cache", self.open_model_cache),
-            ("Get Standalone Engine", self.get_engine), ("Import Standalone Folder", self.import_engine),
-            ("Open Transcript Cache", self.open_transcript_cache), ("Clear Transcript Cache", self.clear_cache),
-        )):
-            button = QPushButton(name, objectName="primary" if index == 0 else "")
-            button.clicked.connect(callback)
-            actions.addWidget(button, index // 2, index % 2)
-        form.addRow(actions)
+        eng_lay.addLayout(eng_form)
+        eng_btns = FlowLayout(spacing=8)
+        self.get_engine_btn = QPushButton("Get Standalone Engine", objectName="subtle")
+        self.get_engine_btn.clicked.connect(self.get_engine)
+        self.import_engine_btn = QPushButton("Import Standalone Folder", objectName="subtle")
+        self.import_engine_btn.clicked.connect(self.import_engine)
+        eng_btns.addWidget(self.get_engine_btn)
+        eng_btns.addWidget(self.import_engine_btn)
+        eng_lay.addLayout(eng_btns)
+        # Purfview standalone controls are Windows-oriented; hide on macOS unless user already has a path set
+        if sys.platform == "darwin" and not current.executable and not current.model_directory:
+            self._engine_install_group.setVisible(False)
+        st_lay.addWidget(self._engine_install_group)
+
+        # 5c. Cache Management
+        st_lay.addWidget(QFrame(objectName="divider"))
+        st_lay.addWidget(QLabel("Cache Management", objectName="cardTitle"))
+        self.cache_size_label = QLabel("", objectName="muted")
+        self.cache_size_label.setWordWrap(True)
+        st_lay.addWidget(self.cache_size_label)
+        cache_btns = FlowLayout(spacing=8)
+        self.open_cache_btn = QPushButton("Open Transcript Cache", objectName="subtle")
+        self.open_cache_btn.clicked.connect(self.open_transcript_cache)
+        self.clear_cache_btn = QPushButton("Clear Transcript Cache", objectName="subtle")
+        self.clear_cache_btn.clicked.connect(self.clear_cache)
+        cache_btns.addWidget(self.open_cache_btn)
+        cache_btns.addWidget(self.clear_cache_btn)
+        st_lay.addLayout(cache_btns)
+
+        root.addWidget(self.storage_toggle)
+        root.addWidget(self.storage_body)
+
+        # 6. Inline status banner
         default_status = (
-            "Purfview detected. Test the engine to check CUDA and local models." if detected
+            "Purfview detected. Use Test Engine below to verify CUDA and local models." if detected
             else ("MLX Whisper (Apple Silicon) and Python Faster-Whisper are available." if os.name != "nt"
-                  else "Python Faster-Whisper is available. A separate Purfview installation is optional.")
+                  else "Python Faster-Whisper is ready. Use Test Engine to inspect hardware and cached models.")
         )
-        self.status = QLabel(default_status)
+        self.status = QLabel(default_status, objectName="muted")
         self.status.setWordWrap(True)
         self.status.setMinimumWidth(0)
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow(self.status)
+        root.addWidget(self.status)
+
+        # Wire live sync for profile detection, incompatible option hiding & optimization summary
+        self.engine.currentIndexChanged.connect(self._on_manual_control_changed)
+        self.model.currentIndexChanged.connect(self._on_manual_control_changed)
+        self.device.currentIndexChanged.connect(self._on_manual_control_changed)
+        self.compute.currentIndexChanged.connect(self._on_manual_control_changed)
+        self.batch.valueChanged.connect(self._on_manual_control_changed)
+        self.fallback.toggled.connect(self._on_manual_control_changed)
+        self.vad.toggled.connect(self._on_manual_control_changed)
+        self.words.toggled.connect(self._on_manual_control_changed)
+
+        self._hydrating = False
+        self._sync_profile_selection()
+        self._sync_dynamic_visibility()
+        self._refresh_storage_summary()
+
+    @staticmethod
+    def _status_kv(grid: QGridLayout, row: int, col: int, label: str, value: str) -> QLabel:
+        box = QVBoxLayout()
+        box.setSpacing(2)
+        k_lbl = QLabel(label, objectName="muted")
+        v_lbl = QLabel(value)
+        v_lbl.setWordWrap(True)
+        box.addWidget(k_lbl)
+        box.addWidget(v_lbl)
+        grid.addLayout(box, row, col)
+        return v_lbl
+
+    @staticmethod
+    def _build_profile_card(*, key: str, title: str, description: str, model_label: str, recommended: bool) -> QPushButton:
+        btn = QPushButton(objectName="transcriptionProfileCard")
+        btn.setCheckable(True)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setProperty("profileKey", key)
+        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        lay = QVBoxLayout(btn)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(6)
+
+        t_lbl = QLabel(title, objectName="cardTitle")
+        t_lbl.setWordWrap(True)
+        t_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(t_lbl)
+
+        if recommended:
+            rec = QLabel("Recommended", objectName="speechBadgeAccent")
+            rec.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            rec.setMinimumWidth(rec.sizeHint().width() + 8)
+            lay.addWidget(rec, 0, Qt.AlignmentFlag.AlignLeft)
+
+        d_lbl = QLabel(description, objectName="muted")
+        d_lbl.setWordWrap(True)
+        d_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(d_lbl)
+
+        lay.addStretch(1)
+
+        m_lbl = QLabel(f"Model: {model_label}", objectName="speechBadgeMuted")
+        m_lbl.setWordWrap(True)
+        m_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(m_lbl)
+        return btn
+
+    def _build_collapsible(self, title: str) -> tuple[QPushButton, QFrame]:
+        t = theme_manager().tokens
+        toggle = QPushButton(title, objectName="collapsibleHeader")
+        toggle.setCheckable(True)
+        toggle.setChecked(False)
+        toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        toggle.setIcon(lucide_icon("chevron-right", t["text_secondary"], 16))
+
+        body = QFrame(objectName="collapsibleBody")
+        body.setVisible(False)
+
+        def on_toggled(checked: bool) -> None:
+            tokens = theme_manager().tokens
+            toggle.setIcon(lucide_icon("chevron-down" if checked else "chevron-right", tokens["text_secondary"], 16))
+            body.setVisible(checked)
+            if checked and toggle is self.storage_toggle:
+                self._refresh_storage_summary()
+
+        toggle.toggled.connect(on_toggled)
+        return toggle, body
+
+    def _apply_profile(self, profile_key: str) -> None:
+        mapping = {k: m for k, _t, _d, m in TRANSCRIPTION_PROFILES}
+        model_id = mapping.get(profile_key)
+        if not model_id:
+            return
+        self._hydrating = True
+        try:
+            self.model.setCurrentText(model_id)
+            idx_eng = self.engine.findData("auto")
+            if idx_eng >= 0:
+                self.engine.setCurrentIndex(idx_eng)
+            self.device.setCurrentText("auto")
+            self.compute.setCurrentText("auto")
+            self.batch.setValue(0)
+            self.vad.setChecked(True)
+            self.words.setChecked(True)
+            self.fallback.setChecked(True)
+        finally:
+            self._hydrating = False
+        self._sync_profile_selection()
+        self._sync_dynamic_visibility()
+        self._refresh_storage_summary()
+        label = _MODEL_LABELS.get(model_id, model_id)
+        self.status.setText(
+            f"Selected {profile_key.replace('_', ' ').title()} profile ({label} · Auto engine & device). "
+            "Click Save Changes to apply."
+        )
+
+    def _detect_active_profile(self) -> str:
+        is_preset_defaults = (
+            self.engine.currentData() == "auto"
+            and self.device.currentText() == "auto"
+            and self.compute.currentText() == "auto"
+            and self.batch.value() == 0
+            and self.vad.isChecked()
+            and self.words.isChecked()
+            and self.fallback.isChecked()
+        )
+        if not is_preset_defaults:
+            return "custom"
+        cur_model = self.model.currentText()
+        for key, _t, _d, model_id in TRANSCRIPTION_PROFILES:
+            if cur_model == model_id:
+                return key
+        return "custom"
+
+    def _sync_profile_selection(self) -> None:
+        active = self._detect_active_profile()
+        for key, btn in self.profile_buttons.items():
+            btn.setChecked(key == active)
+        self.custom_profile_badge.setVisible(active == "custom")
+        if active == "custom":
+            self.custom_profile_badge.setText(f"Custom · {_MODEL_LABELS.get(self.model.currentText(), self.model.currentText())}")
+
+    def _sync_dynamic_visibility(self) -> None:
+        eng = str(self.engine.currentData() or "auto")
+        is_mlx = sys.platform == "darwin" and eng in {"auto", "mlx"} and bool(self._hw_status.get("mlx_ok"))
+        self._adv_form.setRowVisible(self.compute, not is_mlx)
+        self._adv_form.setRowVisible(self.batch, not is_mlx)
+
+        vad_state = "Active" if self.vad.isChecked() else "Disabled in Advanced"
+        if not self._hw_status.get("word_ts_supported", True):
+            word_state = "Unavailable on active Purfview build"
+        elif self.words.isChecked():
+            word_state = "Active (supported)"
+        else:
+            word_state = "Disabled in Advanced"
+        self.optimization_summary.setText(
+            f"Built-in Speech Optimization: Voice Activity Detection (VAD): {vad_state}  ·  "
+            f"Word-level timestamps: {word_state}"
+        )
+
+        if is_mlx:
+            self.advanced_hint.setText(
+                "Apple Silicon MLX handles compute precision and batching automatically."
+            )
+        elif self._hw_status.get("cuda_ok"):
+            self.advanced_hint.setText(
+                "Hardware recommendation: Auto uses CUDA with automatic FP16/INT8 selection for your NVIDIA GPU."
+            )
+        else:
+            self.advanced_hint.setText(
+                "Hardware recommendation: No CUDA/MLX GPU detected — Auto uses CPU with INT8 efficiency."
+            )
+
+    def _on_manual_control_changed(self, *_args: object) -> None:
+        if self._hydrating:
+            return
+        self._sync_profile_selection()
+        self._sync_dynamic_visibility()
+        self._refresh_storage_summary()
+
+    def _refresh_storage_summary(self) -> None:
+        try:
+            values = self._values()
+        except ValueError:
+            values = self.settings.speech()
+        exe = find_executable(values.executable)
+        sel_model = self.model.currentText()
+        sel_path = find_model(sel_model, values, exe)
+        other_settings = values
+        if values.model_directory and (Path(values.model_directory).expanduser()).is_dir():
+            from dataclasses import replace as _replace
+            other_settings = _replace(values, model_directory="")
+        installed = [m for m in MODELS if (sel_path if m == sel_model else find_model(m, other_settings, exe))]
+        sel_state = "Installed" if sel_path else "Not downloaded"
+        installed_txt = ", ".join(installed) if installed else "None detected locally"
+        self.model_availability_label.setText(
+            f"Selected model ({_MODEL_LABELS.get(sel_model, sel_model)}): {sel_state}  ·  Local models: {installed_txt}"
+        )
+
+        if exe is not None:
+            sub = subtitle_edit_engine()
+            if sub and sub == exe:
+                self.engine_detect_label.setText("Detected: Purfview Faster-Whisper-XXL (via existing Subtitle Edit installation)")
+            else:
+                self.engine_detect_label.setText(f"Detected: Purfview Faster-Whisper-XXL ({exe.name})")
+        else:
+            self.engine_detect_label.setText("Purfview Faster-Whisper-XXL not detected (optional on Windows; Python Faster-Whisper is built-in).")
+
+        cache_dir = CACHE_DIR / "transcripts"
+        try:
+            if cache_dir.is_dir():
+                files = [p for p in cache_dir.glob("*.json") if re.fullmatch(r"[a-f0-9]{20}|[a-f0-9]{32}", p.stem)]
+                total_bytes = sum(p.stat().st_size for p in files)
+                self.cache_size_label.setText(f"Cached transcripts: {len(files)} files ({_format_bytes(total_bytes)})")
+            else:
+                self.cache_size_label.setText("Cached transcripts: 0 files (0 B)")
+        except OSError:
+            self.cache_size_label.setText("Cached transcripts: size unavailable")
 
     @staticmethod
     def _combo(items: tuple[str, ...], current: str) -> QComboBox:
@@ -299,7 +879,7 @@ class SpeechSettingsView(QWidget):
     def _values(self) -> SpeechSettings:
         language = self.language.text().strip().lower()
         if language and re.fullmatch(r"[a-z]{2,3}", language) is None:
-            raise ValueError("Enter a Whisper language code such as en or id, or leave Language empty for Auto.")
+            raise ValueError("Enter a Whisper language code such as en or id, or select Auto-detect.")
         return SpeechSettings(
             engine=self.engine.currentData(), compute_type=self.compute.currentText(), batch_size=self.batch.value(),
             language=language, vad=self.vad.isChecked(), word_timestamps=self.words.isChecked(),
@@ -318,7 +898,8 @@ class SpeechSettingsView(QWidget):
             return
         self.update_project()
         detect_acceleration_backends.cache_clear()
-        self.status.setText("Speech-to-Text settings saved.")
+        self._refresh_storage_summary()
+        self.status.setText("Transcription settings saved.")
 
     def _start(self, work: Callable, done: Callable, label: str) -> None:
         if self.start_task(work, done):
@@ -341,7 +922,8 @@ class SpeechSettingsView(QWidget):
             return
         model = self.model.currentText()
         self._start(lambda: download_speech_model(model, values),
-                    lambda path: self.status.setText(f"{model} is ready at {path}"), f"Preparing {model} weights…")
+                    lambda path: (self._refresh_storage_summary(), self.status.setText(f"{model} is ready at {path}")),
+                    f"Preparing {model} weights…")
 
     def get_engine(self) -> None:
         QDesktopServices.openUrl(QUrl(XXL_RELEASES))
@@ -357,7 +939,8 @@ class SpeechSettingsView(QWidget):
             if not self.model_path.text() and (source / "_models").is_dir():
                 self.model_path.setText(str(source / "_models"))
             detect_acceleration_backends.cache_clear()
-            self.status.setText("Standalone engine imported. Save Speech Settings to use it for projects.")
+            self._refresh_storage_summary()
+            self.status.setText("Standalone engine imported. Click Save Changes to persist.")
 
         self._start(lambda: install_standalone(source), done, "Importing standalone engine…")
 
@@ -382,7 +965,7 @@ class SpeechSettingsView(QWidget):
                 path.unlink(missing_ok=True)
             return len(paths)
 
-        self._start(clear, lambda count: self.status.setText(f"Removed {count} cached transcripts."), "Clearing cache…")
+        self._start(clear, lambda count: (self._refresh_storage_summary(), self.status.setText(f"Removed {count} cached transcripts.")), "Clearing cache…")
 
     def _open(self, path: Path) -> None:
         try:

@@ -205,6 +205,8 @@ class MainWindow(QMainWindow):
                         "Speech engines, local Whisper models, and language options",
                         explicit_save=True,
                         footer_note="Click Save Changes to persist Transcription preferences.",
+                        secondary_action_label="Test Engine",
+                        secondary_action=self.speech_settings.test,
                     ),
                     transcription_page,
                     self.speech_settings.save,
