@@ -65,14 +65,17 @@ def test_theme_manager_live_switching_and_persistence(tmp_path: Path, monkeypatc
         assert theme_manager().resolved == "dark"
         assert win.appearance_buttons["dark"].isChecked()
 
-        # Switch to Light Mode without recreating window
+        # Switch to Light Mode inside Settings modal without changing active workspace page
         win.show_page(win.PAGE_AI_PROVIDERS)
         win.set_appearance("light")
         app.processEvents()
         assert theme_manager().mode == "light"
         assert theme_manager().resolved == "light"
-        assert win.stack.currentIndex() == win.PAGE_AI_PROVIDERS
+        assert win.settings_dialog.isVisible()
+        assert win.settings_dialog.active_category == "settings.ai_providers"
+        assert win.stack.currentIndex() == win.PAGE_PROJECT
         assert win.appearance_buttons["light"].isChecked()
+        win.settings_dialog.close()
 
         # Persists across reload
         reloaded = SettingsStore(settings_path)

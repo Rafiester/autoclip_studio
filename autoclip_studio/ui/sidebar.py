@@ -194,99 +194,14 @@ class _NavItemButton(QPushButton):
         painter.end()
 
 
-class _SettingsChildButton(QPushButton):
-    """Indented Settings child item with reliable cross-platform soft red pill highlight."""
-
-    def __init__(self, label: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("navChild")
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(36)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._label_text = label
-        self.setAccessibleName(f"Settings {label}")
-        self.setToolTip(f"Settings › {label}")
-        self.setText("")
-
-    def paintEvent(self, _event) -> None:
-        t = theme_manager().tokens
-        checked = self.isChecked()
-        hovered = self.underMouse()
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        bg_rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        if checked:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["brand_tint"]))
-            painter.drawRoundedRect(bg_rect, 8, 8)
-        elif hovered:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["bg_nav_hover"]))
-            painter.drawRoundedRect(bg_rect, 8, 8)
-
-        if self.hasFocus():
-            painter.setPen(QPen(QColor(t["brand_border_soft"] if checked else t["border_strong"]), 1.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(bg_rect, 8, 8)
-
-        font = QFont(self.font())
-        font.setPixelSize(12)
-        font.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Medium)
-        painter.setFont(font)
-        color = t["brand_accent"] if checked else (t["text_primary"] if hovered else t["text_secondary"])
-        painter.setPen(QColor(color))
-        text_rect = QRect(12, 0, max(0, self.width() - 20), self.height())
-        elided = painter.fontMetrics().elidedText(self._label_text, Qt.TextElideMode.ElideRight, text_rect.width())
-        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
-        painter.end()
-
-
-class _SettingsTreeContainer(QWidget):
-    """Indented nested Settings container drawing a clean Suzuki-inspired vertical tree connector."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(32, 4, 0, 4)
-        self._layout.setSpacing(3)
-        self._buttons: list[QPushButton] = []
-
-    def add_child_button(self, button: QPushButton) -> None:
-        self._buttons.append(button)
-        self._layout.addWidget(button)
-
-    def paintEvent(self, _event) -> None:
-        if not self._buttons:
-            return
-        t = theme_manager().tokens
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor(t["border_subtle"]), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-
-        trunk_x = 22.0
-        centers = [btn.y() + btn.height() / 2.0 for btn in self._buttons if not btn.isHidden()]
-        if not centers:
-            painter.end()
-            return
-        top_y = 2.0
-        bottom_y = centers[-1]
-        painter.drawLine(int(trunk_x), int(top_y), int(trunk_x), int(bottom_y))
-        for cy in centers:
-            painter.drawLine(int(trunk_x), int(cy), int(trunk_x + 7), int(cy))
-        painter.end()
-
-
 class FloatingSidebar(QFrame):
-    """Premium inset floating navigation sidebar with collapse toggle and expandable Settings tree."""
+    """Premium inset floating navigation sidebar with collapse toggle and bottom Settings trigger."""
 
     EXPANDED_WIDTH = 240
     COLLAPSED_WIDTH = 70
 
     route_selected = Signal(str)
+    settings_requested = Signal(str)
     collapsed_changed = Signal(bool)
     settings_expanded_changed = Signal(bool)
 
@@ -387,7 +302,6 @@ class FloatingSidebar(QFrame):
         self._nav_layout.setSpacing(5)
 
         self.primary_buttons: dict[str, _NavItemButton] = {}
-        self.settings_child_buttons: dict[str, QPushButton] = {}
         self._route_buttons_by_index: dict[int, QPushButton] = {}
 
         for spec in PRIMARY_NAV_ROUTES:
@@ -397,6 +311,8 @@ class FloatingSidebar(QFrame):
             self.primary_buttons[spec.key] = btn
             self._route_buttons_by_index[spec.page_index] = btn
 
+        self._nav_layout.addStretch(1)
+
         mid_div_wrap = QWidget()
         mid_div_wrap.setStyleSheet("background: transparent;")
         mid_div_lay = QVBoxLayout(mid_div_wrap)
@@ -404,20 +320,10 @@ class FloatingSidebar(QFrame):
         mid_div_lay.addWidget(QFrame(objectName="divider"))
         self._nav_layout.addWidget(mid_div_wrap)
 
-        # Expandable Settings parent + nested children
-        self.settings_button = _NavItemButton("Settings", "settings", has_chevron=True, parent=self._nav_host)
-        self.settings_button.clicked.connect(self._on_settings_parent_clicked)
+        # Single Settings button positioned at the bottom of the sidebar
+        self.settings_button = _NavItemButton("Settings", "settings", has_chevron=False, parent=self._nav_host)
+        self.settings_button.clicked.connect(self._on_settings_clicked)
         self._nav_layout.addWidget(self.settings_button)
-
-        self.settings_tree = _SettingsTreeContainer(self._nav_host)
-        for spec in SETTINGS_CHILD_ROUTES:
-            child = _SettingsChildButton(spec.label, parent=self.settings_tree)
-            child.clicked.connect(lambda _c=False, k=spec.key: self._on_settings_child_clicked(k))
-            self.settings_tree.add_child_button(child)
-            self.settings_child_buttons[spec.key] = child
-            self._route_buttons_by_index[spec.page_index] = child
-        self._nav_layout.addWidget(self.settings_tree)
-        self._nav_layout.addStretch(1)
 
         self._scroll.setWidget(self._nav_host)
         self._root.addWidget(self._scroll, 1)
@@ -438,11 +344,19 @@ class FloatingSidebar(QFrame):
 
     @property
     def settings_expanded(self) -> bool:
-        return self._settings_expanded
+        return False
 
     @property
     def last_settings_route(self) -> str:
         return self._last_settings_route
+
+    def set_last_settings_route(self, route_key: str) -> None:
+        if route_key in ALL_ROUTES_BY_KEY and route_key.startswith("settings."):
+            self._last_settings_route = route_key
+
+    def set_settings_open(self, is_open: bool) -> None:
+        self.settings_button.setChecked(False)
+        self.settings_button.set_parent_active(bool(is_open))
 
     def ordered_nav_buttons_by_page_index(self) -> list[QPushButton]:
         return [self._route_buttons_by_index[idx] for idx in sorted(self._route_buttons_by_index)]
@@ -461,69 +375,26 @@ class FloatingSidebar(QFrame):
         self.set_collapsed(not self._collapsed, emit_signal=True)
 
     def set_settings_expanded(self, expanded: bool, *, emit_signal: bool = True) -> None:
-        target = bool(expanded)
-        self._settings_expanded = target
-        self.settings_button.set_chevron_expanded(target)
-        self.settings_tree.setVisible((not self._collapsed) and self._settings_expanded)
-        if emit_signal:
-            self.settings_expanded_changed.emit(self._settings_expanded)
+        self._settings_expanded = False
 
     def set_active_route(self, route_key: str) -> None:
         if route_key not in ALL_ROUTES_BY_KEY:
             return
-        self._active_route = route_key
-        is_settings = route_key.startswith("settings.")
-        if is_settings:
+        if route_key.startswith("settings."):
             self._last_settings_route = route_key
-            if not self._collapsed and not self._settings_expanded:
-                self._settings_expanded = True
-                self.settings_button.set_chevron_expanded(True)
-                self.settings_tree.setVisible(True)
-
+            return
+        self._active_route = route_key
         for key, btn in self.primary_buttons.items():
             btn.setChecked(key == route_key)
-        for key, btn in self.settings_child_buttons.items():
-            btn.setChecked(key == route_key)
         self.settings_button.setChecked(False)
-        self.settings_button.set_parent_active(is_settings)
 
     def _on_primary_clicked(self, key: str) -> None:
         self.set_active_route(key)
         self.route_selected.emit(key)
 
-    def _on_settings_parent_clicked(self) -> None:
-        if self._collapsed:
-            self._open_collapsed_settings_menu()
-            return
-        if not self._settings_expanded:
-            self.set_settings_expanded(True, emit_signal=True)
-            if not self._active_route.startswith("settings."):
-                self.set_active_route(self._last_settings_route)
-                self.route_selected.emit(self._last_settings_route)
-        else:
-            self.set_settings_expanded(False, emit_signal=True)
-        # Keep checked visual purely driven by active child state
+    def _on_settings_clicked(self) -> None:
         self.settings_button.setChecked(False)
-        self.settings_button.set_parent_active(self._active_route.startswith("settings."))
-
-    def _on_settings_child_clicked(self, key: str) -> None:
-        self.set_active_route(key)
-        self.route_selected.emit(key)
-
-    def _open_collapsed_settings_menu(self) -> None:
-        """Compact native Qt submenu anchored right of the collapsed Settings icon."""
-        t = theme_manager().tokens
-        menu = QMenu(self)
-        menu.setObjectName("settingsFlyoutMenu")
-        for spec in SETTINGS_CHILD_ROUTES:
-            is_cur = spec.key == self._active_route
-            icon_color = t["brand_accent"] if is_cur else t["text_secondary"]
-            act = menu.addAction(lucide_icon("check" if is_cur else spec.icon, icon_color, 14), spec.label)
-            act.triggered.connect(lambda _c=False, k=spec.key: self._on_settings_child_clicked(k))
-        anchor = self.settings_button.mapToGlobal(QPoint(self.settings_button.width() + 8, 0))
-        self.settings_button.setChecked(False)
-        menu.exec(anchor)
-        self.settings_button.set_parent_active(self._active_route.startswith("settings."))
+        self.settings_requested.emit(self._last_settings_route)
 
     def _sync_collapsed_visuals(self) -> None:
         self.setFixedWidth(self.COLLAPSED_WIDTH if self._collapsed else self.EXPANDED_WIDTH)
@@ -539,8 +410,6 @@ class FloatingSidebar(QFrame):
         for btn in self.primary_buttons.values():
             btn.set_collapsed(self._collapsed)
         self.settings_button.set_collapsed(self._collapsed)
-        self.settings_button.set_chevron_expanded(self._settings_expanded)
-        self.settings_tree.setVisible((not self._collapsed) and self._settings_expanded)
 
         self.version_label.setText(f"v{__version__}" if self._collapsed else f"Version {__version__}")
         self.collapse_btn.setToolTip("Collapse sidebar")
@@ -557,9 +426,6 @@ class FloatingSidebar(QFrame):
         for btn in self.primary_buttons.values():
             btn.update()
         self.settings_button.update()
-        for child in self.settings_child_buttons.values():
-            child.update()
-        self.settings_tree.update()
 
     def _apply_brand_pixmap(self, resolved_theme: str) -> None:
         dpr = max(1.0, self.devicePixelRatioF())
@@ -620,7 +486,7 @@ class _ThemeMiniPreview(QWidget):
         super().__init__(parent)
         self._mode_id = mode_id
         self.setFixedHeight(86)
-        self.setMinimumWidth(140)
+        self.setMinimumWidth(96)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, _event) -> None:
@@ -733,7 +599,7 @@ class ThemePreviewCard(QPushButton):
         self._sync_badge(self.isChecked())
 
     def sizeHint(self) -> QSize:
-        return QSize(210, 166)
+        return QSize(150, 166)
 
     def _sync_badge(self, checked: bool) -> None:
         t = theme_manager().tokens

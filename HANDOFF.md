@@ -1,11 +1,22 @@
 # AutoClip Studio — Agent Handoff & Progress
 
-**Last Updated:** 2026-11-26  
-**Current Phase:** Navigation Simplification & Accidental Scroll Protection Complete
+**Last Updated:** 2026-12-01  
+**Current Phase:** Settings Modal UI Redesign Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Settings Modal UI Redesign:** (Pre-modification checkpoint: `0454e03`)
+  - **Dedicated Master-Detail Modal ([`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
+    - Implemented `SettingsDialog` (`QDialog`, `1000 × 700` initial size clamped to available screen space) with a fixed header + close button, left category navigation rail (`_SettingsCategoryButton` with Lucide line icons and soft red accent highlight for `General`, `Appearance`, `AI Providers`, `Transcription`, `Performance`, `Dependencies`), independently scrollable right detail stack, and a pinned footer (`Close` + `Save Changes` shown on explicit-save categories, with accurate immediate-apply messaging on `Appearance` and `Dependencies`).
+  - **Sidebar Simplification & Workspace Preservation ([`autoclip_studio/ui/sidebar.py`](autoclip_studio/ui/sidebar.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):**
+    - Removed the expandable Settings tree (`_SettingsTreeContainer`, `_SettingsChildButton`) from `FloatingSidebar` and placed a single `Settings` button with gear icon at the bottom of the sidebar (`settings_requested` signal).
+    - Mounted all 6 existing Settings views inside `MainWindow.settings_dialog` and updated `open_settings()`, `show_route()`, and `show_page()` so opening or closing Settings preserves the active workspace page (`Project`, `Processing Queue`, `Generated Clips`, `Caption Templates`), scroll position, and background jobs.
+  - **Lightweight UI Verification:**
+    - Verified visually in Dark & Light modal captures (`verify_settings_modal.py`), confirming all 6 categories, workspace page/scroll preservation, and persistence of `hardware_encoding` across reload.
+    - Native Windows Qt (`windows` QPA) launch check (`task-1935`): `dlg_size= 1000 700`, `visible= True`, workspace page unchanged after closing.
+    - Targeted UI/theme pytest subset (`test_floating_sidebar_navigation.py`, `test_ui_theme.py`, `test_theme_system.py`, `task-1930`): **6 passed**.
+
 - **Navigation Simplification & Accidental Scroll Protection:** (Pre-modification checkpoint: `0d9c17a`)
   - **Dashboard Removal, Route Redirects & Rename (`New Project` → `Project`) ([`autoclip_studio/ui/sidebar.py`](autoclip_studio/ui/sidebar.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/queue_workspace.py`](autoclip_studio/ui/queue_workspace.py), [`autoclip_studio/ui/heatmap_view.py`](autoclip_studio/ui/heatmap_view.py)):**
     - Removed Dashboard page (`_dashboard_page`, `_metric_card`, `_table`, `_fill_projects`, `metric_*`, `recent_table`) from `MainWindow` and `PRIMARY_NAV_ROUTES`, preserving shared database/queue/clip services.

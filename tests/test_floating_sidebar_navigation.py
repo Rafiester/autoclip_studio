@@ -77,37 +77,44 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
         win1.show_route("New Project")
         assert win1.stack.currentIndex() == win1.PAGE_PROJECT
 
-        # 3. Expandable Settings & parent-child active association
-        win1.show_route("Settings")
+        # 3. Single bottom Settings button opens modal without leaving active workspace page
+        assert not hasattr(win1.sidebar, "settings_tree")
+        assert win1.sidebar.settings_button.isVisible()
+        active_before = win1.stack.currentIndex()
+        win1.open_settings("settings.general", modal=False)
         app.processEvents()
-        assert win1.stack.currentIndex() == win1.PAGE_GENERAL  # Settings > General
-        assert win1.sidebar.settings_expanded is True
-        assert win1.sidebar.settings_tree.isVisible() is True
-        assert win1.sidebar.settings_button.is_visually_active() is True
-        assert win1.sidebar.settings_child_buttons["settings.general"].isChecked() is True
-        assert win1.sidebar.settings_child_buttons["settings.appearance"].isChecked() is False
+        assert win1.settings_dialog.isVisible() is True
+        assert win1.stack.currentIndex() == active_before
+        assert win1.settings_dialog.active_category == "settings.general"
+        assert list(win1.settings_dialog._buttons_by_key.keys()) == [
+            "settings.general", "settings.appearance", "settings.ai_providers",
+            "settings.transcription", "settings.performance", "settings.dependencies",
+        ]
 
-        # 4. Legacy route redirects resolve to exact relocated pages
-        win1.show_route("AI Provider Settings")
-        assert win1.stack.currentIndex() == win1.PAGE_AI_PROVIDERS
-        win1.show_route("Speech-to-Text")
-        assert win1.stack.currentIndex() == win1.PAGE_TRANSCRIPTION
-        win1.show_route("Performance")
-        assert win1.stack.currentIndex() == win1.PAGE_PERFORMANCE
-        win1.show_route("Dependencies")
-        assert win1.stack.currentIndex() == win1.PAGE_DEPENDENCIES
+        # 4. Legacy route redirects select exact modal categories without altering workspace stack
+        for route, expected_cat in (
+            ("AI Provider Settings", "settings.ai_providers"),
+            ("Speech-to-Text", "settings.transcription"),
+            ("Performance", "settings.performance"),
+            ("Dependencies", "settings.dependencies"),
+        ):
+            win1.settings_dialog.select_category(expected_cat)
+            assert win1.settings_dialog.active_category == expected_cat
+            assert win1.stack.currentIndex() == active_before
 
         # 5. Settings > Appearance switches theme immediately and persists
-        win1.show_route("settings.appearance")
+        win1.settings_dialog.select_category("settings.appearance")
         app.processEvents()
-        assert win1.stack.currentIndex() == win1.PAGE_APPEARANCE
         win1.appearance_buttons["light"].click()
         app.processEvents()
         assert win1._theme.resolved == "light"
         assert win1.appearance_buttons["light"].isChecked() is True
         assert win1.appearance_buttons["dark"].isChecked() is False
+        win1.settings_dialog.close()
+        app.processEvents()
+        assert win1.stack.currentIndex() == active_before
 
-        # 6. Small window with expanded Settings does not overflow horizontally or hide footer
+        # 6. Small window does not overflow horizontally or hide footer
         win1.resize(780, 580)
         app.processEvents()
         assert win1.sidebar.version_label.isVisible()

@@ -48,6 +48,7 @@ from .ui.icons import lucide_icon
 from .ui.local_preview import LocalVideoDropZone, LocalVideoMetadata, LocalVideoPreview
 from .ui.log_view import LogView
 from .ui.performance_view import PerformanceView
+from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
     ActiveJobCard, CollapsibleLogsPanel, ErrorDetailsDialog, JobCompletedDialog, JobDetailsDialog,
     JobQueuePanel, QueueOverviewBar, parse_download_state, project_display_name, project_thumbnail_path,
@@ -79,7 +80,6 @@ class MainWindow(QMainWindow):
 
     NAV_ITEMS = [
         "Project", "Processing Queue", "Generated Clips", "Caption Templates",
-        "AI Providers", "Transcription", "Performance", "Dependencies", "General", "Appearance",
     ]
 
     def __init__(self) -> None:
@@ -135,12 +135,12 @@ class MainWindow(QMainWindow):
         ui_state = self.settings.ui_state()
         self.sidebar = FloatingSidebar(
             collapsed=bool(ui_state.get("sidebar_collapsed", False)),
-            settings_expanded=bool(ui_state.get("settings_expanded", False)),
+            settings_expanded=False,
             last_settings_route=str(ui_state.get("last_settings_route") or "settings.general"),
         )
         self.sidebar.route_selected.connect(self.show_route)
+        self.sidebar.settings_requested.connect(self.open_settings)
         self.sidebar.collapsed_changed.connect(self._on_sidebar_collapsed_changed)
-        self.sidebar.settings_expanded_changed.connect(self._on_settings_expanded_changed)
         self.brand_label = self.sidebar.brand_label
         self.nav_buttons: list[QPushButton] = self.sidebar.ordered_nav_buttons_by_page_index()
         self.appearance_buttons: dict[str, QPushButton] = {}
@@ -158,12 +158,81 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._queue_page())                               # 1: queue
         self.stack.addWidget(self._clips_page())                               # 2: clips
         self.stack.addWidget(self._templates_page())                           # 3: templates
-        self.stack.addWidget(self._scroll_page(self._settings_page()))         # 4: settings.ai_providers
-        self.stack.addWidget(self._scroll_page(self._speech_settings_page()))  # 5: settings.transcription
-        self.stack.addWidget(self._scroll_page(self._performance_page()))      # 6: settings.performance
-        self.stack.addWidget(self._scroll_page(self._dependencies_page()))     # 7: settings.dependencies
-        self.stack.addWidget(self._scroll_page(self._general_settings_page())) # 8: settings.general
-        self.stack.addWidget(self._scroll_page(self._appearance_settings_page()))  # 9: settings.appearance
+
+        # Mount all Settings categories inside the dedicated modal dialog (preserving every widget & handler)
+        general_page = self._general_settings_page()
+        appearance_page = self._appearance_settings_page()
+        ai_providers_page = self._settings_page()
+        transcription_page = self._speech_settings_page()
+        performance_page = self._performance_page()
+        dependencies_page = self._dependencies_page()
+
+        self.settings_dialog = SettingsDialog(
+            [
+                (
+                    SettingsCategorySpec(
+                        "settings.general", "General", "settings",
+                        "Default export paths, hardware encoding, and cache preferences",
+                        explicit_save=True,
+                        footer_note="Click Save Changes to store General settings.",
+                    ),
+                    general_page,
+                    self.save_local_settings,
+                ),
+                (
+                    SettingsCategorySpec(
+                        "settings.appearance", "Appearance", "sun",
+                        "Light, Dark, or System theme and sidebar layout",
+                        explicit_save=False,
+                        footer_note="Theme and sidebar preferences apply immediately.",
+                    ),
+                    appearance_page,
+                    None,
+                ),
+                (
+                    SettingsCategorySpec(
+                        "settings.ai_providers", "AI Providers", "globe",
+                        "Provider endpoints, API credentials, and model defaults",
+                        explicit_save=True,
+                        footer_note="Click Save Changes to store provider configuration securely.",
+                    ),
+                    ai_providers_page,
+                    self.save_provider,
+                ),
+                (
+                    SettingsCategorySpec(
+                        "settings.transcription", "Transcription", "captions",
+                        "Speech engines, local Whisper models, and language options",
+                        explicit_save=True,
+                        footer_note="Click Save Changes to persist Transcription preferences.",
+                    ),
+                    transcription_page,
+                    self.speech_settings.save,
+                ),
+                (
+                    SettingsCategorySpec(
+                        "settings.performance", "Performance", "clock",
+                        "Resource profiles, thermal thresholds, and live hardware telemetry",
+                        explicit_save=True,
+                        footer_note="Click Save Changes to apply Performance & thermal limits.",
+                    ),
+                    performance_page,
+                    self.performance_view._save,
+                ),
+                (
+                    SettingsCategorySpec(
+                        "settings.dependencies", "Dependencies", "download",
+                        "Inspect, repair, and manage runtimes and Whisper models",
+                        explicit_save=False,
+                        footer_note="Dependency installations, repairs, and model updates apply directly.",
+                    ),
+                    dependencies_page,
+                    None,
+                ),
+            ],
+            on_category_activated=self._on_settings_category_activated,
+            parent=self,
+        )
 
         layout.addWidget(sidebar_gutter)
         layout.addWidget(self.stack, 1)
@@ -195,6 +264,8 @@ class MainWindow(QMainWindow):
     def _on_theme_changed(self, resolved: str) -> None:
         if hasattr(self, "sidebar"):
             self.sidebar.apply_theme(resolved)
+        if hasattr(self, "settings_dialog"):
+            self.settings_dialog.apply_theme(resolved)
         for btn in self.appearance_buttons.values():
             if isinstance(btn, ThemePreviewCard):
                 btn.apply_theme(resolved)
@@ -797,30 +868,69 @@ class MainWindow(QMainWindow):
             "player_muted": bool(muted),
         }, debounced=True)
 
+    def _on_settings_category_activated(self, key: str) -> None:
+        if hasattr(self, "performance_view"):
+            self.performance_view.set_polling(
+                key == "settings.performance"
+                and hasattr(self, "settings_dialog")
+                and self.settings_dialog.isVisible()
+            )
+        if key == "settings.general":
+            self._refresh_cache_footprint()
+        if not self._hydrating_ui:
+            if hasattr(self, "sidebar"):
+                self.sidebar.set_last_settings_route(key)
+            self.settings.update_ui_state({"last_settings_route": key}, debounced=True)
+
+    def open_settings(self, route_key: str = "", *, modal: bool = True) -> SettingsDialog:
+        """Open the dedicated modal Settings dialog on the requested category over the current workspace."""
+        target = route_key if route_key in ALL_ROUTES_BY_KEY and route_key.startswith("settings.") else (
+            self.sidebar.last_settings_route if hasattr(self, "sidebar") else "settings.general"
+        )
+        self.settings_dialog.select_category(target)
+        if hasattr(self, "performance_view"):
+            self.performance_view.set_polling(target == "settings.performance")
+        if hasattr(self, "sidebar"):
+            self.sidebar.set_settings_open(True)
+        if not modal:
+            self.settings_dialog.show()
+            return self.settings_dialog
+        try:
+            self.settings_dialog.exec()
+        finally:
+            if hasattr(self, "performance_view"):
+                self.performance_view.set_polling(False)
+            if hasattr(self, "sidebar"):
+                self.sidebar.set_settings_open(False)
+        return self.settings_dialog
+
     def show_route(self, route: str) -> None:
-        """Navigate by canonical route key or legacy page name (e.g. 'Dependencies', 'AI Provider Settings')."""
+        """Navigate by canonical route key or legacy page name (opening modal for Settings categories)."""
         normalized = str(route or "").strip()
         key = normalized if normalized in ALL_ROUTES_BY_KEY else LEGACY_ROUTE_ALIASES.get(normalized.lower(), "")
         spec = ALL_ROUTES_BY_KEY.get(key)
-        if spec is not None:
-            self.show_page(spec.page_index)
+        if spec is None:
+            return
+        if spec.key.startswith("settings."):
+            self.open_settings(spec.key)
+            return
+        self.show_page(spec.page_index)
 
     def show_page(self, index: int | str) -> None:
         if isinstance(index, str):
             self.show_route(index)
             return
+        spec = ALL_ROUTES_BY_INDEX.get(index)
+        if spec is not None and spec.key.startswith("settings."):
+            self.open_settings(spec.key, modal=False)
+            return
         if self.stack.currentIndex() == self.PAGE_CLIPS and index != self.PAGE_CLIPS and hasattr(self, "clip_detail"):
             self.clip_detail.release_media()
         if self.stack.currentIndex() == self.PAGE_TEMPLATES and index != self.PAGE_TEMPLATES:
             self.caption_library.stop()
-        if hasattr(self, "performance_view"):
-            self.performance_view.set_polling(index == self.PAGE_PERFORMANCE)
         self.stack.setCurrentIndex(index)
-        spec = ALL_ROUTES_BY_INDEX.get(index)
         if spec is not None and hasattr(self, "sidebar"):
             self.sidebar.set_active_route(spec.key)
-            if spec.key.startswith("settings.") and not self._hydrating_ui:
-                self.settings.update_ui_state({"last_settings_route": spec.key}, debounced=True)
         else:
             for button_index, button in enumerate(self.nav_buttons):
                 button.setChecked(button_index == index)
@@ -829,8 +939,6 @@ class MainWindow(QMainWindow):
             if index == self.PAGE_CLIPS and hasattr(self, "clips_library"):
                 self.clips_library.refresh_file_availability()
                 self.preview_selected()
-        elif index == self.PAGE_GENERAL:
-            self._refresh_cache_footprint()
 
     def set_source_tab(self, index: int) -> None:
         tab = 1 if index == 1 else 0
@@ -2197,6 +2305,8 @@ class MainWindow(QMainWindow):
             self.caption_library.stop()
             if hasattr(self, "performance_view"):
                 self.performance_view.set_polling(False)
+            if hasattr(self, "settings_dialog") and self.settings_dialog.isVisible():
+                self.settings_dialog.close()
             if hasattr(self, "thumb_runner"):
                 self.thumb_runner.shutdown()
             self.youtube_preview.cancel()

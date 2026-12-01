@@ -304,6 +304,24 @@ QFrame#divider {{
     min-height: 1px;
     border: none;
 }}
+QFrame#verticalDivider {{
+    background: {t["border_subtle"]};
+    max-width: 1px;
+    min-width: 1px;
+    border: none;
+}}
+QDialog#settingsModalDialog {{
+    background: {t["bg_app"]};
+}}
+QFrame#settingsModalHeader, QFrame#settingsModalFooter {{
+    background: {t["bg_surface"]};
+}}
+QFrame#settingsNavRail {{
+    background: {t["bg_sidebar"]};
+}}
+QScrollArea#settingsCategoryScroll, QScrollArea#settingsCategoryScroll > QWidget > QWidget {{
+    background: transparent;
+}}
 QFrame#card, QGroupBox, QFrame#videoPreview {{
     background: {t["bg_surface"]};
     border: 1px solid {t["border_subtle"]};
