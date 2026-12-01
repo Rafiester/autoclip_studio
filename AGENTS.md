@@ -37,6 +37,7 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Provide contextual, plain-English explanations for technical controls.
 - Use subtle, consistent micro-interactions (`autoclip_studio/ui/motion.py`) and never sacrifice responsiveness for decorative animations.
 - Reuse existing components, delegates (`RichComboDelegate`), and design tokens (`theme.py`).
+- All dropdowns must reuse the shared opaque dropdown design system (`autoclip_studio/ui/dropdown.py`), keeping popup surfaces and viewports fully opaque with theme-aware tokens, native interaction behavior, and optional contextual descriptions only where helpful; never sacrifice readability or stability for animations.
 - Maintain a single source of truth for configuration (`SettingsStore`).
 
 ## Commit completed changes

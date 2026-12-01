@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..performance import PROFILES, HardwareMonitor, PerformanceSettings, resolve_profile_limits
+from .dropdown import set_combo_item_meta
 from .style import SectionCard, configure_form_layout, configure_input
 
 
@@ -30,7 +31,13 @@ class PerformanceView(QWidget):
         profile_form = configure_form_layout(QFormLayout())
         profile_group.body_layout().addLayout(profile_form)
         self.profile_combo = configure_input(QComboBox())
-        self.profile_combo.addItems(["eco", "balanced", "turbo"])
+        for idx_pf, (pf_name, pf_desc, pf_rec, pf_ico) in enumerate((
+            ("eco", "Lower heat & background resource limits", False, "zap"),
+            ("balanced", "Adaptive CPU/VRAM allocation (Recommended)", True, "scale"),
+            ("turbo", "Maximum throughput & parallel stages", False, "cpu"),
+        )):
+            self.profile_combo.addItem(pf_name)
+            set_combo_item_meta(self.profile_combo, idx_pf, description=pf_desc, recommended=pf_rec, icon_name=pf_ico)
         self.profile_combo.setCurrentText(settings.profile if settings.profile in PROFILES else "balanced")
         self.profile_desc = QLabel(PROFILES[self.profile_combo.currentText()], objectName="muted")
         self.profile_desc.setWordWrap(True)

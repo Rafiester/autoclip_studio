@@ -52,6 +52,7 @@ DARK_TOKENS: dict[str, str] = {
     "bg_app": "#101116",
     "bg_sidebar": "#1A1C23",
     "bg_surface": "#1A1C23",
+    "bg_popup": "#1C1E24",
     "bg_elevated": "#22242C",
     "bg_hover": "#2A2D37",
     "bg_nav_hover": "#22242C",
@@ -101,6 +102,7 @@ LIGHT_TOKENS: dict[str, str] = {
     "bg_app": "#F1F3F6",
     "bg_sidebar": "#FFFFFF",
     "bg_surface": "#FFFFFF",
+    "bg_popup": "#FFFFFF",
     "bg_elevated": "#F0F2F5",
     "bg_hover": "#E6E9EF",
     "bg_nav_hover": "#F5F6F8",
@@ -737,8 +739,8 @@ QComboBox::down-arrow {{
     width: 12px;
     height: 12px;
 }}
-QComboBox QAbstractItemView {{
-    background: {t["bg_surface"]};
+QFrame#comboPopupContainer, QComboBox QAbstractItemView, QComboBox QListView {{
+    background-color: {t["bg_popup"]};
     color: {t["text_primary"]};
     selection-background-color: {t["brand_tint"]};
     selection-color: {t["text_primary"]};
@@ -748,9 +750,19 @@ QComboBox QAbstractItemView {{
     outline: none;
 }}
 QComboBox QAbstractItemView::item {{
+    background-color: {t["bg_popup"]};
+    color: {t["text_primary"]};
+    border: none;
     padding: 6px 10px;
     border-radius: 6px;
     min-height: 24px;
+}}
+QComboBox QAbstractItemView::item:hover {{
+    background-color: {t["bg_hover"]};
+}}
+QComboBox QAbstractItemView::item:selected {{
+    background-color: {t["brand_tint"]};
+    color: {t["text_primary"]};
 }}
 
 /* Checkboxes & Radio buttons — baseline-aligned 16px indicator with high Light/Dark contrast */

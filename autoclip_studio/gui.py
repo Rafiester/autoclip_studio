@@ -491,8 +491,15 @@ class MainWindow(QMainWindow):
         reframe_idx = self.reframe_combo.findData(saved_reframe)
         self.reframe_combo.setCurrentIndex(reframe_idx if reframe_idx >= 0 else 0)
         self.reframe_style_combo = configure_input(QComboBox())
-        for code, label in REFRAME_STYLES:
+        _style_descs = {
+            "natural": ("scale", "Balanced editorial switching", True),
+            "stable": ("sliders-horizontal", "Longer holds, fewer camera cuts", False),
+            "dynamic": ("zap", "Faster turns between speakers", False),
+        }
+        for idx_s, (code, label) in enumerate(REFRAME_STYLES):
             self.reframe_style_combo.addItem(label, code)
+            ico_s, desc_s, rec_s = _style_descs.get(code, ("sliders-horizontal", "", False))
+            set_combo_item_meta(self.reframe_style_combo, idx_s, description=desc_s, recommended=rec_s, icon_name=ico_s)
         saved_style = str(proj_defaults.get("reframe_style", "natural"))
         style_idx = self.reframe_style_combo.findData(saved_style)
         self.reframe_style_combo.setCurrentIndex(style_idx if style_idx >= 0 else 0)
@@ -689,7 +696,14 @@ class MainWindow(QMainWindow):
         group = self.provider_group = SectionCard("Provider connection")
         form = self._provider_form = configure_form_layout(QFormLayout())
         group.body_layout().addLayout(form)
-        self.settings_provider = configure_input(QComboBox()); self.settings_provider.addItems(["gemini", "openai", "custom"])
+        self.settings_provider = configure_input(QComboBox())
+        for idx_p, (pname, pdesc, prec) in enumerate((
+            ("gemini", "Google Gemini API (multimodal + fast structured clips)", True),
+            ("openai", "Official OpenAI Chat Completions API", False),
+            ("custom", "Custom OpenAI-compatible endpoint / local gateway", False),
+        )):
+            self.settings_provider.addItem(pname)
+            set_combo_item_meta(self.settings_provider, idx_p, description=pdesc, recommended=prec, icon_name="globe")
         self.settings_provider.setCurrentText(self.settings.data["active_provider"])
         self.provider_name_input = configure_input(QLineEdit())
         self.provider_name_input.setPlaceholderText("Display name (e.g. OpenRouter, Local vLLM)")

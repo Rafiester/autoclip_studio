@@ -130,11 +130,14 @@ def install_global_wheel_protection(app: QApplication | None = None) -> WheelScr
 
 
 def protect_from_wheel(widget: QWidget) -> QWidget:
-    """Ensure global wheel protection is active and preserve keyboard-accessible focus behavior."""
+    """Ensure global wheel protection (and unified opaque dropdown styling for QComboBox) is active."""
     install_global_wheel_protection()
     if isinstance(widget, (QComboBox, QAbstractSpinBox, QSlider, QDial)):
         if widget.focusPolicy() == Qt.FocusPolicy.WheelFocus:
             widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    if isinstance(widget, QComboBox):
+        from .dropdown import apply_dropdown_system
+        apply_dropdown_system(widget)
     return widget
 
 # Preserved export name for backward compatibility with tests and callers.

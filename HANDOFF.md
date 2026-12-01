@@ -1,11 +1,21 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Settings Animation Fix & Compact UI Polish Complete
+**Current Phase:** Global Dropdown Design System & Transparency Fix Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Global Dropdown Design System & Transparency Fix:** (Pre-modification checkpoint: `d50674f`)
+  - **Transparency Root Cause & Resolution ([`autoclip_studio/ui/dropdown.py`](autoclip_studio/ui/dropdown.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
+    - `SettingsDialog` uses `WA_TranslucentBackground`, which caused `QComboBox` popups opened inside Settings to render unselected rows over an unfilled/translucent popup surface with bleed-through and ghosted double-painted text (`debug_popup_only.png`), compounded by `RichComboDelegate.paint()` only filling hovered/current rows.
+    - Added explicit `bg_popup` tokens (`#1C1E24` Dark, `#FFFFFF` Light), painted opaque `option.rect` backgrounds first on every row in `RichComboDelegate.paint()` (with disabled state styling), and enforced `WA_TranslucentBackground=False`, `setAutoFillBackground(True)`, and opaque `QPalette` on `view`, `view.viewport()`, and `#comboPopupContainer` (`_ComboPopupSyncFilter` on `Show` and `theme_changed`).
+  - **Unified Global System & Guidelines ([`autoclip_studio/ui/style.py`](autoclip_studio/ui/style.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/performance_view.py`](autoclip_studio/ui/performance_view.py), [`AGENTS.md`](AGENTS.md)):**
+    - Wired `apply_dropdown_system()` inside `protect_from_wheel()` so all `QComboBox` controls across Project, Settings tabs, Generated Clips, Processing Queue, and Caption Templates share one opaque design system, adding contextual metadata to `reframe_style_combo`, `settings_provider`, and Performance `profile_combo`, and documenting permanent dropdown rules in [`AGENTS.md`](AGENTS.md).
+  - **Focused Verification:**
+    - `verify_opaque_dropdown_system.py` (native Windows Qt): **`GLOBAL_DROPDOWN_SYSTEM_OK`** — confirmed `RichComboDelegate` + `_ComboPopupSyncFilter` on all `QComboBox` instances, verified opaque pixel colors (`#1C1E24` Dark / `#FFFFFF` Light) on open popups across Project, AI Providers, Transcription, and Performance, keyboard selection, independent popup scrolling, and visually inspected screenshots.
+    - Targeted pytest suite (`tests/test_transcription_engines.py`, `tests/test_persistent_settings.py`, `tests/test_performance.py`, `tests/test_ui_theme.py`, `tests/test_theme_system.py`, `tests/test_ui_stabilization.py`): re-run after final edit.
+
 - **Settings Animation Fix & Compact UI Polish:** (Pre-modification checkpoint: `344bcc6`)
   - **Clip-Drawer Collapsible Animation & Chevron Rotation ([`autoclip_studio/ui/motion.py`](autoclip_studio/ui/motion.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
     - Replaced direct child-squashing expansion with an `AlignTop` clip-drawer wrapper (`content` inside `QFrame#collapsibleBody`), pre-computing width-aware height (`_measure_content_height`), pinning `maximumHeight` *before* `setVisible(True)`, preserving the enclosing `QScrollArea` scrollbar position across `190 ms OutCubic` expansion ticks, and restoring `16777215` max height after completion.
