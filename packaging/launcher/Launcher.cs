@@ -76,42 +76,73 @@ internal static class Launcher
         Environment.SetEnvironmentVariable("UV_PYTHON_INSTALL_DIR", Path.Combine(Root, ".runtime"));
         Environment.SetEnvironmentVariable("UV_CACHE_DIR", Path.Combine(Root, ".uv-cache"));
         Environment.SetEnvironmentVariable("PYTHONIOENCODING", "utf-8");
-        Log("Checking the checkout runtime");
-        bool ready = IsReady(job);
-        if (option == "--check") return ready ? 0 : 1;
-        if (stop.WaitOne(0)) return 0;
-        if (option == "--setup" || !ready)
-        {
-            if (!RunSetupDialog(job, stop)) return 1;
-            if (stop.WaitOne(0)) return 0;
-        }
 
-        Environment.SetEnvironmentVariable("AUTOCLIP_MANAGED_LAUNCH", "1");
-        Log("Launching source main.py");
-        using (var application = job.Start(Pythonw, new[] { entry }, Root, LogPath))
+        bool hasFullCheckout = File.Exists(Path.Combine(Root, "autoclip_studio", "gui.py"));
+        string splashEventName = @"Local\AutoClipSplash-" + Guid.NewGuid().ToString("N");
+        string splashStatusPath = Path.Combine(DataRoot(), "logs", "splash-status-" + Guid.NewGuid().ToString("N") + ".txt");
+        SplashController splash = null;
+        EventWaitHandle splashReadyEvent = null;
+
+        try
         {
-            while (!application.Wait(100))
+            if (option == "" && hasFullCheckout)
             {
-                if (!stop.WaitOne(0)) continue;
-                Log("Requesting a graceful shutdown");
-                for (int attempt = 0; attempt < 30; attempt++)
-                {
-                    job.RequestClose();
-                    if (application.Wait(1000))
-                    {
-                        Log("Source process stopped");
-                        return 0;
-                    }
-                }
-                Log("Graceful shutdown timed out; closing the checkout job");
-                return 0;
+                splashReadyEvent = new EventWaitHandle(false, EventResetMode.ManualReset, splashEventName);
+                splash = new SplashController(Root, DataRoot(), splashReadyEvent, splashStatusPath);
+                splash.UpdateStatus("Checking runtime environment…", 5);
             }
-            int code = application.ExitCode();
-            Log("Source process exited with code " + code);
-            if (code != 0 && !stop.WaitOne(0))
-                throw new InvalidOperationException("AutoClip Studio could not start or exited unexpectedly.\n" +
-                    "Application log: " + Path.Combine(DataRoot(), "logs", "autoclip.log"));
-            return code;
+
+            Log("Checking the checkout runtime");
+            bool ready = IsReady(job);
+            if (option == "--check") return ready ? 0 : 1;
+            if (stop.WaitOne(0)) return 0;
+            if (option == "--setup" || !ready)
+            {
+                if (splash != null) splash.DismissImmediate();
+                if (!RunSetupDialog(job, stop)) return 1;
+                if (stop.WaitOne(0)) return 0;
+            }
+
+            Environment.SetEnvironmentVariable("AUTOCLIP_MANAGED_LAUNCH", "1");
+            if (splash != null)
+            {
+                Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_EVENT", splashEventName);
+                Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_STATUS", splashStatusPath);
+                splash.UpdateStatus("Starting AutoClip Studio…", 10);
+            }
+            Log("Launching source main.py");
+            using (var application = job.Start(Pythonw, new[] { entry }, Root, LogPath))
+            {
+                while (!application.Wait(100))
+                {
+                    if (!stop.WaitOne(0)) continue;
+                    if (splash != null) splash.DismissImmediate();
+                    Log("Requesting a graceful shutdown");
+                    for (int attempt = 0; attempt < 30; attempt++)
+                    {
+                        job.RequestClose();
+                        if (application.Wait(1000))
+                        {
+                            Log("Source process stopped");
+                            return 0;
+                        }
+                    }
+                    Log("Graceful shutdown timed out; closing the checkout job");
+                    return 0;
+                }
+                if (splash != null) splash.DismissImmediate();
+                int code = application.ExitCode();
+                Log("Source process exited with code " + code);
+                if (code != 0 && !stop.WaitOne(0))
+                    throw new InvalidOperationException("AutoClip Studio could not start or exited unexpectedly.\n" +
+                        "Application log: " + Path.Combine(DataRoot(), "logs", "autoclip.log"));
+                return code;
+            }
+        }
+        finally
+        {
+            if (splash != null) splash.Dispose();
+            if (splashReadyEvent != null) splashReadyEvent.Dispose();
         }
     }
 

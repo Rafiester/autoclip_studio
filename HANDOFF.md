@@ -1,11 +1,26 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Global Dropdown Design System & Transparency Fix Complete
+**Current Phase:** Premium Animated Startup Splash Screen & Startup Optimization Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Premium Animated Startup Splash Screen & Startup Optimization:** (Pre-modification checkpoint: `ec2b265`)
+  - **Startup Profiling & Deferred Initialization ([`main.py`](main.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py), [`autoclip_studio/ui/dependency_view.py`](autoclip_studio/ui/dependency_view.py), [`autoclip_studio/ui/performance_view.py`](autoclip_studio/ui/performance_view.py)):**
+    - Profiled baseline startup on `ec2b265` (`Total = 11,755.1 ms`, `MainWindow.__init__() = 10,908.5 ms`) via `cProfile`, isolating synchronous Purfview hardware probes (`5.903 s`), eager dependency directory `rglob` (`2.917 s`, `69,682 nt.stat()` calls), and eager FFmpeg NVENC monitor checks (`0.358 s`).
+    - Deferred nonessential Settings page probes (`defer_probes=True`, `defer_initial_scan=True`, `defer_initial_refresh=True`) until Settings navigation (`ensure_loaded()` in `_on_settings_category_activated()`) plus a quiet background warmup after `MainWindow` is shown (`QTimer.singleShot(350, window.speech_settings.ensure_loaded)`), removing startup blocking cache scans.
+    - Measured post-optimization apples-to-apples startup: first splash paint in **`188.6 ms`** (warm **`187.0 ms`**), `MainWindow.__init__()` reduced to **`1,846.8 ms`** (~83.1% reduction), and total time to `MainWindow.show()` reduced to **`2,483.2 ms`** (warm **`2,392.8 ms`**, ~78.9% faster overall).
+  - **Animated `520 × 320` Splash Screen & Error Recovery ([`autoclip_studio/ui/splash.py`](autoclip_studio/ui/splash.py)):**
+    - Implemented frameless, centered `StartupSplashScreen` (`520 × 320`) matching Light/Dark themes with `symbol.png`, Poppins typography (`"AutoClip Studio"`, `"AI-powered video creation"`, `v1.0.0`), animated orbital accent arc + thin red gradient progress bar, reduced-motion respect, live milestone progress, smooth `175 ms OutCubic` fade-out (`finish_with()`), and startup failure UI (`show_error()` with `Open Logs` + `Close` buttons).
+  - **Immediate Native Launcher Splash Synchronization ([`packaging/launcher/SplashForm.cs`](packaging/launcher/SplashForm.cs), [`packaging/launcher/Launcher.cs`](packaging/launcher/Launcher.cs), [`packaging/build.py`](packaging/build.py), [`packaging/macos/Launcher.m`](packaging/macos/Launcher.m)):**
+    - Added immediate native WinForms `520 × 320` `SplashForm` (syncing live progress/dismissal via `AUTOCLIP_SPLASH_STATUS` and `AUTOCLIP_SPLASH_EVENT`) and rebuilt `AutoClipStudio.exe` (`packaging/build.py`), plus matching borderless Cocoa splash support in `packaging/macos/Launcher.m` (synced via `AUTOCLIP_SPLASH_STATUS` / `AUTOCLIP_SPLASH_READY_FILE`), avoiding duplicate splash windows when launched natively.
+  - **Verification & Notes:**
+    - Visual captures verified Dark, Light, and Error states (`verify_splash_and_startup.py`), deferred Settings loading, and simulated startup failure recovery (`SIMULATED_FAILURE_OK= True`, `RUN_EXIT_CODE= 1`).
+    - Rebuilt `AutoClipStudio.exe` verified (`--check` exit `0`, live launch -> running -> `--stop` exit `0`).
+    - Targeted `pytest` suite (`48` tests across 8 files): `47 passed, 1 failed` (`tests/test_dependencies.py::test_dependency_manager_ui_renders_in_main_window` — pre-existing UI route mismatch looking up `'Dependencies'` in `NAV_ITEMS`); `python -m tests.integration_smoke` passed (`1501361 bytes, 6.30s`).
+    - **Platform limitation**: `packaging/macos/Launcher.m` Cocoa splash changes were reviewed on Windows and could not be compiled or runtime-tested on macOS.
+
 - **Global Dropdown Design System & Transparency Fix:** (Pre-modification checkpoint: `d50674f`)
   - **Transparency Root Cause & Resolution ([`autoclip_studio/ui/dropdown.py`](autoclip_studio/ui/dropdown.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
     - `SettingsDialog` uses `WA_TranslucentBackground`, which caused `QComboBox` popups opened inside Settings to render unselected rows over an unfilled/translucent popup surface with bleed-through and ghosted double-painted text (`debug_popup_only.png`), compounded by `RichComboDelegate.paint()` only filling hovered/current rows.

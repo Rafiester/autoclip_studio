@@ -22,15 +22,44 @@ def main() -> int:
             setattr(sys, stream, open(os.devnull, "w", encoding="utf-8"))
     if os.name == "nt":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AutoClip.Studio")
+    splash = None
+    app = None
+    has_native_splash = bool(os.environ.get("AUTOCLIP_SPLASH_EVENT") or os.environ.get("AUTOCLIP_SPLASH_READY_FILE"))
     try:
+        from PySide6.QtWidgets import QApplication
+        from autoclip_studio.ui.splash import StartupSplashScreen, notify_native_launcher_status, signal_native_launcher_ready
+
+        app = QApplication(sys.argv)
+        if not has_native_splash:
+            splash = StartupSplashScreen()
+            splash.show()
+            splash.set_progress("Loading core modules…", 0.16)
+            app.processEvents()
+        else:
+            notify_native_launcher_status("Loading core modules…", 0.16)
+
         from autoclip_studio.gui import run
 
         LOG.info("AutoClip Studio starting")
-        result = run()
+        result = run(app=app, splash=splash)
         LOG.info("AutoClip Studio exited with code %s", result)
         return result
     except Exception as error:
         log_error("Application startup or event loop failed", error)
+        try:
+            from autoclip_studio.ui.splash import StartupSplashScreen, signal_native_launcher_ready
+
+            if has_native_splash:
+                signal_native_launcher_ready()
+            if app is not None:
+                if splash is None:
+                    splash = StartupSplashScreen()
+                splash.show_error(str(error), LOG_DIR / "autoclip.log")
+                splash.show()
+                app.exec()
+                return 1
+        except Exception:
+            pass
         if os.name == "nt" and not os.environ.get("AUTOCLIP_MANAGED_LAUNCH"):
             ctypes.windll.user32.MessageBoxW(
                 None, f"AutoClip Studio could not start. See {LOG_DIR / 'autoclip.log'}.",

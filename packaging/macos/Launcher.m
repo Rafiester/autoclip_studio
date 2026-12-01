@@ -46,6 +46,9 @@
 @property (assign) BOOL isDarkMode;
 @property (assign) double lastOverall;
 @property (assign) int lockFd;
+@property (strong) NSWindow *splashWindow;
+@property (strong) NSTextField *splashStatusLabel;
+@property (strong) NSProgressIndicator *splashBar;
 @end
 
 @implementation SetupWizardDelegate
@@ -306,17 +309,162 @@ static NSString *Sha256File(NSString *path) {
     BOOL forceSetup = [[[NSProcessInfo processInfo] arguments] containsObject:@"--setup"];
 
     if (!forceSetup && [[NSFileManager defaultManager] fileExistsAtPath:venvPy]) {
-        NSString *checkOut = nil;
-        int rc = RunCheckWithTimeout(venvPy, @[setupPy, @"--check"], self.checkoutRoot, 20.0, &checkOut);
-        if (rc == 0) {
-            [self launchMainApp:venvPy mainScript:mainPy];
-            [NSApp terminate:nil];
-            return;
-        }
-        AppendLogFile(LauncherLogPath(), [NSString stringWithFormat:@"[launcher] startup validation exited %d:\n%@", rc, checkOut ?: @""]);
+        [self showImmediateSplash];
+        NSString *splashDir = [AppSupportDir() stringByAppendingPathComponent:@"logs"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:splashDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *token = [[NSUUID UUID] UUIDString];
+        NSString *statusPath = [splashDir stringByAppendingPathComponent:[NSString stringWithFormat:@"splash-status-%@.txt", token]];
+        NSString *readyPath = [splashDir stringByAppendingPathComponent:[NSString stringWithFormat:@"splash-ready-%@.flag", token]];
+
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *checkOut = nil;
+            int rc = RunCheckWithTimeout(venvPy, @[setupPy, @"--check"], self.checkoutRoot, 20.0, &checkOut);
+            if (rc == 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self.splashStatusLabel.stringValue = @"Starting AutoClip Studio…";
+                });
+                NSTask *appTask = [[NSTask alloc] init];
+                appTask.executableURL = [NSURL fileURLWithPath:venvPy];
+                appTask.arguments = @[mainPy];
+                appTask.currentDirectoryURL = [NSURL fileURLWithPath:self.checkoutRoot];
+                appTask.environment = MergedEnvironment(@{
+                    @"AUTOCLIP_MANAGED_LAUNCH": @"1",
+                    @"AUTOCLIP_SPLASH_STATUS": statusPath,
+                    @"AUTOCLIP_SPLASH_READY_FILE": readyPath,
+                });
+                if ([appTask launchAndReturnError:nil]) {
+                    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25.0];
+                    while (appTask.isRunning && [deadline timeIntervalSinceNow] > 0) {
+                        if ([[NSFileManager defaultManager] fileExistsAtPath:readyPath]) {
+                            break;
+                        }
+                        NSString *raw = [NSString stringWithContentsOfFile:statusPath encoding:NSUTF8StringEncoding error:nil];
+                        if (raw.length > 0) {
+                            NSArray<NSString *> *parts = [raw componentsSeparatedByString:@"|"];
+                            NSString *msg = (parts.count > 1 ? parts[1] : parts[0]);
+                            NSString *pctStr = (parts.count > 1 ? parts[0] : @"");
+                            if (msg.length > 0) {
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    self.splashStatusLabel.stringValue = msg;
+                                    if (pctStr.length > 0) {
+                                        double pct = [pctStr doubleValue];
+                                        if (pct <= 1.0) pct *= 100.0;
+                                        self.splashBar.indeterminate = NO;
+                                        self.splashBar.doubleValue = MIN(100.0, MAX(0.0, pct));
+                                    }
+                                });
+                            }
+                        }
+                        [NSThread sleepForTimeInterval:0.05];
+                    }
+                    [[NSFileManager defaultManager] removeItemAtPath:statusPath error:nil];
+                    [[NSFileManager defaultManager] removeItemAtPath:readyPath error:nil];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self closeImmediateSplashAndTerminate];
+                    });
+                    return;
+                }
+            }
+            AppendLogFile(LauncherLogPath(), [NSString stringWithFormat:@"[launcher] startup validation exited %d:\n%@", rc, checkOut ?: @""]);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.splashWindow) {
+                    [self.splashWindow close];
+                    self.splashWindow = nil;
+                }
+                [self continueSetupFlow:venvPy setupScript:setupPy mainScript:mainPy forceSetup:forceSetup];
+            });
+        });
+        return;
     } else if (!forceSetup) {
         AppendLogFile(LauncherLogPath(), @"[launcher] .venv/bin/python3 missing; opening First-Time Setup.");
     }
+    [self continueSetupFlow:venvPy setupScript:setupPy mainScript:mainPy forceSetup:forceSetup];
+}
+
+- (void)showImmediateSplash {
+    BOOL dark = self.isDarkMode;
+    NSRect frame = NSMakeRect(0, 0, 520, 320);
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:NSWindowStyleMaskBorderless
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [w center];
+    w.level = NSFloatingWindowLevel;
+    w.backgroundColor = [NSColor clearColor];
+    w.opaque = NO;
+    w.hasShadow = YES;
+
+    NSView *content = [[NSView alloc] initWithFrame:frame];
+    content.wantsLayer = YES;
+    content.layer.cornerRadius = 16.0;
+    content.layer.masksToBounds = YES;
+    content.layer.backgroundColor = ColCard(dark).CGColor;
+    content.layer.borderWidth = 1.0;
+    content.layer.borderColor = ColBorder(dark).CGColor;
+
+    NSString *logoPath = [self.checkoutRoot stringByAppendingPathComponent:@"autoclip_studio/assets/symbol.png"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:logoPath]) {
+        logoPath = [self.checkoutRoot stringByAppendingPathComponent:@"autoclip_studio/assets/AutoClipTrans.png"];
+    }
+    if ([[NSFileManager defaultManager] fileExistsAtPath:logoPath]) {
+        NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(236, 206, 48, 48)];
+        iv.imageScaling = NSImageScaleProportionallyUpOrDown;
+        iv.image = [[NSImage alloc] initWithContentsOfFile:logoPath];
+        [content addSubview:iv];
+    }
+
+    NSTextField *title = [NSTextField labelWithString:@"AutoClip Studio"];
+    title.frame = NSMakeRect(32, 152, 456, 36);
+    title.alignment = NSTextAlignmentCenter;
+    title.font = [NSFont fontWithName:@"Poppins-SemiBold" size:22.0] ?: [NSFont boldSystemFontOfSize:22.0];
+    title.textColor = ColText(dark);
+    [content addSubview:title];
+
+    NSTextField *sub = [NSTextField labelWithString:@"AI-powered video creation"];
+    sub.frame = NSMakeRect(32, 126, 456, 22);
+    sub.alignment = NSTextAlignmentCenter;
+    sub.font = [NSFont fontWithName:@"Poppins-Regular" size:12.0] ?: [NSFont systemFontOfSize:12.0];
+    sub.textColor = ColMuted(dark);
+    [content addSubview:sub];
+
+    NSTextField *status = [NSTextField labelWithString:@"Checking runtime environment…"];
+    status.frame = NSMakeRect(36, 54, 448, 20);
+    status.alignment = NSTextAlignmentCenter;
+    status.font = [NSFont fontWithName:@"Poppins-Medium" size:11.0] ?: [NSFont systemFontOfSize:11.0];
+    status.textColor = ColMuted(dark);
+    [content addSubview:status];
+    self.splashStatusLabel = status;
+
+    NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(48, 34, 424, 6)];
+    bar.indeterminate = YES;
+    bar.style = NSProgressIndicatorStyleBar;
+    bar.minValue = 0.0;
+    bar.maxValue = 100.0;
+    [bar startAnimation:nil];
+    [content addSubview:bar];
+    self.splashBar = bar;
+
+    w.contentView = content;
+    [w makeKeyAndOrderFront:nil];
+    self.splashWindow = w;
+}
+
+- (void)closeImmediateSplashAndTerminate {
+    if (self.splashWindow) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = 0.17;
+            self.splashWindow.animator.alphaValue = 0.0;
+        } completionHandler:^{
+            [self.splashWindow close];
+            self.splashWindow = nil;
+            [NSApp terminate:nil];
+        }];
+    } else {
+        [NSApp terminate:nil];
+    }
+}
+
+- (void)continueSetupFlow:(NSString *)venvPy setupScript:(NSString *)setupPy mainScript:(NSString *)mainPy forceSetup:(BOOL)forceSetup {
 
     if (![self acquireSetupLock]) {
         NSAlert *alert = [[NSAlert alloc] init];

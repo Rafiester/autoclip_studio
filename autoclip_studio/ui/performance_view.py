@@ -19,10 +19,12 @@ class PerformanceView(QWidget):
     """Compact performance profile, thermal protection, Gaming Mode, and live telemetry panel."""
 
     def __init__(self, monitor: HardwareMonitor, settings: PerformanceSettings,
-                 on_save: Callable[[PerformanceSettings], None]) -> None:
+                 on_save: Callable[[PerformanceSettings], None],
+                 *, defer_initial_refresh: bool = False) -> None:
         super().__init__()
         self.monitor = monitor
         self._on_save = on_save
+        self._loaded_once = not defer_initial_refresh
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
@@ -119,7 +121,13 @@ class PerformanceView(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self.refresh_metrics)
-        self.refresh_metrics()
+        if not defer_initial_refresh:
+            self.refresh_metrics()
+
+    def ensure_loaded(self) -> None:
+        if not self._loaded_once:
+            self._loaded_once = True
+            self.refresh_metrics()
 
     def set_polling(self, enabled: bool) -> None:
         if enabled:

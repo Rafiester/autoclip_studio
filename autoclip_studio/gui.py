@@ -29,7 +29,7 @@ from .diagnostics import LOG, SUCCESS, log_error, redact
 from .download_state import cleanup_workspace, download_coordinator, format_cooldown
 from .media import DownloadProgress, is_youtube_url, youtube_id, youtube_source_error
 from .models import ProjectOptions
-from .paths import APP_ROOT, CACHE_DIR, OUTPUT_DIR, asset_path, ensure_directories
+from .paths import APP_ROOT, CACHE_DIR, LOG_DIR, OUTPUT_DIR, asset_path, ensure_directories
 from .pipeline import Pipeline
 from .project_naming import derive_project_name, resolve_existing_project_output_dir
 from .providers import AIProvider, ProviderError
@@ -83,12 +83,18 @@ class MainWindow(QMainWindow):
         "Project", "Processing Queue", "Generated Clips", "Caption Templates",
     ]
 
-    def __init__(self) -> None:
+    def __init__(self, *, on_startup_stage: Callable[[str, float], None] | None = None) -> None:
         super().__init__()
+        if on_startup_stage is not None:
+            on_startup_stage("Restoring preferences…", 0.35)
         ensure_directories()
         self.settings = SettingsStore()
+        if on_startup_stage is not None:
+            on_startup_stage("Restoring workspace…", 0.52)
         self.database = Database()
         self.database.recover_interrupted_projects()
+        if on_startup_stage is not None:
+            on_startup_stage("Preparing media engines…", 0.68)
         self.pipeline = Pipeline(self.database, self.settings)
         self.worker_thread: QThread | None = None
         self.worker: PipelineWorker | None = None
@@ -122,6 +128,8 @@ class MainWindow(QMainWindow):
         self._theme = theme_manager()
         self._theme.apply(str(self.settings.data.get("appearance") or "dark"))
         install_global_wheel_protection()
+        if on_startup_stage is not None:
+            on_startup_stage("Building studio workspace…", 0.84)
         self._build_ui()
         self._hydrating_ui = False
         self._theme.theme_changed.connect(self._on_theme_changed)
@@ -795,7 +803,6 @@ class MainWindow(QMainWindow):
         self.general_status.setTextFormat(Qt.TextFormat.PlainText)
         page.addWidget(self.general_status)
         page.addStretch()
-        self._refresh_cache_footprint()
         return outer
 
     def _appearance_settings_page(self) -> QWidget:
@@ -874,6 +881,7 @@ class MainWindow(QMainWindow):
             self.pipeline.monitor,
             self.settings.performance(),
             self._save_performance_settings,
+            defer_initial_refresh=True,
         )
         self.performance_view.save_button.hide()
         page.addWidget(self.performance_view, 1)
@@ -884,6 +892,7 @@ class MainWindow(QMainWindow):
         self.dependency_view = DependencyManagerView(
             self.settings.speech,
             is_job_active=lambda: self.worker_thread is not None,
+            defer_initial_scan=True,
         )
         page.addWidget(self.dependency_view, 1)
         return outer
@@ -907,8 +916,14 @@ class MainWindow(QMainWindow):
                 and hasattr(self, "settings_dialog")
                 and self.settings_dialog.isVisible()
             )
+            if key == "settings.performance":
+                self.performance_view.ensure_loaded()
         if key == "settings.general":
             self._refresh_cache_footprint()
+        elif key == "settings.transcription" and hasattr(self, "speech_settings"):
+            self.speech_settings.ensure_loaded()
+        elif key == "settings.dependencies" and hasattr(self, "dependency_view"):
+            self.dependency_view.ensure_loaded()
         if not self._hydrating_ui:
             if hasattr(self, "sidebar"):
                 self.sidebar.set_last_settings_route(key)
@@ -2239,7 +2254,12 @@ class MainWindow(QMainWindow):
 
     def _speech_settings_page(self) -> QWidget:
         outer, layout = self._page("Transcription", "Configure local models, cloud engines, language preferences, and acceleration")
-        self.speech_settings = SpeechSettingsView(self.settings, self._sync_speech_defaults, self._start_speech_task)
+        self.speech_settings = SpeechSettingsView(
+            self.settings,
+            self._sync_speech_defaults,
+            self._start_speech_task,
+            defer_probes=True,
+        )
         layout.addWidget(self.speech_settings)
         layout.addStretch()
         return outer
@@ -2424,8 +2444,16 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
-def run() -> int:
-    app = QApplication(sys.argv)
+def run(
+    *,
+    app: QApplication | None = None,
+    splash: object | None = None,
+    stage_cb: Callable[[str, float], None] | None = None,
+) -> int:
+    from .ui.splash import StartupSplashScreen, notify_native_launcher_status, signal_native_launcher_ready
+
+    if app is None:
+        app = QApplication(sys.argv)
     app.setApplicationName("AutoClip Studio")
     app.setApplicationDisplayName("AutoClip Studio")
     app.setOrganizationName("AutoClip")
@@ -2439,5 +2467,44 @@ def run() -> int:
         app.setWindowIcon(QIcon(str(symbol_path)))
     elif launcher.is_file():
         app.setWindowIcon(QFileIconProvider().icon(QFileInfo(str(launcher))))
-    window = MainWindow(); window.show()
-    return app.exec()
+
+    owns_splash = False
+    has_native_splash = bool(os.environ.get("AUTOCLIP_SPLASH_EVENT") or os.environ.get("AUTOCLIP_SPLASH_READY_FILE"))
+    if splash is None and not has_native_splash:
+        splash = StartupSplashScreen()
+        splash.show()
+        owns_splash = True
+        app.processEvents()
+
+    def _report(status: str, pct: float) -> None:
+        if stage_cb is not None:
+            stage_cb(status, pct)
+        elif isinstance(splash, StartupSplashScreen):
+            splash.set_progress(status, pct)
+            app.processEvents()
+        if has_native_splash:
+            notify_native_launcher_status(status, pct)
+
+    try:
+        window = MainWindow(on_startup_stage=_report)
+        _report("Ready to create.", 1.0)
+        window.show()
+        app.processEvents()
+        # Warm up deferred hardware detection quietly after first frame appears
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(350, window.speech_settings.ensure_loaded)
+        if has_native_splash:
+            signal_native_launcher_ready()
+        if isinstance(splash, StartupSplashScreen):
+            splash.finish_with(window)
+        return app.exec()
+    except Exception as error:
+        log_error("Application startup failed", error)
+        if has_native_splash:
+            signal_native_launcher_ready()
+        if splash is None or not isinstance(splash, StartupSplashScreen):
+            splash = StartupSplashScreen()
+        splash.show_error(str(error), Path(APP_ROOT) if not LOG_DIR else LOG_DIR / "autoclip.log")
+        splash.show()
+        app.exec()
+        return 1

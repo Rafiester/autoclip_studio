@@ -62,6 +62,7 @@ class DependencyManagerView(QWidget):
         parent: QWidget | None = None,
         *,
         is_job_active: Callable[[], bool] | None = None,
+        defer_initial_scan: bool = False,
     ) -> None:
         super().__init__(parent)
         self._get_speech = get_speech_settings
@@ -71,6 +72,7 @@ class DependencyManagerView(QWidget):
         self._model_rows: list[dict] = []
         self._available_versions: dict[str, str] = {}
         self._action_buttons: list[QPushButton] = []
+        self._loaded_once = not defer_initial_scan
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -154,7 +156,15 @@ class DependencyManagerView(QWidget):
         ml.addWidget(self.model_detail)
         root.addWidget(models_card)
 
-        self.refresh_sync()
+        if not defer_initial_scan:
+            self.refresh_sync()
+        else:
+            self.status_label.setText("Click Check Dependencies or open this tab to inspect.")
+
+    def ensure_loaded(self) -> None:
+        if not self._loaded_once:
+            self._loaded_once = True
+            self.refresh_async()
 
     def _is_cloud_only(self, speech: SpeechSettings) -> bool:
         engine = str(getattr(speech, "engine", "") or "").lower()

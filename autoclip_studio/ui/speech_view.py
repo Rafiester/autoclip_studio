@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QElapsedTimer, QTimer, Qt, QUrl
+from PySide6.QtCore import QElapsedTimer, QThread, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
@@ -399,16 +399,40 @@ class _LanguageComboBox(QComboBox):
         return current_text
 
 
+def _default_deferred_hardware_status() -> dict[str, object]:
+    """Non-blocking placeholder hardware status returned when deferring subprocess probes at startup."""
+    return {
+        "hw_title": "Detecting hardware…",
+        "hw_sub": "GPU and processor capabilities",
+        "hw_icon": "cpu" if sys.platform == "darwin" else "gpu",
+        "hw_tooltip": "Hardware detection runs asynchronously when Transcription settings open.",
+        "eng_title": "Detecting speech engine…",
+        "eng_sub": "Local & built-in engines",
+        "eng_tooltip": "",
+        "status_text": "Checking…",
+        "status_tone": "muted",
+        "recommended_profile": "balanced",
+        "cuda_ok": sys.platform != "darwin",
+        "mlx_ok": sys.platform == "darwin",
+        "executable": None,
+        "word_ts_supported": True,
+        "gpu": None,
+        "deferred": True,
+    }
+
+
 class SpeechSettingsView(QWidget):
     def __init__(self, settings: SettingsStore, update_project: Callable[[], None],
-                 start_task: Callable[[Callable, Callable], bool]) -> None:
+                 start_task: Callable[[Callable, Callable], bool], *, defer_probes: bool = False) -> None:
         super().__init__()
         self.settings = settings
         self.update_project = update_project
         self.start_task = start_task
         self._hydrating = True
+        self._probes_loaded = not defer_probes
+        self._probe_thread: QThread | None = None
         current = settings.speech()
-        hw = _detect_hardware_status(current)
+        hw = _default_deferred_hardware_status() if defer_probes else _detect_hardware_status(current)
         self._hw_status = hw
 
         root = QVBoxLayout(self)
@@ -433,18 +457,20 @@ class SpeechSettingsView(QWidget):
         hw_header.addWidget(self.hw_badge)
         hw_lay.addLayout(hw_header)
 
-        hw_lay.addWidget(self._hw_info_row(
+        self._hw_row1, self._hw_row1_ico, self._hw_row1_title, self._hw_row1_sub = self._hw_info_row(
             icon_name=str(hw["hw_icon"]),
             title=str(hw["hw_title"]),
             subtitle=str(hw["hw_sub"]),
             tooltip=str(hw["hw_tooltip"]),
-        ))
-        hw_lay.addWidget(self._hw_info_row(
+        )
+        self._hw_row2, self._hw_row2_ico, self._hw_row2_title, self._hw_row2_sub = self._hw_info_row(
             icon_name="cpu",
             title=str(hw["eng_title"]),
             subtitle=str(hw["eng_sub"]),
             tooltip=str(hw["eng_tooltip"]),
-        ))
+        )
+        hw_lay.addWidget(self._hw_row1)
+        hw_lay.addWidget(self._hw_row2)
         root.addWidget(hw_card)
 
         # 2. Compact Transcription Profiles
@@ -740,10 +766,61 @@ class SpeechSettingsView(QWidget):
         self._hydrating = False
         self._sync_profile_selection()
         self._sync_dynamic_visibility()
-        self._refresh_storage_summary()
+        if not defer_probes:
+            self._refresh_storage_summary()
+
+    def ensure_loaded(self) -> None:
+        """Run deferred hardware & model storage detection in background when first opened."""
+        if self._probes_loaded or self._probe_thread is not None:
+            return
+        from ..worker import FunctionThread
+
+        current = self.settings.speech()
+        thread = FunctionThread(lambda: _detect_hardware_status(current), self, operation="Detect transcription hardware")
+        self._probe_thread = thread
+
+        def _done(hw: dict[str, object]) -> None:
+            self._probe_thread = None
+            self._probes_loaded = True
+            self._apply_hardware_status(hw)
+            self._refresh_storage_summary()
+
+        def _failed(_msg: str) -> None:
+            self._probe_thread = None
+            self._probes_loaded = True
+
+        thread.succeeded.connect(_done)
+        thread.failed.connect(_failed)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _apply_hardware_status(self, hw: dict[str, object]) -> None:
+        self._hw_status = hw
+        t = theme_manager().tokens
+        tone_name = {
+            "success": "speechBadgeSuccess",
+            "warning": "speechBadgeWarning",
+        }.get(str(hw["status_tone"]), "speechBadgeMuted")
+        self.hw_badge.setObjectName(tone_name)
+        self.hw_badge.setText(str(hw["status_text"]))
+        self.hw_badge.style().unpolish(self.hw_badge)
+        self.hw_badge.style().polish(self.hw_badge)
+        self._hw_row1.setToolTip(str(hw["hw_tooltip"]))
+        self._hw_row1.setAccessibleDescription(str(hw["hw_tooltip"]))
+        self._hw_row1_ico.setPixmap(lucide_icon(str(hw["hw_icon"]), t["text_secondary"], 18).pixmap(18, 18))
+        self._hw_row1_title.setText(str(hw["hw_title"]))
+        self._hw_row1_sub.setText(str(hw["hw_sub"]))
+        self._hw_row2.setToolTip(str(hw["eng_tooltip"]))
+        self._hw_row2.setAccessibleDescription(str(hw["eng_tooltip"]))
+        self._hw_row2_title.setText(str(hw["eng_title"]))
+        self._hw_row2_sub.setText(str(hw["eng_sub"]))
+        detected = hw.get("executable")
+        if detected and hasattr(self, "exe_path") and not self.exe_path.text():
+            self.exe_path.setPlaceholderText(str(detected))
+        self._sync_dynamic_visibility()
 
     @staticmethod
-    def _hw_info_row(*, icon_name: str, title: str, subtitle: str, tooltip: str = "") -> QWidget:
+    def _hw_info_row(*, icon_name: str, title: str, subtitle: str, tooltip: str = "") -> tuple[QWidget, QLabel, QLabel, QLabel]:
         t = theme_manager().tokens
         row = QWidget()
         row.setStyleSheet("background: transparent;")
@@ -767,7 +844,7 @@ class SpeechSettingsView(QWidget):
         col.addWidget(t_lbl)
         col.addWidget(s_lbl)
         h.addLayout(col, 1)
-        return row
+        return row, ico, t_lbl, s_lbl
 
     @staticmethod
     def _build_profile_card(*, key: str, title: str, description: str, model_label: str, recommended: bool) -> QPushButton:
