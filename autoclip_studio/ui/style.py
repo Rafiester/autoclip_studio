@@ -176,11 +176,14 @@ def configure_input(widget, *, min_width: int = 0, min_contents_length: int = 16
     if min_width > 0:
         widget.setMinimumWidth(min_width)
     if isinstance(widget, QComboBox):
+        from .motion import attach_dropdown_animation
+
         widget.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         widget.setMinimumContentsLength(min_contents_length)
         view = widget.view()
         if view is not None:
             view.setTextElideMode(Qt.TextElideMode.ElideNone)
+        attach_dropdown_animation(widget)
     protect_from_wheel(widget)
     return widget
 

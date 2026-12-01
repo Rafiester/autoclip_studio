@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import lucide_icon
+from .motion import animate_modal_open
 from .style import install_global_wheel_protection
 from .theme import theme_manager
 
@@ -311,6 +312,7 @@ class SettingsDialog(QDialog):
         self._apply_responsive_size()
         self.center_on_parent()
         super().showEvent(event)
+        animate_modal_open(self)
 
     def eventFilter(self, watched, event: QEvent) -> bool:
         if watched is self.header_host:

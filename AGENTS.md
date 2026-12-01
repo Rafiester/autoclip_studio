@@ -29,6 +29,16 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - For optimization work, present a prioritized plan before editing application source. Use comparable inputs, record cold and warm state, and measure the affected stages. For hardware work, distinguish advertised support from a successful runtime test and check the CPU path.
 - Use `.\.venv\Scripts\python.exe -m pytest` for the unit suite and `.\.venv\Scripts\python.exe -m tests.integration_smoke` for media changes. Check the relevant native window or packaged entry point when changing UI, startup, shutdown, or dependencies.
 
+## UI/UX design guidelines
+
+- Simple by default, powerful when needed.
+- Use consistent Lucide iconography (`autoclip_studio/ui/icons.py`) with neutral tones for inactive controls and red accent for active/selected controls.
+- Prefer progressive disclosure over exposing technical complexity upfront.
+- Provide contextual, plain-English explanations for technical controls.
+- Use subtle, consistent micro-interactions (`autoclip_studio/ui/motion.py`) and never sacrifice responsiveness for decorative animations.
+- Reuse existing components, delegates (`RichComboDelegate`), and design tokens (`theme.py`).
+- Maintain a single source of truth for configuration (`SettingsStore`).
+
 ## Commit completed changes
 
 - After validating each task that changes repository files, create a local Git commit for the task before reporting completion. Stage only the task's changes unless the user asks to include other work. Include the commit hash in the handoff. Push only when the user requests it.

@@ -27,7 +27,9 @@ from ..speech_engine import (
 from ..transcription import SpeechProgress
 from .components import MetricGrid, StageProgressHeader, make_button, sync_button_icon
 from .download_view import cancel_icon
+from .dropdown import configure_rich_combo, set_combo_item_meta
 from .icons import lucide_icon
+from .motion import animate_collapsible
 from .style import FlowLayout, configure_form_layout, configure_input
 from .theme import SPACING, theme_manager
 
@@ -474,7 +476,7 @@ class SpeechSettingsView(QWidget):
         root.addWidget(prefs_card)
 
         # 4. Collapsible Advanced Settings (collapsed by default)
-        self.advanced_toggle, self.advanced_body = self._build_collapsible("Advanced Settings")
+        self.advanced_toggle, self.advanced_body = self._build_collapsible("Advanced Settings", icon_name="sliders-horizontal")
         adv_lay = QVBoxLayout(self.advanced_body)
         adv_lay.setContentsMargins(16, 14, 16, 14)
         adv_lay.setSpacing(10)
@@ -486,33 +488,69 @@ class SpeechSettingsView(QWidget):
         adv_form = configure_form_layout(QFormLayout())
         self._adv_form = adv_form
 
-        self.engine = configure_input(QComboBox())
-        engines: list[tuple[str, str]] = [("Auto (Recommended)", "auto")]
+        self.engine = configure_rich_combo(configure_input(QComboBox()))
+        engines: list[tuple[str, str, str, bool]] = [
+            ("Auto (Recommended)", "auto", "Selects the fastest verified backend for your hardware", True),
+        ]
         if sys.platform != "darwin" or current.engine == "purfview":
-            engines.append(("Purfview Faster-Whisper-XXL", "purfview"))
-        engines.append(("Python Faster-Whisper", "python"))
+            engines.append(("Purfview Faster-Whisper-XXL", "purfview", "Standalone CUDA-accelerated Windows engine", False))
+        engines.append(("Python Faster-Whisper", "python", "Built-in CTranslate2 speech engine", False))
         if sys.platform == "darwin" or current.engine == "mlx":
-            engines.append(("MLX Whisper (Apple Silicon)", "mlx"))
-        for name, value in engines:
+            engines.append(("MLX Whisper (Apple Silicon)", "mlx", "Apple Silicon unified-memory Metal inference", False))
+        for idx_e, (name, value, desc, rec) in enumerate(engines):
             self.engine.addItem(name, value)
+            set_combo_item_meta(self.engine, idx_e, description=desc, recommended=rec, icon_name="cpu")
         self.engine.setCurrentIndex(max(0, self.engine.findData(current.engine)))
         self.engine.setToolTip(
             "Auto chooses the fastest verified engine (Purfview CUDA on Windows, MLX on Apple Silicon, or Python Faster-Whisper)."
         )
 
-        self.model = self._combo(MODELS, settings.data["whisper_model"])
+        self.model = configure_rich_combo(self._combo(MODELS, settings.data["whisper_model"]))
+        _model_descs = {
+            "tiny": ("zap", "Fastest, lowest accuracy"),
+            "base": ("zap", "Very fast draft transcription"),
+            "small": ("zap", "Fast · Good balance for clean audio"),
+            "small-q4": ("zap", "Quantized Small · Minimal memory"),
+            "medium": ("scale", "Balanced mid-size model"),
+            "large-v2": ("audio-lines", "High accuracy · Older Large release"),
+            "large-v3": ("audio-lines", "Highest accuracy · More VRAM/RAM"),
+            "large-v3-turbo": ("scale", "Fast + High accuracy (Recommended)"),
+            "large-v3-turbo-q4": ("scale", "Quantized Turbo · Compact memory"),
+        }
+        for idx_m, m_name in enumerate(MODELS):
+            ico_m, desc_m = _model_descs.get(m_name, ("audio-lines", ""))
+            set_combo_item_meta(self.model, idx_m, description=desc_m, recommended=(m_name == "large-v3-turbo"), icon_name=ico_m)
         self.model.setToolTip("Whisper model size. Larger models improve accuracy but require more memory and time.")
 
         devices = ("auto", "cpu") if sys.platform == "darwin" else ("auto", "cuda", "cpu")
         cur_dev = settings.data["whisper_device"]
         if sys.platform == "darwin" and cur_dev == "cuda":
             cur_dev = "auto"
-        self.device = self._combo(devices, cur_dev)
+        self.device = configure_rich_combo(self._combo(devices, cur_dev))
+        _dev_descs = {
+            "auto": ("cpu", "Automatically use GPU/MLX when available", True),
+            "cuda": ("cpu", "NVIDIA GPU acceleration", False),
+            "cpu": ("cpu", "Processor-based transcription", False),
+        }
+        for idx_d, d_name in enumerate(devices):
+            ico_d, desc_d, rec_d = _dev_descs.get(d_name, ("cpu", "", False))
+            set_combo_item_meta(self.device, idx_d, description=desc_d, recommended=rec_d, icon_name=ico_d)
         self.device.setToolTip(
             "CUDA: NVIDIA GPU acceleration · MLX: Apple Silicon optimized computation · CPU: processor-based transcription."
         )
 
-        self.compute = self._combo(("auto", "float16", "int8_float16", "int8", "float32"), current.compute_type)
+        computes = ("auto", "float16", "int8_float16", "int8", "float32")
+        self.compute = configure_rich_combo(self._combo(computes, current.compute_type))
+        _comp_descs = {
+            "auto": ("Automatic precision for your device", True),
+            "float16": ("16-bit floating-point GPU computation", False),
+            "int8_float16": ("Quantized weights with FP16 compute", False),
+            "int8": ("Quantized representation for reduced memory", False),
+            "float32": ("Full 32-bit precision (slowest)", False),
+        }
+        for idx_c, c_name in enumerate(computes):
+            desc_c, rec_c = _comp_descs.get(c_name, ("", False))
+            set_combo_item_meta(self.compute, idx_c, description=desc_c, recommended=rec_c, icon_name="sliders-horizontal")
         self.compute.setToolTip(
             "FP16: 16-bit floating-point computation · INT8: quantized model representation for reduced memory usage · "
             "INT8 + FP16: quantized weights combined with FP16 computation."
@@ -554,7 +592,7 @@ class SpeechSettingsView(QWidget):
         root.addWidget(self.advanced_body)
 
         # 5. Collapsible Models & Storage (collapsed by default)
-        self.storage_toggle, self.storage_body = self._build_collapsible("Models && Storage")
+        self.storage_toggle, self.storage_body = self._build_collapsible("Models && Storage", icon_name="hard-drive")
         st_lay = QVBoxLayout(self.storage_body)
         st_lay.setContentsMargins(16, 14, 16, 14)
         st_lay.setSpacing(14)
@@ -565,9 +603,9 @@ class SpeechSettingsView(QWidget):
         self.model_availability_label.setWordWrap(True)
         st_lay.addWidget(self.model_availability_label)
         model_btns = FlowLayout(spacing=8)
-        self.download_btn = QPushButton("Download Selected Model", objectName="subtle")
+        self.download_btn = make_button("Download Selected Model", variant="subtle", icon_name="download")
         self.download_btn.clicked.connect(self.download)
-        self.open_models_btn = QPushButton("Open Model Cache", objectName="subtle")
+        self.open_models_btn = make_button("Open Model Cache", variant="subtle", icon_name="folder-open")
         self.open_models_btn.clicked.connect(self.open_model_cache)
         model_btns.addWidget(self.download_btn)
         model_btns.addWidget(self.open_models_btn)
@@ -591,9 +629,9 @@ class SpeechSettingsView(QWidget):
             self.exe_path.setPlaceholderText(str(detected))
         eng_lay.addLayout(eng_form)
         eng_btns = FlowLayout(spacing=8)
-        self.get_engine_btn = QPushButton("Get Standalone Engine", objectName="subtle")
+        self.get_engine_btn = make_button("Get Standalone Engine", variant="subtle", icon_name="external-link")
         self.get_engine_btn.clicked.connect(self.get_engine)
-        self.import_engine_btn = QPushButton("Import Standalone Folder", objectName="subtle")
+        self.import_engine_btn = make_button("Import Standalone Folder", variant="subtle", icon_name="folder-open")
         self.import_engine_btn.clicked.connect(self.import_engine)
         eng_btns.addWidget(self.get_engine_btn)
         eng_btns.addWidget(self.import_engine_btn)
@@ -610,9 +648,9 @@ class SpeechSettingsView(QWidget):
         self.cache_size_label.setWordWrap(True)
         st_lay.addWidget(self.cache_size_label)
         cache_btns = FlowLayout(spacing=8)
-        self.open_cache_btn = QPushButton("Open Transcript Cache", objectName="subtle")
+        self.open_cache_btn = make_button("Open Transcript Cache", variant="subtle", icon_name="database")
         self.open_cache_btn.clicked.connect(self.open_transcript_cache)
-        self.clear_cache_btn = QPushButton("Clear Transcript Cache", objectName="subtle")
+        self.clear_cache_btn = make_button("Clear Transcript Cache", variant="subtle", icon_name="trash-2")
         self.clear_cache_btn.clicked.connect(self.clear_cache)
         cache_btns.addWidget(self.open_cache_btn)
         cache_btns.addWidget(self.clear_cache_btn)
@@ -664,19 +702,32 @@ class SpeechSettingsView(QWidget):
 
     @staticmethod
     def _build_profile_card(*, key: str, title: str, description: str, model_label: str, recommended: bool) -> QPushButton:
+        t = theme_manager().tokens
+        icon_map = {"fast": "zap", "balanced": "scale", "high_quality": "audio-lines"}
+        icon_name = icon_map.get(key, "zap")
+
         btn = QPushButton(objectName="transcriptionProfileCard")
         btn.setCheckable(True)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setProperty("profileKey", key)
+        btn.setProperty("profileIconName", icon_name)
         btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         lay = QVBoxLayout(btn)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(6)
 
+        head_row = QHBoxLayout()
+        head_row.setContentsMargins(0, 0, 0, 0)
+        head_row.setSpacing(6)
+        ico_lbl = QLabel()
+        ico_lbl.setObjectName("profileCardIcon")
+        ico_lbl.setPixmap(lucide_icon(icon_name, t["text_secondary"], 16).pixmap(16, 16))
+        head_row.addWidget(ico_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
         t_lbl = QLabel(title, objectName="cardTitle")
         t_lbl.setWordWrap(True)
         t_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        lay.addWidget(t_lbl)
+        head_row.addWidget(t_lbl, 1)
+        lay.addLayout(head_row)
 
         if recommended:
             rec = QLabel("Recommended", objectName="speechBadgeAccent")
@@ -697,21 +748,24 @@ class SpeechSettingsView(QWidget):
         lay.addWidget(m_lbl)
         return btn
 
-    def _build_collapsible(self, title: str) -> tuple[QPushButton, QFrame]:
+    def _build_collapsible(self, title: str, *, icon_name: str = "") -> tuple[QPushButton, QFrame]:
         t = theme_manager().tokens
         toggle = QPushButton(title, objectName="collapsibleHeader")
         toggle.setCheckable(True)
         toggle.setChecked(False)
         toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        toggle.setIcon(lucide_icon("chevron-right", t["text_secondary"], 16))
+        toggle.setIcon(lucide_icon(icon_name or "chevron-right", t["text_secondary"], 16))
 
         body = QFrame(objectName="collapsibleBody")
         body.setVisible(False)
 
         def on_toggled(checked: bool) -> None:
             tokens = theme_manager().tokens
-            toggle.setIcon(lucide_icon("chevron-down" if checked else "chevron-right", tokens["text_secondary"], 16))
-            body.setVisible(checked)
+            if icon_name:
+                toggle.setIcon(lucide_icon(icon_name, tokens["brand_primary"] if checked else tokens["text_secondary"], 16))
+            else:
+                toggle.setIcon(lucide_icon("chevron-down" if checked else "chevron-right", tokens["text_secondary"], 16))
+            animate_collapsible(body, checked)
             if checked and toggle is self.storage_toggle:
                 self._refresh_storage_summary()
 
@@ -766,8 +820,16 @@ class SpeechSettingsView(QWidget):
 
     def _sync_profile_selection(self) -> None:
         active = self._detect_active_profile()
+        t = theme_manager().tokens
         for key, btn in self.profile_buttons.items():
-            btn.setChecked(key == active)
+            is_active = key == active
+            btn.setChecked(is_active)
+            ico_lbl = btn.findChild(QLabel, "profileCardIcon")
+            icon_name = str(btn.property("profileIconName") or "zap")
+            if ico_lbl is not None:
+                ico_lbl.setPixmap(
+                    lucide_icon(icon_name, t["brand_primary"] if is_active else t["text_secondary"], 16).pixmap(16, 16)
+                )
         self.custom_profile_badge.setVisible(active == "custom")
         if active == "custom":
             self.custom_profile_badge.setText(f"Custom · {_MODEL_LABELS.get(self.model.currentText(), self.model.currentText())}")

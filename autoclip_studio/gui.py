@@ -42,6 +42,7 @@ from .ui.caption_library import CaptionLibrary
 from .ui.clips_view import ExportThumbnailDialog, FramePickerDialog, ThumbnailTaskRunner
 from .ui.clips_workspace import ClipDeleteDialog, ClipDetailPlayerPanel, ClipLibraryPanel
 from .ui.dependency_view import DependencyManagerView
+from .ui.dropdown import configure_rich_combo, set_combo_item_meta
 from .ui.download_view import DownloadView
 from .ui.heatmap_view import AudienceHeatmapWidget
 from .ui.icons import lucide_icon
@@ -448,7 +449,7 @@ class MainWindow(QMainWindow):
         self.max_duration = configure_input(self._spin(15, 180, int(proj_defaults.get("max_duration", 60)), " sec"))
         self.aspect = configure_input(QComboBox(), min_contents_length=8); self.aspect.addItems(["9:16", "1:1", "4:5", "16:9"])
         self.aspect.setCurrentText(str(proj_defaults.get("aspect_ratio", "9:16")))
-        self.resolution = configure_input(QComboBox(), min_contents_length=28)
+        self.resolution = configure_rich_combo(configure_input(QComboBox(), min_contents_length=28))
         self.resolution.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self._populate_resolution_combo(str(proj_defaults.get("resolution", "1080x1920")))
         self.aspect.currentTextChanged.connect(self._aspect_changed)
@@ -467,9 +468,18 @@ class MainWindow(QMainWindow):
         automation = SectionCard("Automation")
         auto_form = configure_form_layout(QFormLayout())
         automation.body_layout().addLayout(auto_form)
-        self.reframe_combo = configure_input(QComboBox())
-        for code, label in REFRAME_MODES:
+        self.reframe_combo = configure_rich_combo(configure_input(QComboBox()))
+        _reframe_descs = {
+            "auto": ("crop", "Single-speaker 9:16 portrait tracking (Recommended)", True),
+            "active_speaker": ("audio-lines", "Focus on the currently speaking host", False),
+            "split_screen": ("grid", "Stacked two-host podcast layout", False),
+            "fit_original": ("monitor", "Keep full original frame without cropping", False),
+            "off": ("square", "Disable smart reframing", False),
+        }
+        for idx_r, (code, label) in enumerate(REFRAME_MODES):
             self.reframe_combo.addItem(label, code)
+            ico, desc, rec = _reframe_descs.get(code, ("crop", "", False))
+            set_combo_item_meta(self.reframe_combo, idx_r, description=desc, recommended=rec, icon_name=ico)
         self.reframe_combo.setToolTip(
             "Auto Smart Reframe keeps single-speaker 9:16 portrait framing by default.\n"
             "Select Podcast Split Screen manually if you want a stacked two-host layout."
@@ -514,10 +524,13 @@ class MainWindow(QMainWindow):
         hl_group = SectionCard("Highlight Detection")
         self._highlight_form = configure_form_layout(QFormLayout())
         hl_group.body_layout().addLayout(self._highlight_form)
-        self.highlight_mode_combo = configure_input(QComboBox())
+        self.highlight_mode_combo = configure_rich_combo(configure_input(QComboBox()))
         self.highlight_mode_combo.addItem("Hybrid (AI + Most Replayed)", "hybrid")
+        set_combo_item_meta(self.highlight_mode_combo, 0, description="Combines AI narrative scoring with YouTube replay peaks", icon_name="scale")
         self.highlight_mode_combo.addItem("AI Analysis", "ai")
+        set_combo_item_meta(self.highlight_mode_combo, 1, description="Uses your configured AI model to find viral moments", recommended=True, icon_name="sparkles")
         self.highlight_mode_combo.addItem("Most Replayed", "most_replayed")
+        set_combo_item_meta(self.highlight_mode_combo, 2, description="Uses YouTube viewer retention heatmap peaks", icon_name="zap")
         saved_hl_mode = str(proj_defaults.get("highlight_mode", "ai"))
         hl_idx = self.highlight_mode_combo.findData(saved_hl_mode)
         self.highlight_mode_combo.setCurrentIndex(hl_idx if hl_idx >= 0 else 1)

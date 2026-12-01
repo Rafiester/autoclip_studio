@@ -271,6 +271,72 @@ def lucide_icon(name: str, color: str = "#F5F5F7", size: int = 16) -> QIcon:
             y2 = 12.0 + math.sin(rad) * 9.0
             painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
         painter.drawEllipse(QPointF(12, 12), 6.5, 6.5)
+    elif name == "zap":
+        p = QPainterPath()
+        p.moveTo(13, 2); p.lineTo(3, 14); p.lineTo(12, 14); p.lineTo(11, 22); p.lineTo(21, 10); p.lineTo(12, 10)
+        p.closeSubpath()
+        painter.drawPath(p)
+    elif name == "scale":
+        painter.drawLine(QPointF(12, 3), QPointF(12, 21))
+        painter.drawLine(QPointF(8, 21), QPointF(16, 21))
+        painter.drawLine(QPointF(5, 7), QPointF(19, 7))
+        for cx in (5, 19):
+            p = QPainterPath()
+            p.moveTo(cx, 7); p.lineTo(cx - 2.5, 14); p.lineTo(cx + 2.5, 14); p.closeSubpath()
+            painter.drawPath(p)
+    elif name == "audio-lines":
+        for x, y1, y2 in ((4, 10, 14), (8, 6, 18), (12, 3, 21), (16, 7, 17), (20, 10, 14)):
+            painter.drawLine(QPointF(x, y1), QPointF(x, y2))
+    elif name == "cpu":
+        painter.drawRoundedRect(QRectF(6, 6, 12, 12), 2, 2)
+        painter.drawRoundedRect(QRectF(9.5, 9.5, 5, 5), 1, 1)
+        for pos in (9, 15):
+            painter.drawLine(QPointF(pos, 2), QPointF(pos, 6))
+            painter.drawLine(QPointF(pos, 18), QPointF(pos, 22))
+            painter.drawLine(QPointF(2, pos), QPointF(6, pos))
+            painter.drawLine(QPointF(18, pos), QPointF(22, pos))
+    elif name == "sliders-horizontal":
+        for y, knob_x in ((6, 14), (12, 8), (18, 16)):
+            painter.drawLine(QPointF(3, y), QPointF(knob_x - 2, y))
+            painter.drawLine(QPointF(knob_x + 2, y), QPointF(21, y))
+            painter.drawLine(QPointF(knob_x, y - 2.2), QPointF(knob_x, y + 2.2))
+    elif name == "hard-drive":
+        painter.drawRoundedRect(QRectF(3, 5, 18, 14), 2.5, 2.5)
+        painter.drawLine(QPointF(3, 13), QPointF(21, 13))
+        painter.drawPoint(QPointF(7, 16))
+        painter.drawPoint(QPointF(10.5, 16))
+    elif name == "smartphone":
+        painter.drawRoundedRect(QRectF(6.5, 2.5, 11, 19), 2, 2)
+        painter.drawPoint(QPointF(12, 18))
+    elif name == "square":
+        painter.drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2)
+    elif name == "database":
+        painter.drawEllipse(QRectF(4, 3.5, 16, 5))
+        p = QPainterPath()
+        p.moveTo(4, 6); p.lineTo(4, 18)
+        p.moveTo(20, 6); p.lineTo(20, 18)
+        painter.drawPath(p)
+        painter.drawArc(QRectF(4, 9.5, 16, 5), 180 * 16, 180 * 16)
+        painter.drawArc(QRectF(4, 15.5, 16, 5), 180 * 16, 180 * 16)
+    elif name == "info":
+        painter.drawEllipse(QPointF(12, 12), 9, 9)
+        painter.drawLine(QPointF(12, 11), QPointF(12, 16))
+        painter.drawPoint(QPointF(12, 8))
+    elif name == "check-circle":
+        painter.drawEllipse(QPointF(12, 12), 9, 9)
+        p = QPainterPath()
+        p.moveTo(8.5, 12.5); p.lineTo(11, 15); p.lineTo(16, 9.5)
+        painter.drawPath(p)
+    elif name == "sparkles":
+        p = QPainterPath()
+        p.moveTo(12, 3); p.lineTo(13.8, 9.2); p.lineTo(20, 11); p.lineTo(13.8, 12.8); p.lineTo(12, 19)
+        p.lineTo(10.2, 12.8); p.lineTo(4, 11); p.lineTo(10.2, 9.2); p.closeSubpath()
+        painter.drawPath(p)
+    elif name == "crop":
+        p = QPainterPath()
+        p.moveTo(6, 2); p.lineTo(6, 16); p.lineTo(20, 16)
+        p.moveTo(2, 6); p.lineTo(16, 6); p.lineTo(16, 20)
+        painter.drawPath(p)
 
     painter.end()
     pixmap.setDevicePixelRatio(dpr)

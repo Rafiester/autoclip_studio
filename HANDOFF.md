@@ -1,11 +1,24 @@
 # AutoClip Studio — Agent Handoff & Progress
 
 **Last Updated:** 2026-12-01  
-**Current Phase:** Smart Transcription Settings Redesign Complete
+**Current Phase:** Global Iconography & Motion Design Polish Complete
 
 ## Execution Status
 
 ### Completed Tasks
+- **Global Iconography & Motion Design Polish:** (Pre-modification checkpoint: `26938d8`)
+  - **Lucide Icon Expansion ([`autoclip_studio/ui/icons.py`](autoclip_studio/ui/icons.py), [`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py)):**
+    - Added crisp 24×24 high-DPI Lucide stroke icons for `zap`, `scale`, `audio-lines`, `cpu`, `sliders-horizontal`, `hard-drive`, `smartphone`, `square`, `database`, `info`, `check-circle`, `sparkles`, and `crop` alongside existing `film`, `monitor`, `download`, `settings`, and `chevron-*` icons, with neutral tones for inactive states and red accent for active/selected states.
+  - **Premium Dropdown Delegate & Popup Motion ([`autoclip_studio/ui/dropdown.py`](autoclip_studio/ui/dropdown.py), [`autoclip_studio/ui/motion.py`](autoclip_studio/ui/motion.py), [`autoclip_studio/ui/style.py`](autoclip_studio/ui/style.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):**
+    - Added `RichComboDelegate` and `set_combo_item_meta()` (leading icons, secondary descriptions, `Recommended` pill, and right-aligned `check-circle` indicator) and applied them to Video Size, Highlight Detection, Smart Reframing, Transcription Engine, Whisper Model, Processing Device, and Compute Precision while preserving all internal `itemData` values.
+    - Attached `attach_dropdown_animation()` inside `configure_input()` for 150 ms `OutCubic` fade + subtle downward slide on popup open without affecting selection, keyboard nav, Escape/outside dismissal, or wheel protection.
+  - **Expandable Section & Modal Animations ([`autoclip_studio/ui/motion.py`](autoclip_studio/ui/motion.py), [`autoclip_studio/ui/queue_workspace.py`](autoclip_studio/ui/queue_workspace.py), [`autoclip_studio/ui/settings_dialog.py`](autoclip_studio/ui/settings_dialog.py)):**
+    - Added `MOTION` tokens (`fast_ms=100`, `standard_ms=150`, `expand_ms=200`, `OutCubic`), `prefers_reduced_motion()` detection, `animate_collapsible()` (interruptible height + opacity transitions for Advanced Settings, Models & Storage, and `CollapsibleLogsPanel`), and `animate_modal_open()` for `SettingsDialog`.
+  - **Permanent UI/UX Guidelines ([`AGENTS.md`](AGENTS.md)):**
+    - Added concise UI/UX design guidelines covering progressive disclosure, Lucide iconography, contextual help, subtle micro-interactions, and single-source-of-truth config.
+  - **Minimal UI Smoke Verification:**
+    - `verify_icons_and_motion.py` (native Windows QPA): **`GLOBAL_ICON_MOTION_VERIFY_OK`** (verified all 18 Lucide icons, `RichComboDelegate` + `_DropdownPopupAnimator`, popup open/close, wheel protection on `resolution`, rapid repeated toggles on `Advanced Settings` and `CollapsibleLogsPanel`, and Dark/Light screenshots). Note: macOS Cocoa animation/reduced-motion behavior was not tested in this Windows environment.
+
 - **Smart Transcription Settings Redesign:** (Pre-modification checkpoint: `db066d8`)
   - **Progressive Disclosure & Hardware-Aware UI ([`autoclip_studio/ui/speech_view.py`](autoclip_studio/ui/speech_view.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
     - Added a compact **Hardware & Engine Status** card reporting actual detected GPU/processor, acceleration (`CUDA` / `MLX` / `CPU`), active engine, and readiness badge without fabricating capabilities.
