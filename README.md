@@ -163,7 +163,8 @@ The default data root is `%LOCALAPPDATA%\AutoClip\AutoClip Studio` on Windows an
 
 | Reference | Contents |
 | --- | --- |
-| [Handoff and verification](HANDOFF.md) | Current implementation, test evidence, benchmarks and limitations |
+| [Handoff and verification](HANDOFF.md) | Current implementation, verification status and open issues |
+| [Historical handoff](docs/archive/HANDOFF_HISTORY.md) | Detailed implementation reports, test results and benchmarks |
 | [Speech-to-text audit](docs/speech-to-text-audit.md) | Transcription backends and technical evaluation |
 | [OpenReel component audit](docs/research/OPENREEL_COMPONENT_AUDIT.md) | Architecture comparison and adaptation decisions |
 | [Optimization report](docs/research/OPENREEL_P0_OPTIMIZATION_REPORT.md) | Windows measurements and rollback instructions |
@@ -200,7 +201,7 @@ The installer build also requires Inno Setup. Use `--iscc` to point to its compi
 .venv/bin/python -m tests.integration_smoke
 ```
 
-The suite covers ranking, job recovery, persistence, captions, output integrity and media playback. The integration smoke test creates its own media and validates a rendered MP4. See the [test evidence](HANDOFF.md#smart-detection) for platform-specific results and sample limitations.
+The suite covers ranking, job recovery, persistence, captions, output integrity and media playback. The integration smoke test creates its own media and validates a rendered MP4. See the [verification status](HANDOFF.md#verification-status) and [historical Smart Detection results](docs/archive/HANDOFF_HISTORY.md#smart-detection).
 
 ## Roadmap
 

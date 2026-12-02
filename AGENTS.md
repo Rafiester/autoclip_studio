@@ -27,7 +27,13 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Develop and validate in native Windows PowerShell or cmd with the existing PySide6 app, project-local Python, and media tools. Keep the source launchers and PyInstaller OneDir workflow working. WSL and Docker are outside the supported workflow.
 - Make incremental changes. Preserve existing user workflows, CPU fallbacks, clip and caption behavior, exported data, settings, SQLite compatibility, Windows Credential Manager integration, and owned-process cleanup unless the task explicitly changes a behavior.
 - For optimization work, present a prioritized plan before editing application source. Use comparable inputs, record cold and warm state, and measure the affected stages. For hardware work, distinguish advertised support from a successful runtime test and check the CPU path.
-- Use `.\.venv\Scripts\python.exe -m pytest` for the unit suite and `.\.venv\Scripts\python.exe -m tests.integration_smoke` for media changes. Check the relevant native window or packaged entry point when changing UI, startup, shutdown, or dependencies.
+
+## Verify in proportion to the change
+
+- Follow explicit task-specific testing instructions. Reuse completed verification when the affected implementation has not changed and the evidence still applies.
+- For small UI or typography fixes, do minimal targeted verification and one representative native visual comparison. Run broader regression or media smoke checks only when the change affects those paths.
+- For new features or significant backend changes, run appropriate unit and regression tests, verify the affected workflow, and run smoke tests where relevant.
+- On Windows, use `.\.venv\Scripts\python.exe -m pytest` for the selected unit tests and `.\.venv\Scripts\python.exe -m tests.integration_smoke` when media smoke testing is relevant. Check the relevant native entry point for startup, shutdown, or dependency changes that affect it.
 
 ## Native application identity
 
@@ -36,6 +42,20 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Acquire the desktop session gate before creating a splash or running setup. The managed GUI adopts the launcher’s ownership. A redundant launch requests activation of the existing session, including when it is busy or minimized. The OS releases ownership after exit or process death.
 - Keep setup validation and media workers separate and owned. Preserve cancellation and settings flush on exit. Keep source edits usable without rebuilding the launcher. When changing startup or identity, exercise the native bundle or executable, activation, shutdown, and splash on the available platforms and document the verification gaps.
 - Keep hardware monitoring lifecycle-aware: cache static hardware capabilities off the UI thread, avoid continuous UI telemetry timers or periodic hardware subprocess polling during idle operation, and scope live thermal/memory checks strictly to active processing sessions.
+
+## Native Typography Policy
+
+- Prioritize crisp, smooth, readable native UI typography with consistent font weights, spacing, and high-DPI behavior.
+- Prefer direct native Qt widget rendering. Avoid unnecessary offscreen rasterization and conflicting rendering overrides.
+- Choose font assets, hinting strategies, and supported font backends based on verified visual quality. Use platform-specific implementations where beneficial and preserve the currently approved macOS typography.
+- Preserve system-wide font smoothing settings.
+- Verify appearance in a representative native comparison, including fractional display scaling where relevant. Automated tests alone cannot establish visual acceptance.
+- Windows typography is **OPEN — Owner visual acceptance pending.** See [the current experimental baseline](HANDOFF.md#windows-typography) for status.
+
+## Windows graphics initialization
+
+- Honor native display scaling through the Qt backing store. Refresh device-dependent image caches on `DevicePixelRatioChange`. The source launcher splash opts into per-monitor v2 on its own WinForms thread and draws its existing logical layout at the window's DPI. Keep application-wide scale and preview graphics backend overrides out of production startup.
+- Keep QWidget text CPU-rasterized and let Windows manage the GPU for the Qt Multimedia preview by default. Verify adapter selection against the process that owns the preview graphics context. A source launch goes through the virtual-environment redirector to the checkout's managed `pythonw.exe`; a OneDir launch hosts the GUI in the packaged executable. Use Windows Graphics settings for an owner-selected per-app override. Keep CUDA, NVENC, and CPU fallback independent of desktop graphics preference.
 
 ## UI/UX design guidelines
 
@@ -47,10 +67,17 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Reuse existing components, delegates (`RichComboDelegate`), and design tokens (`theme.py`).
 - All dropdowns must reuse the shared opaque dropdown design system (`autoclip_studio/ui/dropdown.py`), keeping popup surfaces and viewports fully opaque with theme-aware tokens, native interaction behavior, and optional contextual descriptions only where helpful; never sacrifice readability or stability for animations.
 - Maintain a single source of truth for configuration (`SettingsStore`).
-- Keep ordinary text in native Qt widgets and use the bundled static Poppins TTF weights (`Regular`, `Medium`, `SemiBold`, `Bold` in `autoclip_studio/assets/fonts/poppins/`, registered via `load_bundled_fonts()` after `QApplication` creation and applied globally via `* { font-family: ... }` and `TYPOGRAPHY` tokens in `theme.py`). Keep monospace fonts for logs/telemetry only (`QPlainTextEdit#logView`, transfer metrics). Never use Thin/Light weights, fractional pixel font sizes, opacity-based text dimming, or offscreen `QGraphicsEffect` wrappers on text-bearing containers. Verify text and icons at fractional display scaling.
+- Use semantic typography roles from `theme.py` and reserve monospace for logs and telemetry. Check text and icons at fractional display scaling when affected.
 - Use semantic theme tokens and the shared logical-pixel spacing scale. Align related controls, give content room to wrap, and use a single container per meaningful group.
 - Use purposeful empty states with concise next steps and local artwork or Lucide icons. Preview actual media when available and identify illustrative previews.
-- Check narrow and wide layouts in Light and Dark themes. Preserve approved page structures, native input and keyboard behavior, and stable scrolling. Prefer visual stability and responsiveness when motion competes with either.
+- Check narrow and wide layouts and Light and Dark themes when the change affects them. Preserve approved page structures, native input and keyboard behavior, and stable scrolling. Prefer visual stability and responsiveness when motion competes with either.
+
+## Manage context
+
+- Read active instructions and source files relevant to the task. Use targeted searches and Git diffs to narrow what you load.
+- Consult historical documents selectively and skip unrelated feature history. Reopen completed investigations only when new evidence warrants it.
+- Keep [HANDOFF.md](HANDOFF.md) concise and archive obsolete implementation reports. Distinguish verified facts, assumptions, and unresolved issues.
+- Treat temporary experimental configurations as baselines for evaluation. Adopt permanent rules only when the underlying decision is established.
 
 ## Commit completed changes
 
