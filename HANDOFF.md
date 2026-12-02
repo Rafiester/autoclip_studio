@@ -2,9 +2,20 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Final Source Video & Project Layout Refinement
+**Current Phase:** Global Spinbox, Arrow & Project Component Precision Fix
 
 ## Execution Status
+
+### Global Spinbox, Arrow & Project Component Precision Fix
+
+- **Global Spinbox Geometry & High-Contrast Vector Chevrons ([`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py), `autoclip_studio/assets/icons/spin-*.svg`):**
+  - Replaced `10 px` low-contrast spinbox arrows with dedicated `12 × 12` high-contrast SVG chevrons (`#E2E5EE` Dark / `#344054` Light, `2.4` stroke width, plus disabled variants at numeric bounds) inside a `27 px` right-side column (`top: 1px; right: 1px` / `bottom: 1px; right: 1px`, `17 px` each) so outer `1 px` borders never double.
+  - Applied globally across Project (Custom clip count, Minimum/Maximum duration, Hybrid weighting, SRT offset), Caption Templates (`offset_spin`), Settings (`batch`, `temp_limit`, `temp_resume`), and Publishing Studio (`frequency`).
+  - Centered `Custom` clip count (`QSpinBox#centeredSpin` with `qproperty-alignment: AlignCenter; padding: 0 28px 0 0;`) within its editable region (excluding the arrow column) and matched `36 px` height and `7 px` radius across preset buttons (`3`, `4`, `6`, `10`), `Custom` label (`AlignVCenter`), and numeric inputs.
+- **Compact Output Format Tiles & Simplified Output Preview ([`autoclip_studio/ui/project_workspace.py`](autoclip_studio/ui/project_workspace.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):**
+  - Upgraded the five Output Format controls to compact `64 px` horizontal tiles (2-column responsive grid / 1-column fallback) with proportional `32 × 32` aspect-ratio vector icons centered against the full 2-line text block (`Format name` + `width × height px · ratio`), platform recommendations in tooltips, and right-side selection indicators.
+  - Simplified Output Preview header to a single secondary line (`1080 × 1920 px · 9:16`) and concise `"Composition guide"` footer while preserving exact equal-height outer alignment (`360 px` vs `360 px`).
+- **Verification (macOS Apple Silicon ARM64, PySide6 6.8.3):** `tests/test_project_workspace.py` (**6 passed**); verified `stepUp`/`stepDown`, numeric bounds, equal card heights, and visually inspected Dark & Light native captures. Pre-change tag: `checkpoint/spinbox-precision-before`. Windows runtime verification remains open.
 
 ### Final Source Video & Project Layout Refinement
 

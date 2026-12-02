@@ -273,6 +273,10 @@ def build_theme_stylesheet(resolved: ResolvedTheme = "dark", font_family: str | 
     suffix = "light" if resolved == "light" else "dark"
     chev_down = _icon_url(f"chevron-down-{suffix}.svg")
     chev_up = _icon_url(f"chevron-up-{suffix}.svg")
+    spin_up = _icon_url(f"spin-up-{suffix}.svg")
+    spin_down = _icon_url(f"spin-down-{suffix}.svg")
+    spin_up_dis = _icon_url(f"spin-up-{suffix}-disabled.svg")
+    spin_down_dis = _icon_url(f"spin-down-{suffix}-disabled.svg")
     check_svg = _icon_url("check-white.svg")
     mono_font = '"Menlo", "Consolas", "Courier New"' if sys.platform == "darwin" else '"Consolas", "Menlo", "Courier New"'
 
@@ -724,13 +728,17 @@ QPlainTextEdit#logView {{
 QSpinBox, QDoubleSpinBox {{
     background: {t["bg_elevated"]};
     border: 1px solid {t["border_subtle"]};
-    border-radius: 8px;
-    padding: 0 30px 0 12px;
+    border-radius: 7px;
+    padding: 0 28px 0 10px;
     min-height: 34px;
     max-height: 36px;
     color: {t["text_primary"]};
     selection-background-color: {t["brand_primary"]};
     selection-color: {t["text_on_brand"]};
+}}
+QSpinBox#centeredSpin {{
+    padding: 0 28px 0 0;
+    qproperty-alignment: AlignCenter;
 }}
 QSpinBox:hover, QDoubleSpinBox:hover {{
     border-color: {t["border_strong"]};
@@ -745,20 +753,24 @@ QSpinBox:disabled, QDoubleSpinBox:disabled {{
 QSpinBox::up-button, QDoubleSpinBox::up-button {{
     subcontrol-origin: border;
     subcontrol-position: top right;
-    width: 26px;
+    top: 1px;
+    right: 1px;
+    width: 27px;
     height: 17px;
     border-left: 1px solid {t["border_subtle"]};
     border-bottom: 1px solid {t["border_subtle"]};
-    border-top-right-radius: 7px;
+    border-top-right-radius: 6px;
     background: transparent;
 }}
 QSpinBox::down-button, QDoubleSpinBox::down-button {{
     subcontrol-origin: border;
     subcontrol-position: bottom right;
-    width: 26px;
+    bottom: 1px;
+    right: 1px;
+    width: 27px;
     height: 17px;
     border-left: 1px solid {t["border_subtle"]};
-    border-bottom-right-radius: 7px;
+    border-bottom-right-radius: 6px;
     background: transparent;
 }}
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
@@ -769,15 +781,31 @@ QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
 QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
     background: {t["bg_pressed"]};
 }}
+QSpinBox::up-button:disabled, QDoubleSpinBox::up-button:disabled,
+QSpinBox::down-button:disabled, QDoubleSpinBox::down-button:disabled {{
+    background: transparent;
+}}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    image: url("{chev_up}");
-    width: 10px;
-    height: 10px;
+    image: url("{spin_up}");
+    width: 12px;
+    height: 12px;
+}}
+QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off,
+QDoubleSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:off {{
+    image: url("{spin_up_dis}");
+    width: 12px;
+    height: 12px;
 }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    image: url("{chev_down}");
-    width: 10px;
-    height: 10px;
+    image: url("{spin_down}");
+    width: 12px;
+    height: 12px;
+}}
+QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off,
+QDoubleSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:off {{
+    image: url("{spin_down_dis}");
+    width: 12px;
+    height: 12px;
 }}
 
 QComboBox {{

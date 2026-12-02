@@ -589,25 +589,31 @@ class MainWindow(QMainWindow):
         self.max_duration.valueChanged.connect(self._persist_project_preferences)
         self.resolution.currentIndexChanged.connect(self._persist_project_preferences)
         counts = QHBoxLayout()
+        counts.setContentsMargins(0, 0, 0, 0)
         counts.setSpacing(SPACING["sm"])
+        self.clip_count.setObjectName("centeredSpin")
+        self.clip_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self.clip_count.lineEdit() is not None:
+            self.clip_count.lineEdit().setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.clip_count.setAccessibleName("Custom number of clips")
-        self.clip_count.setFixedWidth(88)
+        self.clip_count.setFixedSize(96, 36)
         preset_group = QButtonGroup(settings_group)
         presets = {}
         for count in (3, 4, 6, 10):
             button = QPushButton(str(count), objectName="sourceTab", checkable=True)
-            button.setStyleSheet("padding: 0; min-width: 38px; max-width: 38px;")
+            button.setStyleSheet("padding: 0; min-width: 38px; max-width: 38px; min-height: 34px; max-height: 36px; border-radius: 7px;")
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             button.setAccessibleName(f"{count} clips")
             button.clicked.connect(lambda _checked=False, value=count: self.clip_count.setValue(value))
             preset_group.addButton(button)
             presets[count] = button
-            counts.addWidget(button)
+            counts.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         counts.addSpacing(SPACING["xs"])
         custom_label = QLabel("Custom", objectName="muted")
+        custom_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         custom_label.setBuddy(self.clip_count)
-        counts.addWidget(custom_label)
-        counts.addWidget(self.clip_count)
+        counts.addWidget(custom_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        counts.addWidget(self.clip_count, 0, Qt.AlignmentFlag.AlignVCenter)
         counts.addStretch()
 
         def sync_count(count: int) -> None:
@@ -641,9 +647,9 @@ class MainWindow(QMainWindow):
         format_fields.setSpacing(SPACING["sm"])
         format_fields.addWidget(QLabel("Output format"))
         choices = [(value, title.split(" (", 1)[0],
-                    f"{value.replace('x', ' × ')} px\n{ratio} · {description}", ratio)
+                    f"{value.replace('x', ' × ')} px · {ratio}\n{description}", ratio)
                    for value, ratio, title, description, _recommended in self._OUTPUT_FORMATS]
-        self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_icon, formats=True)
+        self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_tile_icon, formats=True)
         format_fields.addWidget(self.project_formats)
         settings_layout.addLayout(format_fields)
         settings_layout.addStretch(1)
@@ -651,17 +657,12 @@ class MainWindow(QMainWindow):
         self.project_output_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         preview_layout = self.project_output_panel.body_layout()
         preview_layout.setSpacing(SPACING["sm"])
-        spec_col = QVBoxLayout()
-        spec_col.setContentsMargins(0, 0, 0, 0)
-        spec_col.setSpacing(2)
-        self.project_output_format_name = QLabel(objectName="cardTitle")
         self.project_output_spec = QLabel(objectName="muted")
-        spec_col.addWidget(self.project_output_format_name)
-        spec_col.addWidget(self.project_output_spec)
-        preview_layout.addLayout(spec_col)
+        preview_layout.addWidget(self.project_output_spec)
         self.project_composition = OutputComposition()
         preview_layout.addWidget(self.project_composition, 1)
-        self.project_output_note = self._wrapping_label("", object_name="helperText")
+        self.project_output_note = self._wrapping_label("Composition guide", object_name="helperText")
+        self.project_output_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview_layout.addWidget(self.project_output_note)
         automation = SectionCard("Framing and captions")
         creative_panes = []
@@ -1633,9 +1634,7 @@ class MainWindow(QMainWindow):
         ratio, resolution = self._resolved_output_format()
         format_name = next(title.split(" (", 1)[0] for value, _ratio, title, *_ in self._OUTPUT_FORMATS
                            if value == resolution)
-        if hasattr(self, "project_output_format_name"):
-            self.project_output_format_name.setText(format_name)
-        self.project_output_spec.setText(f"{resolution.replace('x', ' × ')} px  ·  {ratio}")
+        self.project_output_spec.setText(f"{resolution.replace('x', ' × ')} px · {ratio}")
         mode = self.highlight_mode_combo.currentText()
         mode_key = self.highlight_mode_combo.currentData()
         self.project_job_summary.setText(
@@ -1646,11 +1645,7 @@ class MainWindow(QMainWindow):
         if self.import_srt_check.isChecked() and (self._srt_error or self._srt_result is None):
             error = error or "Choose a valid subtitle file or turn off SRT import."
         preview = self.local_preview if self.source_stack.currentIndex() == 1 else self.youtube_preview
-        self.project_output_note.setText(
-            "Framing guide. Add a video to preview its composition." if preview.state == "empty" else
-            "Framing guide. Source thumbnail unavailable." if preview.thumbnail.image.isNull() else
-            "Illustrative preview. Final framing is set during generation."
-        )
+        self.project_output_note.setText("Composition guide")
         self.project_composition.configure(
             preview.thumbnail.image, tuple(map(int, resolution.split("x"))),
             self.template_combo.currentText() if self.captions.isChecked() else "",
@@ -2698,6 +2693,29 @@ class MainWindow(QMainWindow):
             "ai_weight_pct": int(self.hybrid_weight_spin.value()),
             "use_youtube_subtitles": bool(self.use_yt_subtitles_check.isChecked()),
         }, debounced=True)
+
+    @staticmethod
+    def _aspect_ratio_tile_icon(ratio_key: str, color_hex: str) -> QIcon:
+        """Render a crisp, proportional aspect-ratio vector frame inside a shared 32×32 logical box."""
+        from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+        from PySide6.QtCore import QRectF
+        ratio_w, ratio_h = (int(value) for value in ratio_key.split(":"))
+        box = 32.0
+        max_dim = 26.0
+        scale = max_dim / max(ratio_w, ratio_h)
+        w, h = ratio_w * scale, ratio_h * scale
+        icon = QIcon()
+        for dpr in {1.0, 2.0, 3.0, QApplication.primaryScreen().devicePixelRatio()}:
+            pix = QPixmap(int(round(box * dpr)), int(round(box * dpr)))
+            pix.setDevicePixelRatio(dpr)
+            pix.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pix)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(color_hex), 1.6))
+            painter.drawRoundedRect(QRectF((box - w) / 2.0, (box - h) / 2.0, w, h), 2.5, 2.5)
+            painter.end()
+            icon.addPixmap(pix)
+        return icon
 
     @staticmethod
     def _aspect_ratio_icon(ratio_key: str, color_hex: str) -> QIcon:

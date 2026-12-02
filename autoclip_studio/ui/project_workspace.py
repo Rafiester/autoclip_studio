@@ -205,55 +205,92 @@ class ProjectChoices(QWidget):
             button = QPushButton(objectName="projectChoice")
             button.setCheckable(True)
             button.setAccessibleName(title)
-            button.setAccessibleDescription(detail)
-            button.setToolTip(detail)
+            tooltip = detail
+            if formats and "\n" in detail:
+                sub_line, platform_tip = detail.split("\n", 1)
+                tooltip = f"{title} ({sub_line}) — {platform_tip}"
+            else:
+                sub_line = detail
+            button.setAccessibleDescription(tooltip)
+            button.setToolTip(tooltip)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setFixedHeight(96 if formats else 62)
+            button.setFixedHeight(64 if formats else 62)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.group.addButton(button)
             button.clicked.connect(lambda _checked=False, key=value: binding.setCurrentIndex(binding.findData(key)))
-            layout = QVBoxLayout(button)
-            layout.setContentsMargins(SPACING["ms"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
-            layout.setSpacing(3 if formats else SPACING["xs"])
-            top = QHBoxLayout()
-            top.setSpacing(SPACING["sm"])
-            picture = QLabel()
-            picture.setFixedSize(16, 16)
-            picture.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            top.addWidget(picture)
-            top.addWidget(self._label(title, "projectChoiceTitle"), 1)
-            layout.addLayout(top)
-            if formats and "\n" in detail:
-                res_line, plat_line = detail.split("\n", 1)
-                layout.addWidget(self._label(res_line, "projectChoiceResolution"))
-                layout.addWidget(self._label(plat_line, "projectChoiceDetail"))
+            if formats:
+                row = QHBoxLayout(button)
+                row.setContentsMargins(SPACING["ms"], 6, SPACING["ms"], 6)
+                row.setSpacing(SPACING["ms"])
+                picture = QLabel()
+                picture.setFixedSize(32, 32)
+                picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                picture.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                row.addWidget(picture, 0, Qt.AlignmentFlag.AlignVCenter)
+
+                text_col = QVBoxLayout()
+                text_col.setContentsMargins(0, 0, 0, 0)
+                text_col.setSpacing(2)
+                text_col.addStretch(1)
+                text_col.addWidget(self._label(title, "projectChoiceTitle", wrap=False))
+                text_col.addWidget(self._label(sub_line, "projectChoiceDetail", wrap=False))
+                text_col.addStretch(1)
+                row.addLayout(text_col, 1)
+
+                indicator = QLabel()
+                indicator.setFixedSize(14, 14)
+                indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                indicator.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                row.addWidget(indicator, 0, Qt.AlignmentFlag.AlignVCenter)
+                self.cards[value] = (button, picture, icon, indicator)
             else:
+                layout = QVBoxLayout(button)
+                layout.setContentsMargins(SPACING["ms"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
+                layout.setSpacing(SPACING["xs"])
+                top = QHBoxLayout()
+                top.setSpacing(SPACING["sm"])
+                picture = QLabel()
+                picture.setFixedSize(16, 16)
+                picture.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                top.addWidget(picture)
+                top.addWidget(self._label(title, "projectChoiceTitle"), 1)
+                layout.addLayout(top)
                 layout.addWidget(self._label(detail, "projectChoiceDetail"))
-            layout.addStretch()
-            self.cards[value] = (button, picture, icon)
+                layout.addStretch()
+                self.cards[value] = (button, picture, icon, None)
         self._arrange(2)
         binding.currentIndexChanged.connect(self.sync)
         theme_manager().theme_changed.connect(self.apply_theme)
         self.apply_theme()
 
     @staticmethod
-    def _label(text: str, name: str) -> QLabel:
-        label = QLabel(text, objectName=name, wordWrap=True)
+    def _label(text: str, name: str, *, wrap: bool = True) -> QLabel:
+        label = QLabel(text, objectName=name, wordWrap=wrap)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         return label
 
     def sync(self) -> None:
         tokens = theme_manager().tokens
-        for key, (button, pic, icon) in self.cards.items():
+        for key, (button, pic, icon, indicator) in self.cards.items():
             selected = key == self.binding.currentData()
             button.setChecked(selected)
             color = tokens["brand_accent"] if selected else tokens["text_secondary"]
-            pic.setPixmap(self.icon_for(icon, color).pixmap(QSize(16, 16), pic.devicePixelRatioF()))
+            icon_sz = 32 if self.formats else 16
+            pic.setPixmap(self.icon_for(icon, color).pixmap(QSize(icon_sz, icon_sz), pic.devicePixelRatioF()))
+            if indicator is not None:
+                if selected:
+                    indicator.setStyleSheet(
+                        f"background: {tokens['brand_primary']}; border: 2px solid {tokens['brand_accent']}; border-radius: 7px;"
+                    )
+                else:
+                    indicator.setStyleSheet(
+                        f"background: transparent; border: 1.5px solid {tokens['border_strong']}; border-radius: 7px;"
+                    )
 
     def resizeEvent(self, event) -> None:
         width = event.size().width()
-        columns = (5 if width >= 750 else 3 if width >= 470 else 2) if self.formats else 2
+        columns = (2 if width >= 500 else 1) if self.formats else 2
         self._arrange(columns)
         super().resizeEvent(event)
 
@@ -261,7 +298,7 @@ class ProjectChoices(QWidget):
         if columns == self._columns:
             return
         self._columns = columns
-        buttons = [button for button, _, _ in self.cards.values()]
+        buttons = [entry[0] for entry in self.cards.values()]
         for button in buttons:
             self.grid.removeWidget(button)
         for index in range(max(columns, self.grid.columnCount())):
