@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+from threading import Event
 
+import pytest
 from PySide6.QtGui import QFontDatabase, QFontInfo
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from autoclip_studio.paths import ASSETS_DIR
@@ -52,8 +56,9 @@ def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
     ):
         assert (font_dir / filename).is_file(), f"Missing bundled font asset: {filename}"
 
+    expected_family = "Poppins"
     family = load_bundled_fonts()
-    assert family == "Poppins"
+    assert family == expected_family
     styles = set(QFontDatabase.styles(family))
     assert {"Regular", "Medium", "SemiBold", "Bold"}.issubset(styles)
 
@@ -78,24 +83,26 @@ def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
         layout.addWidget(w)
         w.ensurePolished()
 
-    assert QFontInfo(body.font()).family() == "Poppins"
+    assert QFontInfo(body.font()).family() == expected_family
     assert QFontInfo(body.font()).weight() == 400
-    assert QFontInfo(page_title.font()).family() == "Poppins"
+    assert QFontInfo(page_title.font()).family() == expected_family
     assert QFontInfo(page_title.font()).weight() == 600
     assert QFontInfo(page_title.font()).pixelSize() == 26
-    assert QFontInfo(section_heading.font()).family() == "Poppins"
+    assert QFontInfo(section_heading.font()).family() == expected_family
     assert QFontInfo(section_heading.font()).weight() == 600
-    assert QFontInfo(card_title.font()).family() == "Poppins"
+    assert QFontInfo(card_title.font()).family() == expected_family
     assert QFontInfo(card_title.font()).weight() == 600
-    assert QFontInfo(helper.font()).family() == "Poppins"
+    assert QFontInfo(helper.font()).family() == expected_family
     assert QFontInfo(helper.font()).pixelSize() == 12
-    assert QFontInfo(primary_btn.font()).family() == "Poppins"
+    assert QFontInfo(primary_btn.font()).family() == expected_family
     assert QFontInfo(primary_btn.font()).weight() == 600
-    assert QFontInfo(medium_lbl.font()).family() == "Poppins"
+    assert QFontInfo(medium_lbl.font()).family() == expected_family
     assert QFontInfo(medium_lbl.font()).weight() == 500
-    assert QFontInfo(bold_lbl.font()).family() == "Poppins"
+    assert QFontInfo(bold_lbl.font()).family() == expected_family
     assert QFontInfo(bold_lbl.font()).weight() == 700
-    assert QFontInfo(log_view.font()).family() != "Poppins"
+    assert expected_family not in log_view.font().families()
+    if app.platformName() != "offscreen":
+        assert QFontInfo(log_view.font()).family() != expected_family
     app.processEvents()
 
 
@@ -103,15 +110,69 @@ def test_all_pages_render_at_standard_and_minimum_sizes(tmp_path: Path, monkeypa
     monkeypatch.setenv("AUTOCLIP_DATA_DIR", str(tmp_path / "data"))
     app = _app()
     from autoclip_studio.gui import MainWindow
+    from autoclip_studio.ui.sidebar import PRIMARY_NAV_ROUTES
 
     window = MainWindow()
     try:
         for size in ((1280, 820), (760, 560)):
             window.resize(*size)
-            for page_index in range(len(window.NAV_ITEMS)):
-                window.show_page(page_index)
+            for route in PRIMARY_NAV_ROUTES:
+                window.show_page(route.page_index)
                 app.processEvents()
-                assert window.stack.currentIndex() == page_index
-                assert window.nav_buttons[page_index].isChecked()
+                if route.page_index == window.PAGE_PUBLISHING:
+                    assert window.stack.currentWidget() is window.publishing
+                else:
+                    assert window.stack.currentIndex() == route.page_index
+                assert window.sidebar.primary_buttons[route.key].isChecked()
     finally:
         window.close()
+
+
+def test_poppins_roles_survive_theme_switch_and_splash() -> None:
+    from autoclip_studio.ui.splash import StartupSplashScreen
+
+    _app()
+    manager = theme_manager()
+    splash = StartupSplashScreen()
+    label = QLabel("Section", objectName="sectionHeading")
+    try:
+        title_font = QFontInfo(splash.title_label.font())
+        assert (title_font.family(), title_font.weight(), title_font.pixelSize()) == ("Poppins", 700, 24)
+        for appearance in ("light", "dark"):
+            manager.apply(appearance)
+            label.ensurePolished()
+            section_font = QFontInfo(label.font())
+            assert (section_font.family(), section_font.weight()) == ("Poppins", 600)
+    finally:
+        label.close()
+        splash.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows managed GUI shutdown")
+def test_close_waits_for_startup_transcription_probe(tmp_path: Path, monkeypatch) -> None:
+    from autoclip_studio.gui import MainWindow
+    from autoclip_studio.ui import speech_view
+
+    monkeypatch.setenv("AUTOCLIP_DATA_DIR", str(tmp_path))
+    release = Event()
+    hardware = speech_view._default_deferred_hardware_status()
+
+    def probe(_settings):
+        release.wait(5)
+        return hardware
+
+    monkeypatch.setattr(speech_view, "_detect_hardware_status", probe)
+    _app()
+    window = MainWindow()
+    window.show()
+    window.speech_settings.ensure_loaded()
+    try:
+        assert not window.close()
+        assert window.isVisible()
+    finally:
+        release.set()
+        for _ in range(100):
+            if not window.isVisible():
+                break
+            QTest.qWait(10)
+    assert not window.isVisible()

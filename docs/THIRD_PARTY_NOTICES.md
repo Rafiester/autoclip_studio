@@ -12,6 +12,7 @@ AutoClip Studio uses these separately installed open-source packages. Their lice
 - platformdirs — MIT
 - pywin32 — PSF license
 - Deno — MIT, with third-party notices in the bundled license
+- Bundled Poppins UI typography under the SIL Open Font License 1.1 (`autoclip_studio/assets/fonts/poppins/OFL.txt`)
 - Packaged yt-dlp Windows executable and its embedded dependencies — see the [yt-dlp release and license information](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE)
 
 The bundled FFmpeg build retains its license and build information. The [Windows build distributor](https://www.gyan.dev/ffmpeg/builds/) provides build details and source references.

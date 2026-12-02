@@ -12,6 +12,9 @@ using Microsoft.Win32;
 
 internal sealed class SplashController : IDisposable
 {
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
     private readonly EventWaitHandle _readyEvent;
     private readonly string _statusPath;
     private readonly Thread _uiThread;
@@ -25,6 +28,8 @@ internal sealed class SplashController : IDisposable
         _statusPath = statusPath;
         _uiThread = new Thread(() =>
         {
+            // The setup wizard and managed Qt process have separate DPI lifecycles.
+            SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor v2
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (var form = new SplashForm(root, dataRoot, readyEvent, statusPath))
@@ -99,9 +104,19 @@ internal sealed class SplashForm : Form
 {
     private const int SplashWidth = 520;
     private const int SplashHeight = 320;
+    private const int WmDpiChanged = 0x02E0;
 
     [DllImport("Gdi32.dll", EntryPoint = "CreateRoundRectRgn")]
     private static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -122,6 +137,7 @@ internal sealed class SplashForm : Form
     private string _status = "Initializing application…";
     private bool _fadingOut;
     private long _pollCounter;
+    private float _deviceScale = 1f;
 
     public SplashForm(string root, string dataRoot, EventWaitHandle readyEvent, string statusPath)
     {
@@ -135,6 +151,7 @@ internal sealed class SplashForm : Form
         LoadLogo();
 
         FormBorderStyle = FormBorderStyle.None;
+        AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         TopMost = true;
@@ -142,16 +159,46 @@ internal sealed class SplashForm : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         ClientSize = new Size(SplashWidth, SplashHeight);
         BackColor = _isDark ? Color.FromArgb(26, 28, 35) : Color.White;
-        try
-        {
-            IntPtr rgn = CreateRoundRectRgn(0, 0, SplashWidth + 1, SplashHeight + 1, 20, 20);
-            if (rgn != IntPtr.Zero) Region = Region.FromHrgn(rgn);
-        }
-        catch (Exception) { }
-
         _tickTimer = new System.Windows.Forms.Timer { Interval = 16 };
         _tickTimer.Tick += OnTick;
         _tickTimer.Start();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        Rectangle workingArea = Screen.FromHandle(Handle).WorkingArea;
+        ApplyDpi(GetDpiForWindow(Handle));
+        Location = new Point(
+            workingArea.Left + (workingArea.Width - Width) / 2,
+            workingArea.Top + (workingArea.Height - Height) / 2);
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == WmDpiChanged)
+        {
+            var bounds = (NativeRect)Marshal.PtrToStructure(message.LParam, typeof(NativeRect));
+            ApplyDpi((uint)(message.WParam.ToInt64() & 0xffff));
+            Location = new Point(bounds.Left, bounds.Top);
+            return;
+        }
+        base.WndProc(ref message);
+    }
+
+    private void ApplyDpi(uint dpi)
+    {
+        _deviceScale = dpi > 0 ? dpi / 96f : 1f;
+        ClientSize = new Size((int)Math.Round(SplashWidth * _deviceScale),
+                              (int)Math.Round(SplashHeight * _deviceScale));
+        int corner = (int)Math.Round(20 * _deviceScale);
+        IntPtr region = CreateRoundRectRgn(0, 0, ClientSize.Width + 1, ClientSize.Height + 1, corner, corner);
+        if (region != IntPtr.Zero)
+        {
+            try { Region = Region.FromHrgn(region); }
+            finally { DeleteObject(region); }
+        }
+        Invalidate();
     }
 
     private void OnTick(object sender, EventArgs e)
@@ -269,8 +316,9 @@ internal sealed class SplashForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.ScaleTransform(_deviceScale, _deviceScale);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
         Color bg = _isDark ? Color.FromArgb(26, 28, 35) : Color.White;
@@ -288,7 +336,7 @@ internal sealed class SplashForm : Form
         }
 
         // Version pill (top right)
-        using (var verFont = new Font(_fontFamily, 8.5f, FontStyle.Regular))
+        using (var verFont = new Font(_fontFamily, 11, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var verBg = new SolidBrush(elevated))
         using (var verPen = new Pen(border, 1f))
         using (var verBrush = new SolidBrush(textMuted))
@@ -324,12 +372,12 @@ internal sealed class SplashForm : Form
 
         // Brand title & subtitle
         var centerSf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
-        using (var titleFont = new Font(_fontFamily, 18.5f, FontStyle.Bold))
+        using (var titleFont = new Font(_fontFamily, 25, FontStyle.Bold, GraphicsUnit.Pixel))
         using (var titleBrush = new SolidBrush(textPrimary))
         {
             g.DrawString("AutoClip Studio", titleFont, titleBrush, new RectangleF(32f, 128f, SplashWidth - 64f, 36f), centerSf);
         }
-        using (var subFont = new Font(_fontFamily, 10f, FontStyle.Regular))
+        using (var subFont = new Font(_fontFamily, 13, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var mutedBrush = new SolidBrush(textMuted))
         {
             g.DrawString("AI-powered video creation", subFont, mutedBrush, new RectangleF(32f, 166f, SplashWidth - 64f, 24f), centerSf);

@@ -1,9 +1,10 @@
 """Native Project-only layout and selection controls."""
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
@@ -195,6 +196,7 @@ class ProjectChoices(QWidget):
         self.binding = binding
         self.icon_for = icon_for
         self.formats = formats
+        self._choice_height = 64 if formats else 62
         self._columns = 0
         self.cards = {}
         self.group = QButtonGroup(self)
@@ -214,7 +216,7 @@ class ProjectChoices(QWidget):
             button.setAccessibleDescription(tooltip)
             button.setToolTip(tooltip)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setFixedHeight(64 if formats else 62)
+            button.setFixedHeight(self._choice_height)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.group.addButton(button)
             button.clicked.connect(lambda _checked=False, key=value: binding.setCurrentIndex(binding.findData(key)))
@@ -294,6 +296,12 @@ class ProjectChoices(QWidget):
         self._arrange(columns)
         super().resizeEvent(event)
 
+    def event(self, event: QEvent) -> bool:
+        if (sys.platform == "win32" and event.type() == QEvent.Type.DevicePixelRatioChange
+                and getattr(self, "cards", None)):
+            self.sync()
+        return super().event(event)
+
     def _arrange(self, columns: int) -> None:
         if columns == self._columns:
             return
@@ -309,10 +317,13 @@ class ProjectChoices(QWidget):
 
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
+        # Windows Qt applies the shared QPushButton minimum during stylesheet polish.
+        # Keep the approved tile height, including its one-pixel borders.
+        min_height = f"min-height: {self._choice_height - 2}px;" if sys.platform == "win32" else ""
         self.setStyleSheet(f"""
             QPushButton#projectChoice {{
                 background: {t['bg_elevated']}; border: 1px solid {t['border_subtle']};
-                border-radius: {RADIUS['md']}px; padding: 0;
+                border-radius: {RADIUS['md']}px; padding: 0; {min_height}
             }}
             QPushButton#projectChoice:hover {{ background: {t['bg_hover']}; }}
             QPushButton#projectChoice:checked {{

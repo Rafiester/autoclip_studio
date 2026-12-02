@@ -1,9 +1,10 @@
 """Floating SaaS navigation sidebar, nested Settings tree, and Appearance preview cards."""
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -423,6 +424,12 @@ class FloatingSidebar(QFrame):
         for btn in self.primary_buttons.values():
             btn.update()
         self.settings_button.update()
+
+    def event(self, event: QEvent) -> bool:
+        if (sys.platform == "win32" and event.type() == QEvent.Type.DevicePixelRatioChange
+                and hasattr(self, "brand_label")):
+            self._apply_brand_pixmap(self._resolved_theme)
+        return super().event(event)
 
     def _apply_brand_pixmap(self, resolved_theme: str) -> None:
         dpr = max(1.0, self.devicePixelRatioF())

@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QElapsedTimer, QSize, QThread, QTimer, Qt, QUrl
+from PySide6.QtCore import QElapsedTimer, QSize, QThread, QTimer, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
@@ -574,6 +574,8 @@ def _default_deferred_hardware_status() -> dict[str, object]:
 
 
 class SpeechSettingsView(QWidget):
+    probe_finished = Signal()
+
     def __init__(self, settings: SettingsStore, update_project: Callable[[], None],
                  start_task: Callable[[Callable, Callable], bool], *, defer_probes: bool = False) -> None:
         super().__init__()
@@ -916,20 +918,25 @@ class SpeechSettingsView(QWidget):
         thread = FunctionThread(lambda: _detect_hardware_status(current), self, operation="Detect transcription hardware")
         self._probe_thread = thread
 
-        def _done(hw: dict[str, object]) -> None:
-            self._probe_thread = None
-            self._probes_loaded = True
-            self._apply_hardware_status(hw)
-            self._refresh_storage_summary()
-
-        def _failed(_msg: str) -> None:
-            self._probe_thread = None
-            self._probes_loaded = True
-
-        thread.succeeded.connect(_done)
-        thread.failed.connect(_failed)
+        thread.succeeded.connect(self._on_probe_result)
+        thread.finished.connect(self._on_probe_finished)
         thread.finished.connect(thread.deleteLater)
         thread.start()
+
+    @property
+    def probe_running(self) -> bool:
+        return self._probe_thread is not None
+
+    @Slot(object)
+    def _on_probe_result(self, hw: dict[str, object]) -> None:
+        self._apply_hardware_status(hw)
+        self._refresh_storage_summary()
+
+    @Slot()
+    def _on_probe_finished(self) -> None:
+        self._probe_thread = None
+        self._probes_loaded = True
+        self.probe_finished.emit()
 
     def _apply_hardware_status(self, hw: dict[str, object]) -> None:
         self._hw_status = hw

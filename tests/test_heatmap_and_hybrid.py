@@ -201,7 +201,7 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
         assert win.highlight_mode_combo.currentData() == "hybrid"
         assert win.heatmap_widget.isVisible()
         assert win.heatmap_widget.graph.isVisible()
-        assert "Manual: id" in win.yt_subtitles_hint.text()
+        assert "Manual: id" in win.use_yt_subtitles_check.toolTip()
 
         # Missing replay data offers both explicit alternatives for Hybrid.
         meta_no_hm = YouTubeMetadata(

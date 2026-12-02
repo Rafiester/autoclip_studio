@@ -48,7 +48,10 @@ def test_theme_tokens_and_stylesheets_cover_light_and_dark() -> None:
     dark_qss = build_theme_stylesheet("dark")
     light_qss = build_theme_stylesheet("light")
     assert "#101116" in dark_qss and "#F1F3F6" in light_qss
-    assert "chevron-up-dark.svg" in dark_qss and "chevron-up-light.svg" in light_qss
+    for mode, stylesheet in (("dark", dark_qss), ("light", light_qss)):
+        for direction in ("up", "down"):
+            assert f"spin-{direction}-{mode}.svg" in stylesheet
+            assert f"spin-{direction}-{mode}-disabled.svg" in stylesheet
     assert "check-white.svg" in dark_qss and "check-white.svg" in light_qss
 
 

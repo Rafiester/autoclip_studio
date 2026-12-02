@@ -2940,6 +2940,8 @@ class MainWindow(QMainWindow):
         )
         self.speech_settings.manage_cache_btn.clicked.connect(
             lambda: self.settings_dialog.select_category("settings.storage"))
+        if sys.platform == "win32":
+            self.speech_settings.probe_finished.connect(self._finish_close)
         layout.addWidget(self.speech_settings)
         layout.addStretch()
         return outer
@@ -3027,10 +3029,15 @@ class MainWindow(QMainWindow):
         self._finish_close()
 
     def _finish_close(self) -> None:
-        if (self.closing and not self.worker_thread and not self.utility_threads
-                and not self.caption_library.busy and not self.youtube_preview.busy
-                and not self.local_preview.busy and not self.storage_view.thread):
+        if self.closing and not self._background_jobs_active():
             self.close()
+
+    def _background_jobs_active(self) -> bool:
+        return bool(
+            self.worker_thread or self.utility_threads or self.caption_library.busy
+            or self.youtube_preview.busy or self.local_preview.busy or self.storage_view.thread
+            or (sys.platform == "win32" and self.speech_settings.probe_running)
+        )
 
     def save_local_settings(self) -> None:
         self.settings.data["output_dir"] = self.output_input.text().strip()
@@ -3118,8 +3125,7 @@ class MainWindow(QMainWindow):
             self.local_preview.cancel()
             self.pipeline.manager.cancel()
             self.utility_cancel.set()
-        if (self.worker_thread or self.utility_threads or self.caption_library.busy or self.youtube_preview.busy
-                or self.local_preview.busy or self.storage_view.thread):
+        if self._background_jobs_active():
             self.setEnabled(False)
             self.setWindowTitle("AutoClip Studio — Shutting down…")
             event.ignore()
@@ -3136,6 +3142,7 @@ def run(
     on_window_ready: Callable[[MainWindow], None] | None = None,
 ) -> int:
     from .ui.splash import StartupSplashScreen, notify_native_launcher_status, signal_native_launcher_ready
+    from .ui.theme import create_ui_font, load_bundled_fonts
 
     if app is None:
         from .app_identity import configure_qt_identity, set_windows_app_id
@@ -3143,7 +3150,6 @@ def run(
         set_windows_app_id()
         app = QApplication(sys.argv)
         configure_qt_identity(app)
-    from .ui.theme import create_ui_font, load_bundled_fonts
 
     app.setFont(create_ui_font("body", family=load_bundled_fonts()))
     install_global_wheel_protection(app)
