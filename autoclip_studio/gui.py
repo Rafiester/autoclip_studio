@@ -676,12 +676,17 @@ class MainWindow(QMainWindow):
         self.face_tracking.setChecked((self.reframe_combo.currentData() or "auto") != "off")
         self.face_tracking.hide()  # Preserved for API compatibility; synchronized with Smart Reframing selector
         self.reframe_combo.currentIndexChanged.connect(self._on_reframe_mode_changed)
-        self.captions = QCheckBox("Animated word captions"); self.captions.setChecked(bool(proj_defaults.get("captions", True)))
-        self.cache = QCheckBox("Reuse processing cache")
-        self.cache.setChecked(bool(proj_defaults.get("cache_enabled", self.settings.data.get("cache_enabled", True))))
-        self.cache.setAccessibleDescription("Reuse downloaded videos and transcripts for faster processing.")
+        self.captions = QCheckBox("Animated word captions")
+        self.captions.setChecked(bool(proj_defaults.get("captions", True)))
         self.captions.toggled.connect(self._on_project_captions_toggled)
-        self.cache.toggled.connect(self._persist_project_preferences)
+        self._caption_anim_box = QFrame(objectName="captionAnimationRow")
+        self._caption_anim_box.setFixedHeight(36)
+        caption_anim_lay = QHBoxLayout(self._caption_anim_box)
+        caption_anim_lay.setContentsMargins(12, 0, 12, 0)
+        caption_anim_lay.setSpacing(0)
+        caption_anim_lay.addWidget(self.captions)
+        caption_anim_lay.addStretch(1)
+
         self.template_combo = configure_input(QComboBox())
         self.template_combo.addItems(TEMPLATES.keys())
         self.template_combo.setCurrentText(self.default_template())
@@ -689,9 +694,13 @@ class MainWindow(QMainWindow):
         self._project_framing_form.addRow("Smart reframing", self.reframe_combo)
         self._project_framing_form.addRow("Reframing style", self.reframe_style_combo)
         self._project_caption_form.addRow("Caption template", self.template_combo)
-        self._project_caption_form.addRow(self.captions)
-        self._project_caption_form.setRowVisible(self.template_combo, self.captions.isChecked())
-        self._project_framing_form.setRowVisible(self.reframe_style_combo, self.reframe_style_combo.isEnabled())
+        self._project_caption_form.addRow("Caption animation", self._caption_anim_box)
+
+        automation.body_layout().addWidget(QFrame(objectName="divider"))
+        self.caption_status_note = self._wrapping_label("", object_name="helperText")
+        automation.body_layout().addWidget(self.caption_status_note)
+        self._sync_caption_controls_state(self.captions.isChecked())
+
         self.project_settings_pair = ResponsiveProjectPair(settings_group, self.project_output_panel)
         form.addWidget(self.project_settings_pair)
         form.addWidget(automation)
@@ -752,34 +761,6 @@ class MainWindow(QMainWindow):
         self._on_highlight_mode_changed()
         form.addWidget(hl_group)
 
-        advanced = QFrame(objectName="card")
-        advanced_layout = QVBoxLayout(advanced)
-        advanced_layout.setContentsMargins(0, 0, 0, 0)
-        advanced_layout.setSpacing(0)
-        self.project_advanced_toggle = AnimatedChevronToggle("Advanced options")
-        self.project_advanced_toggle.setObjectName("projectAdvancedHeader")
-        self.project_advanced_toggle.setAccessibleName("Advanced project options")
-        self.project_advanced_toggle.setFixedHeight(44)
-        advanced_layout.addWidget(self.project_advanced_toggle)
-        self.project_advanced_body = QWidget(objectName="projectAdvancedBody")
-        self.project_advanced_body.setStyleSheet("QWidget#projectAdvancedBody { background: transparent; }")
-        advanced_body = QVBoxLayout(self.project_advanced_body)
-        advanced_body.setContentsMargins(SPACING["md"], 0, SPACING["md"], SPACING["ms"])
-        advanced_body.setSpacing(SPACING["xs"])
-        advanced_body.addWidget(self.cache)
-        cache_hint = self._wrapping_label("Reuse downloaded videos and transcripts.", object_name="helperText")
-        cache_help = QHBoxLayout()
-        cache_help.setSpacing(0)
-        cache_help.addSpacing(SPACING["xl"])
-        cache_help.addWidget(cache_hint, 1)
-        advanced_body.addLayout(cache_help)
-        advanced_layout.addWidget(self.project_advanced_body)
-        self.project_advanced_body.hide()
-        self.project_advanced_toggle.toggled.connect(
-            lambda expanded: animate_collapsible(self.project_advanced_body, expanded, duration_ms=MOTION.standard_ms)
-        )
-        form.addWidget(advanced)
-
         self.project_config_shortcut = QPushButton("Settings", objectName="projectSettingsShortcut")
         self.project_config_shortcut.setCursor(Qt.CursorShape.PointingHandCursor)
         self.project_config_shortcut.setAccessibleName("Project settings shortcut")
@@ -817,8 +798,11 @@ class MainWindow(QMainWindow):
     def _style_project_actions(self) -> None:
         t = theme_manager().tokens
         self.project_config_shortcut.setIcon(lucide_icon("settings", t["text_secondary"], 16))
-        self.project_advanced_toggle.setIcon(lucide_icon("sliders-horizontal", t["text_secondary"], 16))
-        self.project_advanced_toggle.set_chevron_color(t["text_secondary"])
+        if hasattr(self, "_caption_anim_box"):
+            self._caption_anim_box.setStyleSheet(
+                f"QFrame#captionAnimationRow {{ background: {t['bg_elevated']}; "
+                f"border: 1px solid {t['border_subtle']}; border-radius: 8px; }}"
+            )
 
     def _queue_page(self) -> QWidget:
         outer, page = self._page(
@@ -1136,12 +1120,26 @@ class MainWindow(QMainWindow):
 
     def _storage_page(self) -> QWidget:
         outer, page = self._page("Storage & Cache", "Inspect local usage and manage cached and generated files")
-        self.storage_view = StorageView(StorageService(self.database), self._storage_scan_options,
-                                        self._prepare_storage_cleanup, self.open_output_folder)
+        self.storage_view = StorageView(
+            StorageService(self.database),
+            self._storage_scan_options,
+            self._prepare_storage_cleanup,
+            self.open_output_folder,
+            cache_enabled=self.settings.cache_enabled(),
+        )
+        self.storage_view.cache_reuse_changed.connect(self._on_global_cache_reuse_changed)
         self.storage_view.cleanup_finished.connect(self._storage_cleanup_finished)
         self.storage_view.idle.connect(self._finish_close)
         page.addWidget(self.storage_view)
         return outer
+
+    def _on_global_cache_reuse_changed(self, enabled: bool) -> None:
+        if self._hydrating_ui:
+            return
+        self.settings.set_cache_enabled(enabled, debounced=False)
+        if hasattr(self, "general_cache_check"):
+            with QSignalBlocker(self.general_cache_check):
+                self.general_cache_check.setChecked(bool(enabled))
 
     def _storage_scan_options(self) -> dict:
         playing_path = (self.player.source().toLocalFile()
@@ -1641,7 +1639,7 @@ class MainWindow(QMainWindow):
             caption_y_ratio=caption_y_ratio, caption_avoid_faces=caption_avoid_faces,
             provider=provider_name, model=resolved_cfg.get("model", ""),
             multimodal=multimodal_enabled,
-            cache_enabled=self.cache.isChecked(), whisper_model=whisper_model,
+            cache_enabled=self.settings.cache_enabled(), whisper_model=whisper_model,
             whisper_device=whisper_device, language=self.settings.speech().language or None,
             output_dir=self.settings.data.get("output_dir", ""),
             project_name=auto_project_name,
@@ -2495,13 +2493,31 @@ class MainWindow(QMainWindow):
         mode = str(self.reframe_combo.currentData() or "auto")
         self.face_tracking.setChecked(mode != "off")
         if hasattr(self, "reframe_style_combo"):
-            visible = mode not in ("off", "fit_original")
-            self.reframe_style_combo.setEnabled(visible)
-            self._project_framing_form.setRowVisible(self.reframe_style_combo, visible)
+            enabled = mode not in ("off", "fit_original")
+            self.reframe_style_combo.setEnabled(enabled)
+            self.reframe_style_combo.setToolTip(
+                "Natural: balanced editorial switching · Stable: longer holds, fewer cuts · Dynamic: faster turns"
+                if enabled
+                else "Reframing style applies when Smart Reframing is active."
+            )
         self._persist_project_preferences()
 
+    def _sync_caption_controls_state(self, enabled: bool) -> None:
+        self.template_combo.setEnabled(enabled)
+        self.template_combo.setToolTip(
+            "Select the burned-in caption template for generated clips."
+            if enabled
+            else "Enable Animated word captions to apply this template on export. Your selected template is preserved."
+        )
+        if hasattr(self, "caption_status_note"):
+            self.caption_status_note.setText(
+                "Word-level animated captions enabled."
+                if enabled
+                else "Captions disabled for export. Selected template is preserved."
+            )
+
     def _on_project_captions_toggled(self, enabled: bool) -> None:
-        self._project_caption_form.setRowVisible(self.template_combo, enabled)
+        self._sync_caption_controls_state(enabled)
         self._persist_project_preferences()
 
     def _on_project_template_changed(self, name: str) -> None:
@@ -2547,7 +2563,6 @@ class MainWindow(QMainWindow):
             "reframe_mode": str(self.reframe_combo.currentData() or "auto"),
             "reframe_style": str(self.reframe_style_combo.currentData() or "natural") if hasattr(self, "reframe_style_combo") else "natural",
             "captions": bool(self.captions.isChecked()),
-            "cache_enabled": bool(self.cache.isChecked()),
             "highlight_mode": str(self.highlight_mode_combo.currentData() or "smart"),
             "ai_weight_pct": int(self.hybrid_weight_spin.value()),
             "use_youtube_subtitles": bool(self.use_yt_subtitles_check.isChecked()),
@@ -2880,11 +2895,9 @@ class MainWindow(QMainWindow):
         self.settings.data["hardware_encoding"] = self.hardware_check.isChecked()
         if hasattr(self, "general_cache_check"):
             cache_on = self.general_cache_check.isChecked()
-            self.settings.data["cache_enabled"] = cache_on
-            self.settings.update_project_defaults({"cache_enabled": cache_on}, debounced=False)
-            if hasattr(self, "cache_check"):
-                with QSignalBlocker(self.cache_check):
-                    self.cache_check.setChecked(cache_on)
+            self.settings.set_cache_enabled(cache_on, debounced=False)
+            if hasattr(self, "storage_view"):
+                self.storage_view.set_cache_reuse(cache_on)
         self.settings.save()
         if hasattr(self, "general_status"):
             self.general_status.setText("General settings saved.")
@@ -2909,7 +2922,9 @@ class MainWindow(QMainWindow):
             self.speech_settings.reload_settings()
             self._sync_speech_defaults()
             if hasattr(self, "general_cache_check"):
-                self.general_cache_check.setChecked(bool(self.settings.data.get("cache_enabled", True)))
+                self.general_cache_check.setChecked(self.settings.cache_enabled())
+            if hasattr(self, "storage_view"):
+                self.storage_view.set_cache_reuse(self.settings.cache_enabled())
             if hasattr(self, "sidebar"):
                 self.sidebar.set_collapsed(False, emit_signal=False)
                 self.sidebar.set_settings_expanded(False, emit_signal=False)

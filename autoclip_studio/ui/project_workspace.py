@@ -172,11 +172,11 @@ class ProjectChoices(QWidget):
 
 
 class OutputComposition(QWidget):
-    """A still illustration driven by already-loaded source artwork and project controls."""
+    """A clean, proportional still preview driven by loaded source artwork and project controls."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedHeight(224)
+        self.setFixedHeight(236)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAccessibleName("Illustrative output preview")
         self.image = QImage()
@@ -187,7 +187,7 @@ class OutputComposition(QWidget):
         theme_manager().theme_changed.connect(self.update)
 
     def sizeHint(self) -> QSize:
-        return QSize(310, 224)
+        return QSize(310, 236)
 
     def configure(self, image: QImage, resolution: tuple[int, int], template: str,
                   reframe: str, caption_position: float) -> None:
@@ -198,70 +198,100 @@ class OutputComposition(QWidget):
         self.caption_position = caption_position
         self.update()
 
+    def frame_rect_for(self, bounds: QRectF) -> QRectF:
+        """Return the centered proportional output frame inside bounds with comfortable padding."""
+        w, h = self.resolution
+        if w <= 0 or h <= 0:
+            return QRectF()
+        pad_x = 16.0
+        pad_y = 12.0
+        avail_w = max(0.0, bounds.width() - pad_x * 2)
+        avail_h = max(0.0, bounds.height() - pad_y * 2)
+        scale = min(avail_w / w, avail_h / h)
+        if scale <= 0:
+            return QRectF()
+        frame = QRectF(0.0, 0.0, w * scale, h * scale)
+        frame.moveCenter(bounds.center())
+        return frame
+
     def paintEvent(self, _event) -> None:
         t = theme_manager().tokens
         painter = QPainter(self)
-        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        stage = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+            | QPainter.RenderHint.TextAntialiasing
+        )
+        viewport = QRectF(self.rect())
+        # Single clean neutral preview surface (no nested outer box border)
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(t["bg_elevated"]))
-        painter.setPen(QColor(t["border_subtle"]))
-        painter.drawRoundedRect(stage, 8, 8)
-        w, h = self.resolution
-        scale = min((stage.width() - 28) / w, (stage.height() - 24) / h)
-        if scale <= 0:
+        painter.drawRoundedRect(viewport, 10, 10)
+
+        frame = self.frame_rect_for(viewport)
+        if frame.isEmpty():
             return
-        frame = QRectF(0, 0, w * scale, h * scale)
-        frame.moveCenter(stage.center())
+
         painter.save()
         clip = QPainterPath()
-        clip.addRoundedRect(frame, 5, 5)
+        clip.addRoundedRect(frame, 6, 6)
         painter.setClipPath(clip)
         painter.fillRect(frame, QColor(t["bg_surface"]))
+
         if not self.image.isNull():
             iw, ih = self.image.width(), self.image.height()
-            fit = self.reframe == "fit_original"
-            factor = min(frame.width() / iw, frame.height() / ih) if fit else max(frame.width() / iw, frame.height() / ih)
-            target = QRectF(0, 0, iw * factor, ih * factor)
-            target.moveCenter(frame.center())
-            painter.drawImage(target, self.image)
-        else:
-            self._paint_guides(painter, frame, QColor(t["bg_alt_row"]), QColor(t["border_strong"]))
+            if iw > 0 and ih > 0:
+                fit = self.reframe == "fit_original"
+                factor = min(frame.width() / iw, frame.height() / ih) if fit else max(frame.width() / iw, frame.height() / ih)
+                target = QRectF(0.0, 0.0, iw * factor, ih * factor)
+                target.moveCenter(frame.center())
+                painter.drawImage(target, self.image)
+
         if self.reframe == "split_screen":
-            painter.setPen(QPen(QColor(t["brand_accent"]), 1, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(t["brand_accent"]), 1.0, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(frame.left(), frame.center().y()), QPointF(frame.right(), frame.center().y()))
+
         template = TEMPLATES.get(self.template)
         if template:
             font = painter.font()
             font.setFamily(template_font(template))
             font.setBold(template.bold or template.uppercase)
-            font.setPixelSize(max(8, min(28, round(template.size * frame.height() / 1000))))
+            # Scale proportionally from output frame while keeping readable bounds across all 5 ratios
+            ref_dim = min(frame.width() * 1.45, frame.height())
+            px_size = max(10, min(26, round(template.size * ref_dim / 1000.0)))
+            font.setPixelSize(px_size)
             sample = template.sample.upper() if template.uppercase else template.sample
             shape = QPainterPath()
             shape.addText(0, 0, font, sample)
             bounds = shape.boundingRect()
-            shrink = min(1.0, (frame.width() - 10) / max(1.0, bounds.width()))
+            # Keep comfortable horizontal & vertical safe margins inside the actual output frame
+            safe_w = max(12.0, frame.width() * 0.84)
+            shrink = min(1.0, safe_w / max(1.0, bounds.width()))
+            scaled_h = bounds.height() * shrink
+            margin_y = max(8.0, frame.height() * 0.08)
+            raw_y = frame.top() + frame.height() * self.caption_position
+            clamped_y = max(
+                frame.top() + margin_y + scaled_h / 2.0,
+                min(frame.bottom() - margin_y - scaled_h / 2.0, raw_y),
+            )
             painter.save()
-            painter.translate(frame.center().x(), frame.top() + frame.height() * self.caption_position)
+            painter.translate(frame.center().x(), clamped_y)
             painter.scale(shrink, shrink)
             painter.translate(-bounds.center())
-            outline = QPen(QColor("#17171B"), max(1.0, template.outline * .31), Qt.PenStyle.SolidLine,
-                           Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            outline = QPen(
+                QColor("#17171B"),
+                max(1.0, template.outline * 0.28),
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
             painter.strokePath(shape, outline)
             fill = template.accent if template.effect in {"glow", "emphasis", "karaoke"} else template.primary
             painter.fillPath(shape, QColor(fill))
             painter.restore()
         painter.restore()
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QColor(t["border_subtle"]))
-        painter.drawRoundedRect(frame, 5, 5)
 
-    @staticmethod
-    def _paint_guides(painter: QPainter, frame: QRectF, surface: QColor, line: QColor) -> None:
-        painter.fillRect(frame, surface)
-        guides = frame.adjusted(frame.width() * .09, frame.height() * .08,
-                                -frame.width() * .09, -frame.height() * .08)
+        # Subtle single boundary distinguishing the actual output frame
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(line, 1, Qt.PenStyle.DotLine))
-        painter.drawRect(guides)
-        painter.drawLine(QPointF(guides.center().x(), guides.top()), QPointF(guides.center().x(), guides.bottom()))
-        painter.drawLine(QPointF(guides.left(), guides.center().y()), QPointF(guides.right(), guides.center().y()))
+        painter.setPen(QPen(QColor(t["border_strong"]), 1.0))
+        painter.drawRoundedRect(frame.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)

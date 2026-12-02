@@ -56,8 +56,17 @@ def _count(value: int, noun: str) -> str:
 class StorageView(QWidget):
     cleanup_finished = Signal(object)
     idle = Signal()
+    cache_reuse_changed = Signal(bool)
 
-    def __init__(self, service, options, prepare_cleanup, open_output) -> None:
+    def __init__(
+        self,
+        service,
+        options,
+        prepare_cleanup,
+        open_output,
+        *,
+        cache_enabled: bool = True,
+    ) -> None:
         super().__init__()
         self.service = service
         self.options = options
@@ -98,6 +107,28 @@ class StorageView(QWidget):
 
         cache = SectionCard("Cache management")
         cache_body = cache.body_layout()
+
+        # Compact global cache reuse preference row
+        pref_row = QFrame(objectName="cacheItemRow")
+        pref_lay = QVBoxLayout(pref_row)
+        pref_lay.setContentsMargins(14, 12, 14, 12)
+        pref_lay.setSpacing(3)
+        self.reuse_cache_check = QCheckBox("Reuse processing cache")
+        self.reuse_cache_check.setStyleSheet("font-weight: 500;")
+        self.reuse_cache_check.setChecked(bool(cache_enabled))
+        self.reuse_cache_check.setAccessibleDescription(
+            "Reuse downloaded videos and transcripts to speed up future projects."
+        )
+        self.reuse_cache_check.toggled.connect(self.cache_reuse_changed.emit)
+        pref_desc = _text(
+            "Reuse downloaded videos and transcripts to speed up future projects.",
+            "helperText",
+        )
+        pref_desc.setContentsMargins(24, 0, 0, 0)
+        pref_lay.addWidget(self.reuse_cache_check)
+        pref_lay.addWidget(pref_desc)
+        cache_body.addWidget(pref_row)
+
         cache_list = QVBoxLayout()
         cache_list.setContentsMargins(0, 0, 0, 0)
         cache_list.setSpacing(SPACING["sm"])
@@ -183,6 +214,11 @@ class StorageView(QWidget):
         self.result = self.cache_result
         root.addStretch()
         self._sync_actions()
+
+    def set_cache_reuse(self, enabled: bool) -> None:
+        self.reuse_cache_check.blockSignals(True)
+        self.reuse_cache_check.setChecked(bool(enabled))
+        self.reuse_cache_check.blockSignals(False)
 
     def _select(self, checked: bool) -> None:
         for check, _ in self.checks.values():

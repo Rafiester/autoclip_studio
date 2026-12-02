@@ -65,9 +65,12 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
             assert len({button.height() for button in cards}) == 1
             assert max(button.width() for button in cards) - min(button.width() for button in cards) <= 1
 
-        window.project_advanced_toggle.click()
-        assert window.project_advanced_body.isVisible()
-        window.cache.setChecked(False)
+        # Advanced Options must be completely removed from Project; cache preference lives in Storage & Cache
+        assert not hasattr(window, "project_advanced_toggle")
+        assert window.storage_view.reuse_cache_check.isChecked()
+        window.storage_view.reuse_cache_check.setChecked(False)
+        assert not window.settings.cache_enabled()
+
         window.project_modes.cards["hybrid"][0].click()
         assert window.hybrid_weight_spin.isVisible()
         window.hybrid_weight_spin.setValue(73)
@@ -81,17 +84,33 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
         composition_height = window.project_composition.height()
         for resolution, (button, *_) in window.project_formats.cards.items():
             button.click()
-            assert window.project_composition.resolution == tuple(map(int, resolution.split("x")))
+            expected_res = tuple(map(int, resolution.split("x")))
+            assert window.project_composition.resolution == expected_res
             assert window.project_composition.height() == composition_height
+            frame = window.project_composition.frame_rect_for(window.project_composition.rect().toRectF())
+            assert abs((frame.width() / frame.height()) - (expected_res[0] / expected_res[1])) < 0.02
         window.project_formats.cards["1080x1350"][0].click()
+
+        # Framing & Captions controls remain visible in place (disabled when inactive) with stable geometry
         window.reframe_combo.setCurrentIndex(window.reframe_combo.findData("off"))
-        assert not window.reframe_style_combo.isVisible()
+        assert window.reframe_style_combo.isVisible() and not window.reframe_style_combo.isEnabled()
         window.reframe_combo.setCurrentIndex(window.reframe_combo.findData("auto"))
+        assert window.reframe_style_combo.isEnabled()
         window.reframe_style_combo.setCurrentIndex(window.reframe_style_combo.findData("stable"))
-        window.captions.setChecked(False)
-        assert not window.template_combo.isVisible() and not window.project_composition.template
-        window.captions.setChecked(True)
+
         window.template_combo.setCurrentText("Clean")
+        checkbox_y_before = window.captions.mapTo(window.project_creative_pair, QPoint()).y()
+        pair_h_before = window.project_creative_pair.height()
+        window.captions.setChecked(False)
+        app.processEvents()
+        assert window.template_combo.isVisible() and not window.template_combo.isEnabled()
+        assert window.template_combo.currentText() == "Clean"
+        assert not window.project_composition.template
+        assert window.captions.mapTo(window.project_creative_pair, QPoint()).y() == checkbox_y_before
+        assert window.project_creative_pair.height() == pair_h_before
+        window.captions.setChecked(True)
+        app.processEvents()
+        assert window.template_combo.isEnabled() and window.template_combo.currentText() == "Clean"
         assert window.project_composition.template == "Clean"
         assert (window.clip_count.minimum(), window.clip_count.maximum()) == (1, 10)
         window.clip_count.setValue(7)

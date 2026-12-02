@@ -2,9 +2,16 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Phase 2 — Facebook Publishing Engine Implementation
+**Current Phase:** Project Output Preview, Caption Layout & Advanced Options Cleanup
 
 ## Execution Status
+
+### Project Output Preview, Caption Layout & Advanced Options Cleanup
+
+- **Output Preview ([`autoclip_studio/ui/project_workspace.py`](autoclip_studio/ui/project_workspace.py)):** Simplified `OutputComposition` to one clean neutral preview surface with a single subtle output frame boundary, removed distracting dashed crosshairs in the empty state, kept proportional scaling across all 5 output formats (`1080×1920`, `720×1280`, `1080×1350`, `1080×1080`, `1920×1080`) with stable `236 px` height, and clamped caption previews within safe horizontal/vertical margins inside the actual output frame.
+- **Framing and Captions ([`autoclip_studio/gui.py`](autoclip_studio/gui.py)):** Stabilized the two-column layout (`Smart reframing` + `Reframing style` on left; `Caption template` + `Caption animation` inside a `36 px` row on right) with a divider and concise status note. Toggling `Animated word captions` disables `Caption template` in place without hiding controls, shifting checkbox position, resizing the card, or losing the selected template.
+- **Cache Preference Relocation & Footer Spacing ([`autoclip_studio/config.py`](autoclip_studio/config.py), [`autoclip_studio/ui/storage_view.py`](autoclip_studio/ui/storage_view.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):** Removed the single-option `Advanced options` accordion from Project, relocated `Reuse processing cache` into `Settings → Storage & Cache` backed by `SettingsStore.cache_enabled()` / `set_cache_enabled()`, preserved existing user preferences and immutable queued-job snapshots, and verified `24 px` scroll bottom padding and `20 px` footer separation below Highlight Detection.
+- **Verification (macOS Apple Silicon ARM64, PySide6 6.8.3):** `tests/test_project_workspace.py` (6 passed), `tests/test_persistent_settings.py` (7 passed), `tests/test_storage.py` (7 passed) → **20 passed**; visually verified Dark & Light native captures of Output Preview, Framing & Captions (checked/unchecked), Highlight Detection + sticky footer, and Storage & Cache. Pre-change tag: `checkpoint/project-cleanup-before`. Windows runtime verification remains open.
 
 ### Phase 2: Facebook Publishing Engine Implementation
 

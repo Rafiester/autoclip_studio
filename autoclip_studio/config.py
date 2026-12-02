@@ -428,6 +428,27 @@ class SettingsStore:
             "api_key": self.api_key(selected),
         }
 
+    def cache_enabled(self) -> bool:
+        """Single source of truth for the global cache reuse preference (preserving existing saved values)."""
+        with self._lock:
+            proj = self.data.get("project")
+            if isinstance(proj, dict) and "cache_enabled" in proj:
+                return bool(proj["cache_enabled"])
+            return bool(self.data.get("cache_enabled", True))
+
+    def set_cache_enabled(self, enabled: bool, *, debounced: bool = False) -> None:
+        """Update the global cache reuse preference cleanly across canonical and legacy project keys."""
+        val = bool(enabled)
+        with self._lock:
+            self.data["cache_enabled"] = val
+            current = _merge_dict(DEFAULTS["project"], self.data.get("project"))
+            current["cache_enabled"] = val
+            self.data["project"] = current
+        if debounced:
+            self.save_debounced()
+        else:
+            self.save()
+
     def project_defaults(self) -> dict[str, Any]:
         with self._lock:
             return _merge_dict(DEFAULTS["project"], self.data.get("project"))
