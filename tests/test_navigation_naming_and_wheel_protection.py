@@ -79,10 +79,10 @@ def test_navigation_simplification_landing_and_legacy_redirects(tmp_path: Path, 
         # Launches directly onto Project (Dashboard removed, New Project renamed to Project)
         assert win.stack.currentIndex() == win.PAGE_PROJECT == 0
         assert [r.label for r in PRIMARY_NAV_ROUTES] == [
-            "Project", "Processing Queue", "Generated Clips", "Caption Templates",
+            "Project", "Processing Queue", "Generated Clips", "Publishing Studio", "Caption Templates",
         ]
         assert [r.label for r in SETTINGS_CHILD_ROUTES] == [
-            "General", "Appearance", "AI Providers", "Transcription", "Performance", "Dependencies",
+            "General", "Appearance", "AI Providers", "Transcription", "Performance", "Storage & Cache", "Dependencies",
         ]
         assert win.NAV_ITEMS[0] == "Project"
         assert "Dashboard" not in win.NAV_ITEMS

@@ -2,9 +2,15 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Global Typography & Native Font Rendering Fix
+**Current Phase:** Publishing Studio Phase 1
 
 ## Execution Status
+
+### Publishing Studio Phase 1
+
+- Publishing Studio is in the sidebar after Generated Clips. The Facebook workspace provides Create, Schedule and Manage Content, with individual and bulk clip handoff, independent caption edits, a shared native player, local drafts and schedules, and labelled demonstration account and job states.
+- The mock service uses stable library references and stores only local publishing configuration. The source entry point was exercised on native macOS with test clips, including shared player navigation and persisted schedule review. Windows native verification remains open.
+- See [Publishing Studio handoff](docs/PUBLISHING_STUDIO_HANDOFF.md) for source paths, service and UI contracts, verification and the Phase 2 storage and queue integration. Live account and publishing work requires owner review and approval.
 
 ### Global Typography & Native Font Rendering Fix
 

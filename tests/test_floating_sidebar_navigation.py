@@ -34,10 +34,10 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
 
         # 1. Exact primary & Settings child hierarchy, clean footer, zero sidebar theme bar or tagline
         assert [r.label for r in PRIMARY_NAV_ROUTES] == [
-            "Project", "Processing Queue", "Generated Clips", "Caption Templates",
+            "Project", "Processing Queue", "Generated Clips", "Publishing Studio", "Caption Templates",
         ]
         assert [r.label for r in SETTINGS_CHILD_ROUTES] == [
-            "General", "Appearance", "AI Providers", "Transcription", "Performance", "Dependencies",
+            "General", "Appearance", "AI Providers", "Transcription", "Performance", "Storage & Cache", "Dependencies",
         ]
         # Application launches directly into Project (no Dashboard route)
         assert win1.stack.currentIndex() == win1.PAGE_PROJECT
@@ -88,7 +88,7 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
         assert win1.settings_dialog.active_category == "settings.general"
         assert list(win1.settings_dialog._buttons_by_key.keys()) == [
             "settings.general", "settings.appearance", "settings.ai_providers",
-            "settings.transcription", "settings.performance", "settings.dependencies",
+            "settings.transcription", "settings.performance", "settings.storage", "settings.dependencies",
         ]
 
         # 4. Legacy route redirects select exact modal categories without altering workspace stack

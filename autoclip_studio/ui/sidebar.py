@@ -29,6 +29,7 @@ PRIMARY_NAV_ROUTES: tuple[NavRouteSpec, ...] = (
     NavRouteSpec("project", "Project", "square-plus", 0),
     NavRouteSpec("queue", "Processing Queue", "list-video", 1),
     NavRouteSpec("clips", "Generated Clips", "clapperboard", 2),
+    NavRouteSpec("publishing", "Publishing Studio", "send", 11),
     NavRouteSpec("templates", "Caption Templates", "captions", 3),
 )
 
@@ -56,6 +57,7 @@ LEGACY_ROUTE_ALIASES: dict[str, str] = {
     "project": "project",
     "processing queue": "queue",
     "generated clips": "clips",
+    "publishing studio": "publishing",
     "caption templates": "templates",
     "settings": "settings.general",
     "general": "settings.general",

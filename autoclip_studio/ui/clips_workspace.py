@@ -148,6 +148,7 @@ class ClipLibraryCard(QFrame):
     open_file_requested = Signal(str)
     open_folder_requested = Signal(str)
     delete_requested = Signal(str)
+    publish_requested = Signal(str)
 
     def __init__(
         self,
@@ -206,6 +207,10 @@ class ClipLibraryCard(QFrame):
         self.action_card_folder = self.card_menu.addAction(
             lucide_icon("folder-open", fg, 14), "Open Folder",
             lambda: self.open_folder_requested.emit(self.clip_id),
+        )
+        self.card_menu.addAction(
+            lucide_icon("send", fg, 14), "Publish…",
+            lambda: self.publish_requested.emit(self.clip_id),
         )
         self.card_menu.addSeparator()
         self.action_card_delete = self.card_menu.addAction(
@@ -460,6 +465,7 @@ class ClipLibraryPanel(QWidget):
     open_clip_requested = Signal(dict)
     open_clip_folder_requested = Signal(dict)
     delete_clips_requested = Signal(list)
+    publish_clips_requested = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -603,6 +609,9 @@ class ClipLibraryPanel(QWidget):
 
         sel_bot.addWidget(self.select_all_btn)
         sel_bot.addStretch()
+        self.publish_selected_btn = QPushButton("Publish Selected")
+        self.publish_selected_btn.clicked.connect(self._emit_bulk_publish)
+        sel_bot.addWidget(self.publish_selected_btn)
         sel_bot.addWidget(self.bulk_more_btn)
         sel_outer.addLayout(sel_bot)
 
@@ -644,6 +653,7 @@ class ClipLibraryPanel(QWidget):
         self.select_clips_btn.setIcon(lucide_icon("check", fg, 14))
         self.export_all_btn.setIcon(lucide_icon("download", fg, 15))
         self.bulk_more_btn.setIcon(lucide_icon("more-horizontal", fg, 15))
+        self.publish_selected_btn.setIcon(lucide_icon("send", fg, 14))
         self.action_select_missing.setIcon(lucide_icon("alert-circle", fg, 14))
         self.action_select_entire.setIcon(lucide_icon("check", fg, 14))
         self.action_bulk_delete.setIcon(lucide_icon("trash-2", danger, 14))
@@ -821,6 +831,7 @@ class ClipLibraryPanel(QWidget):
             card.open_file_requested.connect(self._on_card_open_file)
             card.open_folder_requested.connect(self._on_card_open_folder)
             card.delete_requested.connect(self._on_card_delete)
+            card.publish_requested.connect(self._on_card_publish)
 
         if self._view_mode == "grid":
             grid_host = QWidget()
@@ -909,6 +920,14 @@ class ClipLibraryPanel(QWidget):
         if clip:
             self.delete_clips_requested.emit([clip])
 
+    def _on_card_publish(self, clip_id: str) -> None:
+        if clip := self._clip_by_id(clip_id):
+            self.publish_clips_requested.emit([clip])
+
+    def _emit_bulk_publish(self) -> None:
+        if selected := self.checked_clips():
+            self.publish_clips_requested.emit(selected)
+
     def _emit_bulk_delete(self) -> None:
         selected = self.checked_clips()
         if selected:
@@ -937,6 +956,7 @@ class ClipLibraryPanel(QWidget):
         self.action_select_missing.setEnabled(missing_visible > 0)
         self.action_select_entire.setVisible(filtered_active)
         self.action_select_entire.setText(f"Select All in Library ({all_count})")
+        self.publish_selected_btn.setEnabled(checked_count > 0)
         self.action_bulk_delete.setEnabled(checked_count > 0)
         self.action_bulk_clear.setEnabled(checked_count > 0)
 
@@ -1204,6 +1224,7 @@ class ClipDetailPlayerPanel(QFrame):
     export_thumb_requested = Signal()
     rename_clip_requested = Signal()
     delete_clip_requested = Signal()
+    publish_clip_requested = Signal()
     prev_clip_requested = Signal()
     next_clip_requested = Signal()
     audio_settings_changed = Signal(int, bool)  # volume_pct (0-100), muted
@@ -1413,11 +1434,11 @@ class ClipDetailPlayerPanel(QFrame):
         root.addWidget(self.detail_scroll, 2)
 
         # 7. Separated sticky footer quick actions
-        divider = QFrame(objectName="divider")
-        root.addWidget(divider)
+        self.footer_divider = QFrame(objectName="divider")
+        root.addWidget(self.footer_divider)
 
-        footer_host = QWidget(objectName="clipFooterRow")
-        actions_row = QHBoxLayout(footer_host)
+        self.footer_host = QWidget(objectName="clipFooterRow")
+        actions_row = QHBoxLayout(self.footer_host)
         actions_row.setContentsMargins(0, 0, 0, 0)
         actions_row.setSpacing(6)
         self.primary_btn = QPushButton("Open File", objectName="primary")
@@ -1440,6 +1461,7 @@ class ClipDetailPlayerPanel(QFrame):
         self.action_regen_thumb = self.actions_menu.addAction("Regenerate Thumbnail", self.regenerate_thumb_requested.emit)
         self.action_pick_frame = self.actions_menu.addAction("Select Thumbnail Frame…", self.select_frame_requested.emit)
         self.action_export_thumb = self.actions_menu.addAction("Export Thumbnail…", self.export_thumb_requested.emit)
+        self.action_publish_clip = self.actions_menu.addAction("Publish…", self.publish_clip_requested.emit)
         self.action_rename_clip = self.actions_menu.addAction("Rename Clip…", self.rename_clip_requested.emit)
         self.actions_menu.addSeparator()
         self.action_delete_clip = self.actions_menu.addAction("Delete Clip…", self.delete_clip_requested.emit)
@@ -1448,7 +1470,7 @@ class ClipDetailPlayerPanel(QFrame):
         actions_row.addWidget(self.primary_btn, 1)
         actions_row.addWidget(self.open_folder_btn, 1)
         actions_row.addWidget(self.more_btn)
-        root.addWidget(footer_host)
+        root.addWidget(self.footer_host)
 
         self.apply_theme()
 
@@ -1466,6 +1488,27 @@ class ClipDetailPlayerPanel(QFrame):
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
+
+    def set_composition_preview(self, enabled: bool) -> None:
+        """Show only the media surface and transport while mounted in the composer."""
+        self.setObjectName("" if enabled else "card")
+        self.setMinimumWidth(260 if enabled else 320)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(296 if enabled else 16777215)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Fixed if enabled else QSizePolicy.Policy.Expanding)
+        for widget in (self.detail_scroll, self.footer_divider, self.footer_host,
+                       self.prev_clip_btn, self.next_clip_btn):
+            widget.setVisible(not enabled)
+        margins = (0, 0, 0, 0) if enabled else (16, 14, 16, 14)
+        self.layout().setContentsMargins(*margins)
+        if enabled:
+            self.stage.setFixedHeight(200)
+        else:
+            self.stage.setMaximumHeight(16777215)
+            self.stage.setMinimumHeight(240)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     @staticmethod
     def _resolve_default_audio_device() -> QAudioDevice:
@@ -1691,6 +1734,7 @@ class ClipDetailPlayerPanel(QFrame):
         self.more_btn.setEnabled(has_clip)
         for act in (self.action_regen_thumb, self.action_pick_frame, self.action_export_thumb):
             act.setEnabled(has_clip and file_exists)
+        self.action_publish_clip.setEnabled(has_clip)
         self.action_rename_clip.setEnabled(has_clip)
         self.action_delete_clip.setEnabled(has_clip)
 
@@ -1712,6 +1756,7 @@ class ClipDetailPlayerPanel(QFrame):
         self.action_regen_thumb.setIcon(lucide_icon("refresh-cw", fg, 14))
         self.action_pick_frame.setIcon(lucide_icon("image", fg, 14))
         self.action_export_thumb.setIcon(lucide_icon("download", fg, 14))
+        self.action_publish_clip.setIcon(lucide_icon("send", fg, 14))
         self.action_rename_clip.setIcon(lucide_icon("edit-3", fg, 14))
         self.action_delete_clip.setIcon(lucide_icon("trash-2", danger, 14))
 

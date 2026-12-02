@@ -35,6 +35,7 @@ from .paths import APP_ROOT, CACHE_DIR, LOG_DIR, OUTPUT_DIR, asset_path, ensure_
 from .pipeline import Pipeline
 from .project_naming import derive_project_name, resolve_existing_project_output_dir
 from .providers import AIProvider, ProviderError
+from .publishing import MockPublishingService
 from .smart_reframe import REFRAME_MODES, REFRAME_STYLES
 from .speech_engine import MODELS
 from .storage import CleanupResult, StorageService
@@ -55,6 +56,7 @@ from .ui.log_view import LogView
 from .ui.motion import AnimatedChevronToggle, MOTION, animate_collapsible
 from .ui.performance_view import PerformanceView
 from .ui.project_workspace import OutputComposition, ProjectActionBar, ProjectChoices, ResponsiveProjectPair
+from .ui.publishing_workspace import PublishingStudio
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
     ActiveJobCard, CollapsibleLogsPanel, ErrorDetailsDialog, JobCompletedDialog, JobDetailsDialog,
@@ -87,9 +89,10 @@ class MainWindow(QMainWindow):
     PAGE_GENERAL = 8
     PAGE_APPEARANCE = 9
     PAGE_STORAGE = 10
+    PAGE_PUBLISHING = 11
 
     NAV_ITEMS = [
-        "Project", "Processing Queue", "Generated Clips", "Caption Templates",
+        "Project", "Processing Queue", "Generated Clips", "Publishing Studio", "Caption Templates",
     ]
 
     def __init__(self, *, on_startup_stage: Callable[[str, float], None] | None = None) -> None:
@@ -182,6 +185,12 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._queue_page())                               # 1: queue
         self.stack.addWidget(self._clips_page())                               # 2: clips
         self.stack.addWidget(self._templates_page())                           # 3: templates
+        self.publishing = PublishingStudio(
+            MockPublishingService(self.database.path.with_suffix(".publishing.json")),
+            self.database.clips, self.database.get_clip,
+        )
+        self.publishing.preview_requested.connect(self._mount_publishing_preview)
+        self.stack.addWidget(self.publishing)
 
         # Mount all Settings categories inside the dedicated modal dialog (preserving every widget & handler)
         general_page = self._general_settings_page()
@@ -818,6 +827,7 @@ class MainWindow(QMainWindow):
         self.clips_library.open_clip_requested.connect(self._open_clip_item)
         self.clips_library.open_clip_folder_requested.connect(self._open_clip_folder_item)
         self.clips_library.delete_clips_requested.connect(self._confirm_and_delete_clips)
+        self.clips_library.publish_clips_requested.connect(self._publish_clips)
         splitter.addWidget(self.clips_library)
 
         self.clip_detail = ClipDetailPlayerPanel()
@@ -834,15 +844,44 @@ class MainWindow(QMainWindow):
         self.clip_detail.export_thumb_requested.connect(self.export_selected_thumbnail)
         self.clip_detail.rename_clip_requested.connect(self.rename_selected_clip)
         self.clip_detail.delete_clip_requested.connect(self.delete_selected_clip)
+        self.clip_detail.publish_clip_requested.connect(self._publish_selected_clip)
         self.clip_detail.prev_clip_requested.connect(lambda: self.clips_library.select_relative(-1))
         self.clip_detail.next_clip_requested.connect(lambda: self.clips_library.select_relative(1))
-        splitter.addWidget(self.clip_detail)
+        self.clip_detail_host = QWidget()
+        detail_layout = QVBoxLayout(self.clip_detail_host)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.addWidget(self.clip_detail)
+        splitter.addWidget(self.clip_detail_host)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 4)
-        self.clip_panes = ResponsivePanes(splitter, self.clips_library, self.clip_detail,
+        self.clip_panes = ResponsivePanes(splitter, self.clips_library, self.clip_detail_host,
                                           ("Library", "Preview"), 660)
         page.addWidget(self.clip_panes, 1)
         return outer
+
+    def _publish_selected_clip(self) -> None:
+        if clip := self._selected_clip():
+            self._publish_clips([clip])
+
+    @Slot(list)
+    def _publish_clips(self, clips: list[dict]) -> None:
+        self.show_page(self.PAGE_PUBLISHING)
+        self.publishing.handoff(clips)
+
+    @Slot(bool)
+    def _mount_publishing_preview(self, enabled: bool) -> None:
+        composer = self.publishing.create
+        if enabled == (composer.player is not None):
+            return
+        self.clip_detail.release_media()
+        if enabled:
+            self.clip_detail.set_composition_preview(True)
+            composer.attach_player(self.clip_detail)
+        else:
+            composer.attach_player(None)
+            self.clip_detail_host.layout().addWidget(self.clip_detail)
+            self.clip_detail.set_composition_preview(False)
+            self.clip_detail.show()
 
     def _templates_page(self) -> QWidget:
         outer, page = self._page("Caption Templates", "Preview animated captions and choose a default for new projects.")
@@ -1161,7 +1200,13 @@ class MainWindow(QMainWindow):
             self.clip_detail.release_media()
         if self.stack.currentIndex() == self.PAGE_TEMPLATES and index != self.PAGE_TEMPLATES:
             self.caption_library.stop()
-        self.stack.setCurrentIndex(index)
+        if self.stack.currentWidget() == self.publishing:
+            self.publishing.leave()
+        if index == self.PAGE_PUBLISHING:
+            self.publishing.show_landing()
+            self.stack.setCurrentWidget(self.publishing)
+        else:
+            self.stack.setCurrentIndex(index)
         if spec is not None and hasattr(self, "sidebar"):
             self.sidebar.set_active_route(spec.key)
         else:
@@ -2064,20 +2109,22 @@ class MainWindow(QMainWindow):
         with QSignalBlocker(self.clips_library):
             self.clips_library.set_clips(clips, busy_ids=busy_ids)
         self.clip_rows = clips
-        if on_clips_page and not preserve_playback:
+        if self.publishing.create.player is not None:
+            self.publishing.create.refresh_library(keep_editor=True)
+        elif on_clips_page and not preserve_playback:
             self.preview_selected()
         elif not preserve_playback and hasattr(self, "clip_detail") and not self.clip_detail.player.source().isEmpty():
             self.clip_detail.release_media()
 
     @Slot(dict)
     def _on_clip_selected(self, clip: dict) -> None:
-        if self.storage_view.cleaning:
+        if self.storage_view.cleaning or self.publishing.create.player is not None:
             return
         cid = str(clip.get("id") or "")
         self.clip_detail.display_clip(clip or None, busy=bool(cid and self.thumb_runner.is_busy(cid)))
 
     def preview_selected(self) -> None:
-        if self.storage_view.cleaning:
+        if self.storage_view.cleaning or self.publishing.create.player is not None:
             return
         clip = self._selected_clip()
         cid = str(clip.get("id") or "") if clip else ""
@@ -2097,7 +2144,7 @@ class MainWindow(QMainWindow):
         LOG.warning("Thumbnail generation failed for %s: %s", clip_id, message)
         self.clips_library.set_clip_busy(clip_id, False)
         selected = self._selected_clip()
-        if selected and selected["id"] == clip_id:
+        if self.stack.currentIndex() == self.PAGE_CLIPS and selected and selected["id"] == clip_id:
             self.clip_detail.stage.thumb_preview.set_thumbnail(None, float(selected["duration"]), status="Thumbnail unavailable")
 
     def regenerate_thumbnail(self) -> None:
@@ -2778,6 +2825,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.closing:
             self.closing = True
+            self.publishing.create.stop_metrics.set()
             self.settings.update_ui_state({
                 "window_width": int(self.width()),
                 "window_height": int(self.height()),
