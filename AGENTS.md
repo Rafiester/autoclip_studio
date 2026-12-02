@@ -1,4 +1,4 @@
-# OShorts development instructions
+# AutoClip Studio development instructions
 
 ## Select skills at the start of each task
 
@@ -10,22 +10,16 @@
 | Task | Skill |
 | --- | --- |
 | Review or improve desktop interaction, accessibility, layout, or usability | [ui-ux-pro-max](.agents/skills/ui-ux-pro-max/SKILL.md). Use targeted UX guidance that applies to Qt Widgets. |
-| Establish a new visual direction or substantially redesign an existing interface | [frontend-design](.agents/skills/frontend-design/SKILL.md). Implement desktop changes in the existing PySide6 UI. |
-| Establish shared design tokens or component specifications | [design-system](.agents/skills/design-system/SKILL.md). Apply the concept through the target stack, such as Qt stylesheets. |
-| Style a web deliverable using Tailwind, shadcn/ui, or canvas | [ui-styling](.agents/skills/ui-styling/SKILL.md). |
+| Establish shared design tokens or component specifications | [design-system](.agents/skills/design-system/SKILL.md). Apply the relevant guidance to the existing Qt theme and stylesheets. |
 | Profile Python latency, CPU, memory, I/O, or pipeline orchestration | [python-performance-optimization](.agents/skills/python-performance-optimization/SKILL.md). |
 | Improve agent context selection, retrieval, or token use | [context-optimization](.agents/skills/context-optimization/SKILL.md). |
-| Create or audit brand voice, identity guidelines, or brand consistency | [brand](.agents/skills/brand/SKILL.md). |
-| Produce a logo, icon set, corporate identity package, or social imagery | [design](.agents/skills/design/SKILL.md). Use the dedicated skill for a standalone banner, deck, or token system. |
-| Produce a banner for promotion, social media, web, or print | [banner-design](.agents/skills/banner-design/SKILL.md). |
-| Produce an HTML presentation | [slides](.agents/skills/slides/SKILL.md). |
 
 For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled binaries and native Windows runtime and consult the relevant primary documentation. Use the Python performance skill when the task also covers Python profiling or orchestration.
 
-## Preserve the Windows application
+## Preserve native platform behavior
 
-- Develop and validate in native Windows PowerShell or cmd with the existing PySide6 app, project-local Python, and media tools. Keep the source launchers and PyInstaller OneDir workflow working. WSL and Docker are outside the supported workflow.
-- Make incremental changes. Preserve existing user workflows, CPU fallbacks, clip and caption behavior, exported data, settings, SQLite compatibility, Windows Credential Manager integration, and owned-process cleanup unless the task explicitly changes a behavior.
+- Develop and validate in the native environment with the existing PySide6 app, project-local Python, and media tools. Keep Windows PowerShell or cmd source launches and PyInstaller OneDir packaging working. Preserve the native macOS app bundle and its project virtual environment. WSL and Docker are outside the supported desktop workflow.
+- Make incremental changes. Preserve existing user workflows, CPU fallbacks, clip and caption behavior, exported data, settings, SQLite compatibility, Windows Credential Manager and macOS Keychain integration, and owned-process cleanup unless the task explicitly changes a behavior.
 - For optimization work, present a prioritized plan before editing application source. Use comparable inputs, record cold and warm state, and measure the affected stages. For hardware work, distinguish advertised support from a successful runtime test and check the CPU path.
 
 ## Verify in proportion to the change
@@ -33,7 +27,7 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Follow explicit task-specific testing instructions. Reuse completed verification when the affected implementation has not changed and the evidence still applies.
 - For small UI or typography fixes, do minimal targeted verification and one representative native visual comparison. Run broader regression or media smoke checks only when the change affects those paths.
 - For new features or significant backend changes, run appropriate unit and regression tests, verify the affected workflow, and run smoke tests where relevant.
-- On Windows, use `.\.venv\Scripts\python.exe -m pytest` for the selected unit tests and `.\.venv\Scripts\python.exe -m tests.integration_smoke` when media smoke testing is relevant. Check the relevant native entry point for startup, shutdown, or dependency changes that affect it.
+- Run `-m pytest` for the selected unit tests and `-m tests.integration_smoke` when media smoke testing is relevant. Use the project interpreter at `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS. Check the relevant native entry point for startup, shutdown, or dependency changes that affect it.
 
 ## Native application identity
 

@@ -68,7 +68,7 @@ The same instant from the synthetic source and a **6.30-second, 360 × 640** cli
 
 Transcription prepares timestamped words or segments. Smart Detection uses local scoring, and speaker tracking and crop planning use OpenCV. Encoding runs separately after clip selection and framing. Hardware paths depend on runtime availability. FFmpeg probes hardware encoders before use. CPU inference uses Faster-Whisper and CPU encoding uses FFmpeg with `libx264`.
 
-Windows verification exercised Purfview CUDA inference and NVENC encoding in the same offline job. The macOS paths above describe the implementation. The latest verification run was on Windows. [Platform test evidence](HANDOFF.md#smart-detection)
+Windows verification exercised Purfview CUDA inference and NVENC encoding in the same offline job. The macOS paths above describe the implementation. The latest verification run was on Windows. [Historical Smart Detection results](docs/archive/HANDOFF_HISTORY.md#smart-detection)
 
 ## Technology stack
 
@@ -165,7 +165,9 @@ The default data root is `%LOCALAPPDATA%\AutoClip\AutoClip Studio` on Windows an
 | --- | --- |
 | [Handoff and verification](HANDOFF.md) | Current implementation, verification status and open issues |
 | [Historical handoff](docs/archive/HANDOFF_HISTORY.md) | Detailed implementation reports, test results and benchmarks |
-| [Speech-to-text audit](docs/speech-to-text-audit.md) | Transcription backends and technical evaluation |
+| [Speech-to-text audit](docs/research/speech-to-text-audit.md) | Transcription backends and technical evaluation |
+| [Development optimization plan](docs/development/optimization-plan.md) | Performance priorities and implementation evidence |
+| [Facebook Reels publishing guide](docs/guides/FACEBOOK_PUBLISHING.md) | Account setup, scheduling, and publishing verification |
 | [OpenReel component audit](docs/research/OPENREEL_COMPONENT_AUDIT.md) | Architecture comparison and adaptation decisions |
 | [Optimization report](docs/research/OPENREEL_P0_OPTIMIZATION_REPORT.md) | Windows measurements and rollback instructions |
 | [Third-party notices](docs/THIRD_PARTY_NOTICES.md) | Dependency licenses and adapted caption diagnostics |

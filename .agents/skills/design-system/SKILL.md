@@ -103,11 +103,7 @@ node scripts/validate-tokens.cjs --dir src/
 
 ## Integration
 
-**With brand:** Extract primitives from brand colors/typography
-**With ui-styling:** Component tokens → Tailwind config
-
-**Skill Dependencies:** brand, ui-styling
-**Primary Agents:** ui-ux-designer, frontend-developer
+In AutoClip Studio, use the existing Qt theme for color, typography, and spacing primitives. Apply component tokens through the shared Qt Widgets stylesheets and delegates.
 
 ## Slide System
 

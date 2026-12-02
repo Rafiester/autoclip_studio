@@ -41,7 +41,7 @@
 
 ## Other open items
 
-- Live Facebook Page upload and scheduling still need an authorized account. The Phase 2 report also leaves native Windows publishing verification pending. [Facebook verification checklist](docs/FACEBOOK_PUBLISHING.md#manual-live-end-to-end-verification-checklist)
+- Live Facebook Page upload and scheduling still need an authorized account. The Phase 2 report also leaves native Windows publishing verification pending. [Facebook verification checklist](docs/guides/FACEBOOK_PUBLISHING.md#manual-live-end-to-end-verification-checklist)
 - Earlier Windows runs reported a YouTube preview debounce assertion against a legacy status widget and a close-during-dependency-scan failure reproduced before and after the optimization change. Current reproducibility is unverified. The deferred speech-probe shutdown crash was addressed separately. [Historical handoff](docs/archive/HANDOFF_HISTORY.md)
 - Public macOS distribution remains dependent on Developer ID signing and notarization. Local app bundle and DMG validation is recorded in the historical handoff.
 
@@ -61,8 +61,8 @@
 ## References
 
 - [README and architecture overview](README.md#software-architecture)
-- [Publishing Studio service and UI handoff](docs/PUBLISHING_STUDIO_HANDOFF.md) and [Facebook Reels integration guide](docs/FACEBOOK_PUBLISHING.md)
-- [Speech-to-text audit](docs/speech-to-text-audit.md) and [optimization plan](docs/optimization-plan.md)
+- [Publishing Studio service and UI handoff](docs/development/PUBLISHING_STUDIO_HANDOFF.md) and [Facebook Reels integration guide](docs/guides/FACEBOOK_PUBLISHING.md)
+- [Speech-to-text audit](docs/research/speech-to-text-audit.md) and [optimization plan](docs/development/optimization-plan.md)
 - [OpenReel component audit](docs/research/OPENREEL_COMPONENT_AUDIT.md) and [Windows optimization evidence](docs/research/OPENREEL_P0_OPTIMIZATION_REPORT.md)
-- [Earlier Windows Project capture](docs/windows-rendering/F-matched-project.png) and [native splash capture](docs/windows-rendering/F-native-splash.png)
-- [Complete historical handoff](docs/archive/HANDOFF_HISTORY.md). Consult the relevant sections when needed. Original repository-relative references are written from the repository root.
+- [Earlier Windows Project capture](docs/archive/windows-rendering/F-matched-project.png) and [native splash capture](docs/archive/windows-rendering/F-native-splash.png)
+- [Complete historical handoff](docs/archive/HANDOFF_HISTORY.md). Consult the relevant sections when needed. See the [historical path mappings](docs/archive/README.md) for relocated references.

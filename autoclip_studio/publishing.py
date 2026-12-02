@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time as time_mod
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
