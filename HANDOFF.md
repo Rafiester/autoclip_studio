@@ -22,7 +22,7 @@
 | Area | Windows | macOS |
 | --- | --- | --- |
 | Launch and identity | Windowless source launcher and Job Object, plus PyInstaller OneDir. AppUserModelID is AutoClip.Studio. | Apple Silicon app bundle hosts CPython from the project venv on the AppKit main thread. Bundle ID is com.autoclip.studio. Finder and Dock reopen activate the GUI. |
-| Display and typography | Qt backing store and the native WinForms splash honor per-monitor DPI. Qt uses DirectWrite and bundled Poppins. | Approved bundled Poppins typography uses Qt's native CoreText path. |
+| Display and typography | Qt uses its native display and font defaults. The Windows launcher splash honors per-monitor DPI. | Qt uses its native display and font defaults. |
 | Playback | Qt Multimedia preview uses Windows-managed graphics by default. A per-app Windows Graphics preference targets the managed pythonw.exe for source launches or the packaged GUI executable for OneDir. | Qt Multimedia selects the native AVFoundation backend. |
 | Media acceleration | Supported paths include Purfview CUDA transcription and FFmpeg NVENC export, with CPU alternatives. | Supported paths include MLX Whisper on Metal and FFmpeg VideoToolbox export, with CPU alternatives. |
 
@@ -34,10 +34,9 @@
 
 **OPEN — Owner visual acceptance pending.**
 
-- Recovery reference is the original Qt setup in 92d62fe and 4e8c076 and Poppins adoption in 498add8. Both current entry paths use QApplication with unmodified arguments. Native Qt Widgets keep platform-default font strategy, hinting, antialiasing, and display scaling. Qt 6.8 selects DirectWrite on Windows and uses the native Cocoa/CoreText path on macOS.
-- Both platforms register the original bundled Poppins Regular, Medium, SemiBold, and Bold, with application and stylesheet inheritance for semantic roles. The existing specialized monospace and video caption fonts remain separate.
-- The Windows launcher splash keeps its independent WinForms rendering and per-monitor DPI. The recovery retains the later device-pixel-ratio refresh, tile sizing, and deferred speech-probe shutdown fixes.
-- Earlier typography experiments are historical. The recovered Project view is available for owner inspection. Automated or technical verification does not establish visual acceptance.
+- A shared registration path loads the original bundled Poppins Regular, Medium, SemiBold, and Bold on Windows and macOS. The QApplication font and shared QSS supply the existing semantic roles. Monospace and video caption fonts remain separate.
+- Both entry paths use standard QApplication initialization. Qt selects its native font backend, hinting, antialiasing, and display scaling. The Windows launcher splash retains its independent WinForms rendering.
+- Earlier typography experiments are historical. Visual acceptance requires owner review.
 
 ## Other open items
 
@@ -47,7 +46,7 @@
 
 ## Verification status
 
-- **Native Windows recovery** — The existing source launcher opened the Project view at 125% in per-monitor v2 mode. The native Qt font check matched all four resolved Poppins faces to the bundled TTF glyph and metrics tables. The launch used isolated data. macOS runtime verification was unavailable.
+- **Native Poppins verification** — The existing Windows launcher opened the main window with isolated data. The native Qt check at 125% matched all four resolved faces to their bundled TTFs and confirmed default font hinting and style strategy. macOS runtime verification was unavailable.
 - **Windows desktop and media** — Earlier native checks covered source and OneDir launch, redundant-launch activation, shutdown, preview playback, CUDA and CPU transcription, and NVENC export. These results are scoped to their recorded revisions.
 - **macOS** — Prior Apple Silicon verification covered the native app and DMG, playback, MLX and VideoToolbox media paths, and the performance UI. These results are scoped to their recorded revisions.
 - **Documentation cleanup** — Verification covered the documentation diff, archival fidelity, and a static review of the two typography test files.

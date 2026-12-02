@@ -1,4 +1,4 @@
-"""Centralized design tokens, stylesheet facade, global wheel protection, and shared layout helpers."""
+"""Shared design tokens, wheel protection, and layout helpers."""
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
@@ -26,8 +26,6 @@ from .theme import (
     SectionCard,
     ThemeManager,
     build_palette,
-    build_theme_stylesheet,
-    load_bundled_fonts,
     theme_manager,
     tokens_for,
 )
@@ -142,19 +140,6 @@ def protect_from_wheel(widget: QWidget) -> QWidget:
 
 # Preserved export name for backward compatibility with tests and callers.
 TOKENS: dict[str, str] = DARK_TOKENS
-
-
-def pick_ui_font() -> str:
-    """Return the active bundled Poppins UI font family (with OS sans fallback)."""
-    return load_bundled_fonts()
-
-
-def build_stylesheet(tokens: dict[str, str] = DARK_TOKENS, font_family: str | None = None) -> str:
-    resolved = "light" if tokens.get("name") == "light" else "dark"
-    return build_theme_stylesheet(resolved, font_family=font_family)
-
-
-STYLESHEET = build_theme_stylesheet("dark")
 
 
 def configure_form_layout(form, *, horizontal_spacing: int = 16, vertical_spacing: int = 12):

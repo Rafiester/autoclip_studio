@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 from ..paths import LOG_DIR, SETTINGS_PATH, asset_path
 from .motion import prefers_reduced_motion
-from .theme import DARK_TOKENS, LIGHT_TOKENS, create_ui_font, load_bundled_fonts
+from .theme import DARK_TOKENS, LIGHT_TOKENS, TYPOGRAPHY, create_ui_font
 
 
 def _detect_initial_theme_mode() -> str:
@@ -111,7 +111,6 @@ class StartupSplashScreen(QWidget):
 
     def __init__(self, *, app_version: str = "1.0.0", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._font_family = load_bundled_fonts()
         self._theme_mode = _detect_initial_theme_mode()
         self._tokens = LIGHT_TOKENS if self._theme_mode == "light" else DARK_TOKENS
         self._reduced_motion = prefers_reduced_motion()
@@ -151,7 +150,7 @@ class StartupSplashScreen(QWidget):
         top_bar = QHBoxLayout()
         top_bar.addStretch(1)
         self.version_label = QLabel(f"v{app_version}")
-        ver_font = create_ui_font(family=self._font_family, pixel_size=11, weight=500)
+        ver_font = create_ui_font(pixel_size=11, weight=500)
         self.version_label.setFont(ver_font)
         self.version_label.setStyleSheet(
             f"color: {self._tokens['text_secondary']};"
@@ -167,7 +166,7 @@ class StartupSplashScreen(QWidget):
 
         self.title_label = QLabel("AutoClip Studio")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_font = create_ui_font(family=self._font_family, pixel_size=24, weight=700)
+        title_font = create_ui_font(pixel_size=24, weight=700)
         self.title_label.setFont(title_font)
         self.title_label.setStyleSheet(f"color: {self._tokens['text_primary']}; background: transparent;")
         root.addWidget(self.title_label)
@@ -175,7 +174,7 @@ class StartupSplashScreen(QWidget):
         root.addSpacing(4)
         self.subtitle_label = QLabel("AI-powered video creation")
         self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub_font = create_ui_font(family=self._font_family, pixel_size=13, weight=400)
+        sub_font = create_ui_font(pixel_size=13, weight=400)
         self.subtitle_label.setFont(sub_font)
         self.subtitle_label.setStyleSheet(f"color: {self._tokens['text_secondary']}; background: transparent;")
         root.addWidget(self.subtitle_label)
@@ -185,7 +184,7 @@ class StartupSplashScreen(QWidget):
         self.status_label = QLabel(self._status)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_label.setWordWrap(True)
-        status_font = create_ui_font(family=self._font_family, pixel_size=12, weight=500)
+        status_font = create_ui_font(pixel_size=12, weight=500)
         self.status_label.setFont(status_font)
         self.status_label.setStyleSheet(f"color: {self._tokens['text_secondary']}; background: transparent;")
         root.addWidget(self.status_label)
@@ -201,7 +200,9 @@ class StartupSplashScreen(QWidget):
         err_lay.setSpacing(10)
         err_lay.addStretch(1)
 
+        action_font = create_ui_font(*TYPOGRAPHY["body"])
         self.open_logs_btn = QPushButton("Open Logs")
+        self.open_logs_btn.setFont(action_font)
         self.open_logs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_logs_btn.setStyleSheet(
             f"background: {self._tokens['bg_elevated']}; color: {self._tokens['text_primary']};"
@@ -211,6 +212,7 @@ class StartupSplashScreen(QWidget):
         self.open_logs_btn.clicked.connect(self._open_logs)
 
         self.close_btn = QPushButton("Close")
+        self.close_btn.setFont(action_font)
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setStyleSheet(
             f"background: {self._tokens['brand_primary']}; color: {self._tokens['text_on_brand']};"

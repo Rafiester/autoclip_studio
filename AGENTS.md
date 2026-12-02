@@ -39,9 +39,8 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 
 ## Native Typography Policy
 
-- Prioritize crisp, smooth, readable native UI typography with consistent font weights, spacing, and high-DPI behavior.
-- Prefer direct native Qt widget rendering. Avoid unnecessary offscreen rasterization and conflicting rendering overrides.
-- Use the original bundled Poppins Regular, Medium, SemiBold, and Bold for ordinary Windows and macOS UI text. Keep Qt's native platform font rendering and DPI defaults.
+- Use the original bundled Poppins Regular, Medium, SemiBold, and Bold for ordinary Windows and macOS UI text. Register the faces with QFontDatabase and apply the shared QApplication font and QSS typography roles.
+- Use direct native Qt widget rendering with Qt's default font backend, hinting, antialiasing, and display scaling. Preserve the visual differences between platforms.
 - Preserve system-wide font smoothing settings.
 - Verify appearance in a representative native comparison, including fractional display scaling where relevant. Automated tests alone cannot establish visual acceptance.
 - Windows typography is **OPEN — Owner visual acceptance pending.** See [the current rendering configuration](HANDOFF.md#windows-typography) for status.

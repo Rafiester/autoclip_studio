@@ -71,7 +71,7 @@ from .ui.sidebar import (
 from .ui.speech_view import SpeechProgressView, SpeechSettingsView
 from .ui.storage_view import StorageView
 from .ui.style import (
-    STYLESHEET, SectionCard, configure_form_layout, configure_input,
+    SectionCard, configure_form_layout, configure_input,
     install_global_wheel_protection, protect_from_wheel, theme_manager,
 )
 from .ui.theme import SPACING
@@ -3142,7 +3142,6 @@ def run(
     on_window_ready: Callable[[MainWindow], None] | None = None,
 ) -> int:
     from .ui.splash import StartupSplashScreen, notify_native_launcher_status, signal_native_launcher_ready
-    from .ui.theme import create_ui_font, load_bundled_fonts
 
     if app is None:
         from .app_identity import configure_qt_identity, set_windows_app_id
@@ -3151,7 +3150,6 @@ def run(
         app = QApplication(sys.argv)
         configure_qt_identity(app)
 
-    app.setFont(create_ui_font("body", family=load_bundled_fonts()))
     install_global_wheel_protection(app)
     has_native_splash = bool(os.environ.get("AUTOCLIP_SPLASH_EVENT") or os.environ.get("AUTOCLIP_SPLASH_READY_FILE"))
     if splash is None and not has_native_splash:

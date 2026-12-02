@@ -149,9 +149,8 @@ LIGHT_TOKENS: dict[str, str] = {
     "log_error": "#C62828",
 }
 
-_POPPINS_LOADED = False
-_POPPINS_FAMILY = ""
-_FONT_DIAGNOSTIC_LOGGED = False
+_POPPINS_FAMILY = "Poppins"
+_UI_FONT_FAMILY: str | None = None
 _STYLESHEET_CACHE: dict[tuple[str, str], str] = {}
 
 _POPPINS_FONT_FILES: tuple[str, ...] = (
@@ -161,54 +160,35 @@ _POPPINS_FONT_FILES: tuple[str, ...] = (
     "Poppins-Bold.ttf",
 )
 
-def _fallback_ui_font() -> str:
-    return "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
-
-
 def load_bundled_fonts() -> str:
     """Register the original bundled Poppins faces with Qt."""
-    global _POPPINS_LOADED, _POPPINS_FAMILY, _FONT_DIAGNOSTIC_LOGGED
-    if _POPPINS_LOADED and _POPPINS_FAMILY:
+    global _UI_FONT_FAMILY
+    if _UI_FONT_FAMILY is not None:
+        return _UI_FONT_FAMILY
+    if QApplication.instance() is None:
         return _POPPINS_FAMILY
-    loaded_families: list[str] = []
-    missing_or_failed: list[str] = []
+
     font_dir = ASSETS_DIR / "fonts" / "poppins"
-    if QApplication.instance() is not None:
-        for filename in _POPPINS_FONT_FILES:
-            ttf = font_dir / filename
-            font_id = QFontDatabase.addApplicationFont(str(ttf)) if ttf.is_file() else -1
-            if font_id >= 0:
-                loaded_families.extend(QFontDatabase.applicationFontFamilies(font_id))
-            else:
-                missing_or_failed.append(filename)
-    if loaded_families:
-        _POPPINS_FAMILY = loaded_families[0]
-        _POPPINS_LOADED = True
-        if not _FONT_DIAGNOSTIC_LOGGED:
-            _FONT_DIAGNOSTIC_LOGGED = True
-            LOG.info("UI font loaded: %s (styles=%s)", _POPPINS_FAMILY, QFontDatabase.styles(_POPPINS_FAMILY))
-            if missing_or_failed:
-                LOG.warning("Missing or failed bundled font files: %s", ", ".join(missing_or_failed))
-        return _POPPINS_FAMILY
-    fallback = _fallback_ui_font()
-    if QApplication.instance() is not None and not _FONT_DIAGNOSTIC_LOGGED:
-        _FONT_DIAGNOSTIC_LOGGED = True
-        LOG.warning("Bundled UI fonts unavailable in %s. Using %r.", font_dir, fallback)
-    return fallback
+    failed = [
+        filename for filename in _POPPINS_FONT_FILES
+        if QFontDatabase.addApplicationFont(str(font_dir / filename)) < 0
+    ]
+    if len(failed) == len(_POPPINS_FONT_FILES):
+        _UI_FONT_FAMILY = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
+        LOG.warning("Bundled Poppins unavailable in %s. Using %r.", font_dir, _UI_FONT_FAMILY)
+    else:
+        _UI_FONT_FAMILY = _POPPINS_FAMILY
+        LOG.info("UI font loaded: %s (styles=%s)", _UI_FONT_FAMILY, QFontDatabase.styles(_UI_FONT_FAMILY))
+        if failed:
+            LOG.warning("Missing or failed bundled font files: %s", ", ".join(failed))
+    return _UI_FONT_FAMILY
 
 
-def create_ui_font(
-    role: str = "body",
-    *,
-    family: str | None = None,
-    pixel_size: int | None = None,
-    weight: int | None = None,
-) -> QFont:
+def create_ui_font(pixel_size: int, weight: int) -> QFont:
     """Construct a logical-pixel QFont for a semantic typography role."""
-    default_size, default_weight = TYPOGRAPHY.get(role, TYPOGRAPHY["body"])
-    font = QFont(family or load_bundled_fonts())
-    font.setPixelSize(pixel_size if pixel_size is not None else default_size)
-    font.setWeight(QFont.Weight(weight if weight is not None else default_weight))
+    font = QFont(load_bundled_fonts())
+    font.setPixelSize(pixel_size)
+    font.setWeight(QFont.Weight(weight))
     return font
 
 
@@ -242,8 +222,8 @@ def build_palette(resolved: ResolvedTheme) -> QPalette:
     return palette
 
 
-def build_theme_stylesheet(resolved: ResolvedTheme = "dark", font_family: str | None = None) -> str:
-    family = font_family or load_bundled_fonts()
+def build_theme_stylesheet(resolved: ResolvedTheme = "dark") -> str:
+    family = load_bundled_fonts()
     cache_key = (resolved, family)
     if cache_key in _STYLESHEET_CACHE:
         return _STYLESHEET_CACHE[cache_key]
@@ -1354,7 +1334,6 @@ class ThemeManager(QObject):
         super().__init__(parent)
         self._mode: AppearanceMode = "dark"
         self._resolved: ResolvedTheme = "dark"
-        self._font_family: str = ""
         self._hooked_system = False
 
     @property
@@ -1368,10 +1347,6 @@ class ThemeManager(QObject):
     @property
     def tokens(self) -> dict[str, str]:
         return tokens_for(self._resolved)
-
-    @property
-    def font_family(self) -> str:
-        return self._font_family or load_bundled_fonts()
 
     def _ensure_system_hook(self) -> None:
         if self._hooked_system:
@@ -1394,17 +1369,15 @@ class ThemeManager(QObject):
         self._ensure_system_hook()
         resolved: ResolvedTheme = detect_system_theme() if normalized == "system" else normalized  # type: ignore[assignment]
         self._resolved = resolved
-        self._font_family = load_bundled_fonts()
 
         app = QApplication.instance()
         if app is not None:
             from .style import install_global_wheel_protection
 
             install_global_wheel_protection(app)
-            base_font = create_ui_font("body", family=self._font_family)
-            app.setFont(base_font)
+            app.setFont(create_ui_font(*TYPOGRAPHY["body"]))
             app.setPalette(build_palette(resolved))
-            app.setStyleSheet(build_theme_stylesheet(resolved, self._font_family))
+            app.setStyleSheet(build_theme_stylesheet(resolved))
         self.theme_changed.emit(resolved)
         return resolved
 

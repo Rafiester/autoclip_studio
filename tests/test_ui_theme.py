@@ -11,8 +11,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from autoclip_studio.paths import ASSETS_DIR
-from autoclip_studio.ui.style import STYLESHEET, TOKENS
-from autoclip_studio.ui.theme import DARK_TOKENS, LIGHT_TOKENS, load_bundled_fonts, theme_manager
+from autoclip_studio.ui.style import TOKENS
+from autoclip_studio.ui.theme import DARK_TOKENS, LIGHT_TOKENS, build_theme_stylesheet, load_bundled_fonts, theme_manager
 
 LEGACY_PURPLE_HEXES = (
     "#6d5dfc", "#7868ff", "#a99fff", "#c8b7ff", "#7566ff",
@@ -39,7 +39,7 @@ def test_brand_tokens_and_no_legacy_purple() -> None:
     assert LIGHT_TOKENS["text_secondary"] == "#525866"
     assert LIGHT_TOKENS["text_supporting"] == "#667085"
 
-    lowered = STYLESHEET.lower()
+    lowered = build_theme_stylesheet("dark").lower()
     for legacy in LEGACY_PURPLE_HEXES:
         assert legacy not in lowered, f"Legacy purple token still present: {legacy}"
 
