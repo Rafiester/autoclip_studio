@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QBoxLayout
+from PySide6.QtWidgets import QApplication, QBoxLayout, QPushButton
 
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.database import Database
@@ -48,13 +48,22 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
             window.resize(width, 700)
             wait_for(lambda: window.project_settings_pair.columns.direction() == direction)
             assert window.project_scroll.horizontalScrollBar().maximum() == 0
+            QTest.qWait(45)
             footer_position = window.project_footer.pos()
             window.project_scroll.verticalScrollBar().setValue(window.project_scroll.verticalScrollBar().maximum())
             app.processEvents()
             assert window.project_footer.pos() == footer_position and window.generate_button.isVisible()
+            assert window.project_footer.y() - window.project_scroll.geometry().bottom() >= 20
+            settings = window.project_settings_pair.columns.itemAt(0).widget()
+            assert window.clip_count.mapTo(settings, QPoint()).y() < 88
+            chips = [button for button in settings.findChildren(QPushButton)
+                     if button.accessibleName() in {"3 clips", "4 clips", "6 clips", "10 clips"}]
+            assert len(chips) == 4 and {button.width() for button in chips} == {40}
             assert window.project_config_shortcut.parentWidget() is window.project_footer
-            assert bool(window.project_config_shortcut.text()) == (width > 760)
-            assert len({button.height() for button, *_ in window.project_formats.cards.values()}) == 1
+            assert window.project_config_shortcut.text() == "Settings"
+            cards = [button for button, *_ in window.project_formats.cards.values()]
+            assert len({button.height() for button in cards}) == 1
+            assert max(button.width() for button in cards) - min(button.width() for button in cards) <= 1
 
         window.project_advanced_toggle.click()
         assert window.project_advanced_body.isVisible()
@@ -187,7 +196,7 @@ def test_replay_hover_uses_real_intervals_and_peak_selection(app):
     QTest.keyClick(graph, Qt.Key.Key_Escape)
     QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=graph._position(peak.peak_time, peak.peak_intensity).toPoint())
     assert "Selected peak" in view.selection_label.text()
-    view.show_state("Unavailable", "Replay data unavailable.")
+    view.show_state("Replay data unavailable.")
     assert graph.isHidden() and not graph.has_data
     view.close()
 
@@ -233,12 +242,17 @@ def test_async_replay_preserves_the_visible_clip_settings_offset(app, monkeypatc
         scroll.verticalScrollBar().setValue(anchor.mapTo(scroll.widget(), QPoint()).y() + 50)
         QTest.qWait(20)
         before = anchor.mapTo(scroll.viewport(), QPoint()).y()
-        window._update_project_name(YouTubeMetadata(
+        metadata = YouTubeMetadata(
             key, "Title", "Creator", 90, "1920 × 1080", None, None,
             heatmap=({"start_time": 0, "end_time": 85, "value": 1},),
-        ))
-        QTest.qWait(100)
-        assert window.heatmap_widget.isVisible()
+        )
+        image = QImage(96, 54, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.black)
+        monkeypatch.setattr("autoclip_studio.ui.youtube_preview._load_preview",
+                            lambda *_: (metadata, image, ""))
+        window.youtube_load.click()
+        wait_for(lambda: window.heatmap_widget.graph.isVisible())
+        QTest.qWait(130)
         assert abs(anchor.mapTo(scroll.viewport(), QPoint()).y() - before) <= 2
         window.set_source_tab(1)
         window.min_duration.setValue(15)

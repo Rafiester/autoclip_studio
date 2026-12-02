@@ -144,7 +144,7 @@ def test_new_project_preview_debounce_stale_results_retry_and_creation(monkeypat
         QTest.qWait(450)
         assert not calls
         _wait_for(lambda: bool(calls))
-        assert view.skeleton.isVisible()
+        assert view.status.isVisible() and view.thumbnail.isHidden()
         window.source_input.setText(f"https://youtu.be/{OTHER}")
         assert calls[0][1].cancel_event.is_set()
         assert view.state == "validating" and view.thumbnail.image.isNull()
@@ -153,8 +153,8 @@ def test_new_project_preview_debounce_stale_results_retry_and_creation(monkeypat
         assert "Could not reach YouTube" in view.status.text()
         view.retry.click()
         _wait_for(lambda: view.result is not None)
-        assert "Video detected" in view.status.text()
-        assert view.thumbnail.clock == "01:24:36"
+        assert view.status.isHidden()
+        assert "01:24:36" in view.stats.text()
         assert "1h 24m 36s" in view.stats.text()
         assert "1,234 views" in view.additional.text()
         assert not db.projects()

@@ -370,29 +370,38 @@ class MainWindow(QMainWindow):
     def _project_page(self) -> QWidget:
         outer = QWidget()
         page = QVBoxLayout(outer)
-        page.setContentsMargins(20, 14, 20, 12)
-        page.setSpacing(10)
+        page.setContentsMargins(SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["lg"])
+        page.setSpacing(0)
         page.addWidget(self._wrapping_label("Project", object_name="pageTitle"))
+        page.addSpacing(SPACING["ms"])
         scroll = QScrollArea()
         self.project_scroll = scroll
+        self._project_scroll_anchor: tuple[int, int] | None = None
+        self._project_scroll_settle = QTimer(scroll, interval=50, singleShot=True)
+        self._project_scroll_settle.timeout.connect(self._finish_project_source_scroll)
+        scroll.verticalScrollBar().rangeChanged.connect(self._queue_project_source_scroll)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         form = QVBoxLayout(content)
-        form.setContentsMargins(0, 0, 4, 8)
-        form.setSpacing(12)
+        form.setContentsMargins(0, 0, 0, SPACING["xl"])
+        form.setSpacing(SPACING["md"])
         source_group = SectionCard("Source video")
         source_layout = source_group.body_layout()
 
-        # Compact source tabs: YouTube Link (default) | Local File
         tab_bar = QHBoxLayout()
-        tab_bar.setSpacing(8)
+        tab_bar.setSpacing(0)
         self.youtube_tab_btn = QPushButton("YouTube Link", objectName="sourceTab")
         self.youtube_tab_btn.setCheckable(True)
         self.youtube_tab_btn.setChecked(True)
         self.local_tab_btn = QPushButton("Local File", objectName="sourceTab")
         self.local_tab_btn.setCheckable(True)
+        self.youtube_tab_btn.setStyleSheet("border-top-right-radius: 0; border-bottom-right-radius: 0;")
+        self.local_tab_btn.setStyleSheet("border-top-left-radius: 0; border-bottom-left-radius: 0;")
+        sources = QButtonGroup(source_group)
+        sources.addButton(self.youtube_tab_btn)
+        sources.addButton(self.local_tab_btn)
         self.youtube_tab_btn.clicked.connect(lambda: self.set_source_tab(0))
         self.local_tab_btn.clicked.connect(lambda: self.set_source_tab(1))
         tab_bar.addWidget(self.youtube_tab_btn)
@@ -404,13 +413,14 @@ class MainWindow(QMainWindow):
         # Tab 0: YouTube Link (preserved)
         yt_pane = QWidget()
         yt_layout = QVBoxLayout(yt_pane)
-        yt_layout.setContentsMargins(0, 4, 0, 0)
-        yt_layout.setSpacing(8)
+        yt_layout.setContentsMargins(0, 0, 0, 0)
+        yt_layout.setSpacing(SPACING["sm"])
         self.source_input = QLineEdit()
         self.source_input.setAccessibleName("YouTube video URL")
         self.source_input.setPlaceholderText("Paste a YouTube video or Shorts URL…")
         self.youtube_preview = YouTubePreview()
         yt_input_row = QHBoxLayout()
+        yt_input_row.setSpacing(SPACING["sm"])
         yt_input_row.addWidget(self.source_input, 1)
         self.youtube_load = self.youtube_preview.retry
         self.youtube_load.setText("Load preview")
@@ -423,6 +433,7 @@ class MainWindow(QMainWindow):
         yt_input_row.addWidget(self.youtube_load)
         yt_input_row.addWidget(self.youtube_remove)
         yt_layout.addLayout(yt_input_row)
+        self.youtube_preview.presentation_changing.connect(self._anchor_project_source_scroll)
         self.youtube_preview.metadata_changed.connect(self._update_project_name)
         self.youtube_preview.idle.connect(self._finish_close)
         self.youtube_preview.state_changed.connect(self._on_youtube_preview_state)
@@ -435,37 +446,41 @@ class MainWindow(QMainWindow):
         self.use_yt_subtitles_check.setToolTip(
             "Reuse manual YouTube subtitles or normalized automatic captions before running Whisper"
         )
-        yt_layout.addWidget(self.use_yt_subtitles_check)
-        self.yt_subtitles_hint = QLabel("Whisper is used when a subtitle track is unavailable.", objectName="muted")
-        self.yt_subtitles_hint.setWordWrap(True)
-        self.yt_subtitles_hint.setFixedHeight(38)
-        self.yt_subtitles_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        yt_layout.addWidget(self.yt_subtitles_hint)
+        subtitles = QVBoxLayout()
+        subtitles.setSpacing(SPACING["xs"])
+        subtitles.addWidget(self.use_yt_subtitles_check)
+        self.yt_subtitles_hint = self._wrapping_label(
+            "Falls back to Whisper when unavailable.", object_name="helperText",
+        )
+        self.yt_subtitles_hint.setContentsMargins(SPACING["xl"], 0, 0, 0)
+        subtitles.addWidget(self.yt_subtitles_hint)
+        yt_layout.addLayout(subtitles)
         self.source_stack.addWidget(yt_pane)
 
         # Tab 1: Local File
         local_pane = QWidget()
         local_layout = QVBoxLayout(local_pane)
-        local_layout.setContentsMargins(0, 4, 0, 0)
-        local_layout.setSpacing(8)
+        local_layout.setContentsMargins(0, 0, 0, 0)
+        local_layout.setSpacing(SPACING["sm"])
         self.local_drop_zone = LocalVideoDropZone()
         self.local_drop_zone.browse_requested.connect(self.browse_source)
         self.local_drop_zone.file_dropped.connect(self._set_local_source)
         local_layout.addWidget(self.local_drop_zone)
         self.local_source_input = QLineEdit()
         self.local_source_input.setAccessibleName("Local video file path")
-        self.local_source_input.setPlaceholderText("Choose or drop a local MP4, MKV, MOV, WEBM, or AVI file…")
+        self.local_source_input.setAcceptDrops(False)
+        self.local_source_input.setPlaceholderText("Choose or drop a local video…")
         self.local_source_input.textChanged.connect(self._on_local_text_changed)
-        local_row = QHBoxLayout()
-        local_row.addWidget(self.local_source_input, 1)
+        local_row = self.local_drop_zone.row
+        local_row.insertWidget(0, self.local_source_input, 1)
         self.local_remove = QPushButton("Remove", objectName="compactButton")
         self.local_remove.setAccessibleName("Remove local video")
         self.local_remove.clicked.connect(lambda: self._set_local_source(""))
         self.local_remove.hide()
         local_row.addWidget(self.local_remove)
-        local_layout.addLayout(local_row)
         self.local_preview = LocalVideoPreview()
-        self.local_preview.state_changed.connect(self._refresh_project_footer)
+        self.local_preview.presentation_changing.connect(self._anchor_project_source_scroll)
+        self.local_preview.state_changed.connect(self._on_local_preview_state)
         self.local_preview.idle.connect(self._finish_close)
         local_layout.addWidget(self.local_preview)
         self.source_stack.addWidget(local_pane)
@@ -477,16 +492,17 @@ class MainWindow(QMainWindow):
         self.import_srt_check.toggled.connect(self._toggle_srt_panel)
         source_layout.addWidget(self.import_srt_check)
 
-        self.srt_panel = QFrame(objectName="summaryPill")
+        self.srt_panel = QWidget(objectName="projectSrtFields")
+        self.srt_panel.setStyleSheet("QWidget#projectSrtFields { background: transparent; }")
         srt_layout = QVBoxLayout(self.srt_panel)
-        srt_layout.setContentsMargins(16, 12, 16, 12)
-        srt_layout.setSpacing(8)
+        srt_layout.setContentsMargins(0, 0, 0, 0)
+        srt_layout.setSpacing(SPACING["xs"])
         srt_row = QHBoxLayout()
         srt_row.setContentsMargins(0, 0, 0, 0)
         srt_row.setSpacing(8)
         self.srt_input = QLineEdit()
         self.srt_input.setAccessibleName("Subtitle .srt file path")
-        self.srt_input.setPlaceholderText("Choose an .srt subtitle file (UTF-8 / Indonesian / English)…")
+        self.srt_input.setPlaceholderText("Choose an .srt file…")
         self.srt_input.textChanged.connect(self._validate_srt_inputs)
         srt_browse = QPushButton("Browse .srt")
         srt_browse.clicked.connect(self.browse_srt)
@@ -499,7 +515,10 @@ class MainWindow(QMainWindow):
         self.srt_offset.valueChanged.connect(self._validate_srt_inputs)
         srt_row.addWidget(self.srt_input, 1)
         srt_row.addWidget(srt_browse)
-        srt_row.addWidget(QLabel("Offset:"))
+        offset_label = QLabel("Offset")
+        offset_label.setBuddy(self.srt_offset)
+        self.srt_offset.setAccessibleName("Subtitle offset")
+        srt_row.addWidget(offset_label)
         srt_row.addWidget(self.srt_offset)
         srt_layout.addLayout(srt_row)
         self.srt_status = QLabel("Select an .srt file to validate cues and language.", objectName="muted")
@@ -509,14 +528,12 @@ class MainWindow(QMainWindow):
         self._srt_error: str = ""
         self.srt_panel.hide()
         source_layout.addWidget(self.srt_panel)
+        source_layout.addWidget(self.heatmap_widget)
         form.addWidget(source_group)
-        form.addWidget(self.heatmap_widget)
         proj_defaults = self.settings.project_defaults()
         settings_group = SectionCard("Clip settings")
-        grid = QGridLayout()
-        settings_group.body_layout().addLayout(grid)
-        grid.setHorizontalSpacing(SPACING["md"])
-        grid.setVerticalSpacing(SPACING["ms"])
+        settings_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        settings_layout = settings_group.body_layout()
         self.clip_count = configure_input(self._spin(1, 10, int(proj_defaults.get("clip_count", 3))))
         self.min_duration = configure_input(self._spin(10, 120, int(proj_defaults.get("min_duration", 25)), " sec"))
         self.max_duration = configure_input(self._spin(15, 180, int(proj_defaults.get("max_duration", 60)), " sec"))
@@ -537,20 +554,22 @@ class MainWindow(QMainWindow):
         counts = QHBoxLayout()
         counts.setSpacing(SPACING["sm"])
         self.clip_count.setAccessibleName("Custom number of clips")
-        self.clip_count.setFixedWidth(96)
+        self.clip_count.setFixedWidth(88)
         preset_group = QButtonGroup(settings_group)
         presets = {}
         for count in (3, 4, 6, 10):
             button = QPushButton(str(count), objectName="sourceTab", checkable=True)
-            button.setFixedWidth(42)
-            button.setStyleSheet("padding: 0;")
+            button.setStyleSheet("padding: 0; min-width: 38px; max-width: 38px;")
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             button.setAccessibleName(f"{count} clips")
             button.clicked.connect(lambda _checked=False, value=count: self.clip_count.setValue(value))
             preset_group.addButton(button)
             presets[count] = button
             counts.addWidget(button)
         counts.addSpacing(SPACING["xs"])
-        counts.addWidget(QLabel("Custom", objectName="muted"))
+        custom_label = QLabel("Custom", objectName="muted")
+        custom_label.setBuddy(self.clip_count)
+        counts.addWidget(custom_label)
         counts.addWidget(self.clip_count)
         counts.addStretch()
 
@@ -562,8 +581,11 @@ class MainWindow(QMainWindow):
 
         self.clip_count.valueChanged.connect(sync_count)
         sync_count(self.clip_count.value())
-        grid.addWidget(QLabel("Number of clips"), 0, 0, 1, 2)
-        grid.addLayout(counts, 1, 0, 1, 2)
+        count_fields = QVBoxLayout()
+        count_fields.setSpacing(SPACING["xs"])
+        count_fields.addWidget(QLabel("Number of clips"))
+        count_fields.addLayout(counts)
+        settings_layout.addLayout(count_fields)
         duration_row = QHBoxLayout()
         duration_row.setSpacing(SPACING["ms"])
         for label, widget in (
@@ -571,31 +593,45 @@ class MainWindow(QMainWindow):
         ):
             field = QVBoxLayout()
             field.setSpacing(SPACING["xs"])
-            field.addWidget(QLabel(label))
+            heading = QLabel(label)
+            heading.setBuddy(widget)
+            field.addWidget(heading)
             widget.setAccessibleName(label)
             field.addWidget(widget)
             duration_row.addLayout(field, 1)
-        grid.addLayout(duration_row, 2, 0, 1, 2)
-        grid.addWidget(QLabel("Output format"), 3, 0, 1, 2)
-        choices = [(value, title.split(" (", 1)[0] + " · " + ratio,
-                    f"{value.replace('x', ' × ')}\n{description}", ratio)
+        settings_layout.addLayout(duration_row)
+        format_fields = QVBoxLayout()
+        format_fields.setSpacing(SPACING["sm"])
+        format_fields.addWidget(QLabel("Output format"))
+        choices = [(value, title.split(" (", 1)[0],
+                    f"{ratio} · {value.replace('x', ' × ')}\n{description}", ratio)
                    for value, ratio, title, description, _recommended in self._OUTPUT_FORMATS]
         self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_icon, formats=True)
-        grid.addWidget(self.project_formats, 4, 0, 1, 2)
+        format_fields.addWidget(self.project_formats)
+        settings_layout.addLayout(format_fields)
         self.project_output_panel = SectionCard("Output preview")
+        self.project_output_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        preview_layout = self.project_output_panel.body_layout()
+        preview_layout.setSpacing(SPACING["sm"])
         self.project_output_spec = QLabel(objectName="muted")
-        self.project_output_panel.body_layout().addWidget(self.project_output_spec)
+        preview_layout.addWidget(self.project_output_spec)
         self.project_composition = OutputComposition()
-        self.project_output_panel.body_layout().addWidget(self.project_composition, 1)
-        self.project_output_note = self._wrapping_label("Composition guide. Final framing is determined during generation.",
-                                                      object_name="muted")
-        self.project_output_note.setMinimumHeight(34)
-        self.project_output_panel.body_layout().addWidget(self.project_output_note)
+        preview_layout.addWidget(self.project_composition)
+        self.project_output_note = self._wrapping_label("", object_name="helperText")
+        preview_layout.addWidget(self.project_output_note)
         automation = SectionCard("Framing and captions")
-        auto_form = configure_form_layout(QFormLayout())
-        self._project_creative_form = auto_form
-        auto_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        automation.body_layout().addLayout(auto_form)
+        creative_panes = []
+        for name in ("projectFramingFields", "projectCaptionFields"):
+            pane = QWidget(objectName=name)
+            pane.setStyleSheet(f"QWidget#{name} {{ background: transparent; }}")
+            layout = configure_form_layout(QFormLayout(pane), vertical_spacing=SPACING["sm"])
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+            creative_panes.append((pane, layout))
+        (framing_fields, self._project_framing_form), (caption_fields, self._project_caption_form) = creative_panes
+        self.project_creative_pair = ResponsiveProjectPair(framing_fields, caption_fields,
+                                                            breakpoint=690, stretches=(1, 1))
+        automation.body_layout().addWidget(self.project_creative_pair)
         self.reframe_combo = configure_rich_combo(configure_input(QComboBox()))
         _reframe_descs = {
             "auto": ("crop", "Single-speaker 9:16 portrait tracking (Recommended)", True),
@@ -647,24 +683,24 @@ class MainWindow(QMainWindow):
         self.template_combo.addItems(TEMPLATES.keys())
         self.template_combo.setCurrentText(self.default_template())
         self.template_combo.currentTextChanged.connect(self._on_project_template_changed)
-        auto_form.addRow("Smart reframing", self.reframe_combo)
-        auto_form.addRow("Reframing style", self.reframe_style_combo)
-        auto_form.addRow(self.captions)
-        auto_form.addRow("Caption template", self.template_combo)
-        auto_form.setRowVisible(self.template_combo, self.captions.isChecked())
-        auto_form.setRowVisible(self.reframe_style_combo, self.reframe_style_combo.isEnabled())
+        self._project_framing_form.addRow("Smart reframing", self.reframe_combo)
+        self._project_framing_form.addRow("Reframing style", self.reframe_style_combo)
+        self._project_caption_form.addRow("Caption template", self.template_combo)
+        self._project_caption_form.addRow(self.captions)
+        self._project_caption_form.setRowVisible(self.template_combo, self.captions.isChecked())
+        self._project_framing_form.setRowVisible(self.reframe_style_combo, self.reframe_style_combo.isEnabled())
         self.project_settings_pair = ResponsiveProjectPair(settings_group, self.project_output_panel)
         form.addWidget(self.project_settings_pair)
         form.addWidget(automation)
         hl_group = SectionCard("Highlight Detection")
-        self._highlight_form = configure_form_layout(QFormLayout())
+        self._highlight_form = configure_form_layout(QFormLayout(), vertical_spacing=SPACING["sm"])
         self.highlight_mode_combo = configure_input(QComboBox(hl_group))
         self.highlight_mode_combo.hide()
         modes = [
             ("smart", "Smart Detection", "Local analysis · No API key", "zap"),
-            ("ai", "AI Analysis", "Uses your AI provider", "brain"),
-            ("most_replayed", "Most Replayed", "Requires YouTube replay data", "chart-no-axes-column"),
-            ("hybrid", "Hybrid Analysis", "Requires AI and replay data", "layers"),
+            ("ai", "AI Analysis", "Context-aware AI selection", "brain"),
+            ("most_replayed", "Most Replayed", "YouTube audience activity", "chart-no-axes-column"),
+            ("hybrid", "Hybrid Analysis", "AI and replay signals", "layers"),
         ]
         for mode, label, _description, _icon in modes:
             self.highlight_mode_combo.addItem(label, mode)
@@ -679,7 +715,8 @@ class MainWindow(QMainWindow):
         hl_group.body_layout().addWidget(self.project_modes)
         hl_group.body_layout().addLayout(self._highlight_form)
         self.highlight_mode_note = self._wrapping_label("", object_name="muted")
-        self.highlight_recovery = QWidget()
+        self.highlight_recovery = QWidget(objectName="projectReplayActions")
+        self.highlight_recovery.setStyleSheet("QWidget#projectReplayActions { background: transparent; }")
         recovery_actions = QHBoxLayout(self.highlight_recovery)
         recovery_actions.setContentsMargins(0, 0, 0, 0)
         self.highlight_switch_smart = QPushButton("Switch to Smart Detection", objectName="compactButton")
@@ -690,12 +727,25 @@ class MainWindow(QMainWindow):
         recovery_actions.addWidget(self.highlight_switch_ai)
         recovery_actions.addStretch()
         saved_ai_weight = max(0, min(100, int(proj_defaults.get("ai_weight_pct", 60))))
-        self.hybrid_weight_spin = configure_input(self._spin(0, 100, saved_ai_weight, f"% AI / {100 - saved_ai_weight}% Replay"))
+        self.hybrid_weight_spin = configure_input(self._spin(0, 100, saved_ai_weight, "% AI"))
+        self.hybrid_weight_spin.setFixedWidth(112)
+        self.hybrid_weight_row = QWidget(objectName="projectHybridWeight")
+        self.hybrid_weight_row.setStyleSheet("QWidget#projectHybridWeight { background: transparent; }")
+        weights = QHBoxLayout(self.hybrid_weight_row)
+        weights.setContentsMargins(0, 0, 0, 0)
+        weights.setSpacing(SPACING["sm"])
+        self.hybrid_replay_weight = QLabel(f"{100 - saved_ai_weight}% replay", objectName="helperText")
+        weights.addWidget(self.hybrid_weight_spin)
+        weights.addWidget(self.hybrid_replay_weight)
+        weights.addStretch()
+        self.hybrid_weight_spin.setAccessibleName("Hybrid weighting")
         self.hybrid_weight_spin.setToolTip("Adjust Hybrid ranking weight between AI content score and audience replay score")
         self.hybrid_weight_spin.valueChanged.connect(self._on_hybrid_weight_changed)
         self._highlight_form.addRow(self.highlight_mode_note)
         self._highlight_form.addRow(self.highlight_recovery)
-        self._highlight_form.addRow("Hybrid weighting", self.hybrid_weight_spin)
+        weighting_label = QLabel("Hybrid weighting")
+        weighting_label.setBuddy(self.hybrid_weight_spin)
+        self._highlight_form.addRow(weighting_label, self.hybrid_weight_row)
         self._on_highlight_mode_changed()
         form.addWidget(hl_group)
 
@@ -706,15 +756,20 @@ class MainWindow(QMainWindow):
         self.project_advanced_toggle = AnimatedChevronToggle("Advanced options")
         self.project_advanced_toggle.setObjectName("projectAdvancedHeader")
         self.project_advanced_toggle.setAccessibleName("Advanced project options")
+        self.project_advanced_toggle.setFixedHeight(44)
         advanced_layout.addWidget(self.project_advanced_toggle)
-        self.project_advanced_body = QWidget()
+        self.project_advanced_body = QWidget(objectName="projectAdvancedBody")
+        self.project_advanced_body.setStyleSheet("QWidget#projectAdvancedBody { background: transparent; }")
         advanced_body = QVBoxLayout(self.project_advanced_body)
         advanced_body.setContentsMargins(SPACING["md"], 0, SPACING["md"], SPACING["ms"])
         advanced_body.setSpacing(SPACING["xs"])
-        advanced_body.addWidget(QFrame(objectName="divider"))
         advanced_body.addWidget(self.cache)
-        advanced_body.addWidget(self._wrapping_label("Reuse downloaded videos and transcripts for faster processing.",
-                                                    object_name="muted"))
+        cache_hint = self._wrapping_label("Reuse downloaded videos and transcripts.", object_name="helperText")
+        cache_help = QHBoxLayout()
+        cache_help.setSpacing(0)
+        cache_help.addSpacing(SPACING["xl"])
+        cache_help.addWidget(cache_hint, 1)
+        advanced_body.addLayout(cache_help)
         advanced_layout.addWidget(self.project_advanced_body)
         self.project_advanced_body.hide()
         self.project_advanced_toggle.toggled.connect(
@@ -727,26 +782,24 @@ class MainWindow(QMainWindow):
         self.project_config_shortcut.setAccessibleName("Project settings shortcut")
         self.project_config_shortcut.clicked.connect(self._open_project_settings)
 
-        footer = ProjectActionBar(self.project_config_shortcut)
-        self.project_footer = footer
-        actions = QHBoxLayout(footer)
-        actions.setContentsMargins(SPACING["md"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
-        actions.setSpacing(SPACING["sm"])
-        footer_text = QVBoxLayout()
-        footer_text.setSpacing(0)
         self.project_job_summary = self._wrapping_label("", object_name="cardTitle")
         self.project_readiness = self._wrapping_label("", object_name="muted")
-        footer_text.addWidget(self.project_job_summary)
-        footer_text.addWidget(self.project_readiness)
-        actions.addLayout(footer_text, 1)
         self.generate_button = QPushButton("Generate Shorts", objectName="primary")
         self.generate_button.clicked.connect(self.generate)
-        actions.addWidget(self.project_config_shortcut)
-        actions.addWidget(self.generate_button)
+        self.project_footer = ProjectActionBar(
+            self.project_job_summary, self.project_readiness, self.project_config_shortcut, self.generate_button,
+        )
         form.addStretch()
         scroll.setWidget(content)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         page.addWidget(scroll, 1)
-        page.addWidget(footer)
+        page.addSpacing(SPACING["lg"])
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(0, 0, 0, 0)
+        footer_row.setSpacing(0)
+        footer_row.addWidget(self.project_footer, 1)
+        footer_row.addSpacing(scroll.verticalScrollBar().sizeHint().width())
+        page.addLayout(footer_row)
         for field in (self.source_input, self.local_source_input, self.srt_input):
             field.textChanged.connect(self._refresh_project_footer)
         self.source_stack.currentChanged.connect(self._refresh_project_footer)
@@ -1250,6 +1303,11 @@ class MainWindow(QMainWindow):
         self.local_preview.set_file(text)
 
     @Slot(str)
+    def _on_local_preview_state(self, _state: str) -> None:
+        if self.source_stack.currentIndex() == 1 and hasattr(self, "project_settings_pair"):
+            self._sync_highlight_mode_availability()
+
+    @Slot(str)
     def _on_youtube_preview_state(self, state: str) -> None:
         self.youtube_load.setEnabled(bool(self.youtube_preview.video_id) and state in {"validating", "unavailable", "failed"})
         self.youtube_load.setText("Retry preview" if state in {"unavailable", "failed"} else "Load preview")
@@ -1310,13 +1368,11 @@ class MainWindow(QMainWindow):
 
     def _on_hybrid_weight_changed(self, ai_pct: int) -> None:
         replay_pct = max(0, 100 - int(ai_pct))
-        self.hybrid_weight_spin.setSuffix(f"% AI / {replay_pct}% Replay")
+        self.hybrid_replay_weight.setText(f"{replay_pct}% replay")
         self._persist_project_preferences()
 
     def _set_hybrid_weight_visible(self, visible: bool) -> None:
-        if hasattr(self, "_highlight_form"):
-            self._highlight_form.setRowVisible(self.hybrid_weight_spin, visible)
-        self.hybrid_weight_spin.setVisible(visible)
+        self._highlight_form.setRowVisible(self.hybrid_weight_row, visible)
         self.hybrid_weight_spin.setEnabled(visible)
 
     def _on_highlight_mode_changed(self) -> None:
@@ -1336,9 +1392,8 @@ class MainWindow(QMainWindow):
         missing_replay = replay_unavailable and mode in {"hybrid", "most_replayed"}
         missing_ai = mode in {"ai", "hybrid"} and not self._project_ai_ready
         message = ""
-        if mode == "smart":
-            message = ("Replay data unavailable. Using local analysis instead."
-                       if replay_unavailable else "Ready to generate. No API configuration required.")
+        if mode == "smart" and replay_unavailable and not using_local:
+            message = "Smart Detection will use local analysis."
         elif missing_replay:
             message = "Replay data unavailable for this source."
         elif missing_ai:
@@ -1347,7 +1402,7 @@ class MainWindow(QMainWindow):
         self.highlight_mode_note.setVisible(bool(message))
         self.highlight_recovery.setVisible(missing_replay or missing_ai)
         self.highlight_switch_ai.setVisible(missing_replay and mode == "hybrid")
-        self._sync_replay_panel(metadata, using_local, mode, refresh=refresh_replay)
+        self._sync_replay_panel(metadata, using_local, refresh=refresh_replay)
         self._refresh_project_footer()
 
     def _project_replay_unavailable(self) -> bool:
@@ -1356,13 +1411,9 @@ class MainWindow(QMainWindow):
             metadata is not None and not metadata.has_heatmap
         )
 
-    def _sync_replay_panel(self, metadata: YouTubeMetadata | None, using_local: bool, mode: str,
+    def _sync_replay_panel(self, metadata: YouTubeMetadata | None, using_local: bool,
                            *, refresh: bool) -> None:
-        scroll = self.project_scroll
-        content = scroll.widget()
-        bar = scroll.verticalScrollBar()
-        before = self.project_settings_pair.mapTo(content, QPoint()).y() if content else 0
-        value = bar.value()
+        self._anchor_project_source_scroll()
         if refresh:
             self._refresh_replay_data()
         state = self.youtube_preview.state
@@ -1371,22 +1422,44 @@ class MainWindow(QMainWindow):
         elif metadata and metadata.has_heatmap and self.heatmap_widget.graph.has_data:
             self.heatmap_widget.show()
         elif state in {"validating", "fetching"}:
-            self.heatmap_widget.show_state("Fetching", "Checking for YouTube replay data…")
+            self.heatmap_widget.hide()
         else:
-            fallback = {
-                "smart": "Smart Detection can continue using local analysis.",
-                "most_replayed": "Most Replayed needs replay data. Switch to Smart Detection to continue.",
-                "hybrid": "Hybrid Analysis needs replay data. Switch to AI Analysis or Smart Detection.",
-            }.get(mode, "AI Analysis can continue with a configured provider.")
-            label = "Lookup failed" if state == "failed" else "Unavailable"
-            self.heatmap_widget.show_state(label, f"Replay data unavailable. {fallback}")
-        if content and value and value >= before:
-            def preserve_view() -> None:
-                if bar.value() == min(value, bar.maximum()) and not bar.isSliderDown():
-                    delta = self.project_settings_pair.mapTo(content, QPoint()).y() - before
-                    bar.setValue(value + delta)
+            self.heatmap_widget.show_state("Audience replay data is unavailable for this video.")
+    @Slot()
+    def _anchor_project_source_scroll(self) -> None:
+        if self._project_scroll_anchor is not None or not hasattr(self, "project_settings_pair"):
+            return
+        scroll = self.project_scroll
+        content = scroll.widget()
+        if content is None:
+            return
+        top = self.project_settings_pair.mapTo(content, QPoint()).y()
+        value = scroll.verticalScrollBar().value()
+        if value and value >= top:
+            self._project_scroll_anchor = top - value, value
+            self._queue_project_source_scroll()
 
-            QTimer.singleShot(0, scroll, preserve_view)
+    def _queue_project_source_scroll(self, *_args) -> None:
+        if self._project_scroll_anchor is not None:
+            self._project_scroll_settle.start()
+            QTimer.singleShot(0, self.project_scroll, self._restore_project_source_scroll)
+
+    def _restore_project_source_scroll(self) -> None:
+        if self._project_scroll_anchor is None:
+            return
+        offset, value = self._project_scroll_anchor
+        scroll = self.project_scroll
+        bar = scroll.verticalScrollBar()
+        if bar.isSliderDown() or bar.value() != min(value, bar.maximum()):
+            self._project_scroll_anchor = None
+            return
+        top = self.project_settings_pair.mapTo(scroll.widget(), QPoint()).y()
+        bar.setValue(top - offset)
+        self._project_scroll_anchor = offset, bar.value()
+
+    def _finish_project_source_scroll(self) -> None:
+        self._restore_project_source_scroll()
+        self._project_scroll_anchor = None
 
     def _refresh_replay_data(self) -> None:
         metadata = getattr(self, "_latest_youtube_metadata", None)
@@ -1435,9 +1508,9 @@ class MainWindow(QMainWindow):
             error = error or "Choose a valid subtitle file or turn off SRT import."
         preview = self.local_preview if self.source_stack.currentIndex() == 1 else self.youtube_preview
         self.project_output_note.setText(
-            "Add a video to preview your composition." if preview.state == "empty" else
-            "Composition guide. Source thumbnail unavailable." if preview.thumbnail.image.isNull() else
-            "Composition guide. Final framing is determined during generation."
+            "Framing guide. Add a video to preview its composition." if preview.state == "empty" else
+            "Framing guide. Source thumbnail unavailable." if preview.thumbnail.image.isNull() else
+            "Illustrative preview. Final framing is set during generation."
         )
         self.project_composition.configure(
             preview.thumbnail.image, tuple(map(int, resolution.split("x"))),
@@ -1458,7 +1531,8 @@ class MainWindow(QMainWindow):
             "unavailable": "Source added · Preview unavailable",
             "failed": "Source added · Preview failed",
         }
-        status = error or state_text.get(preview.state, "Source ready")
+        status = ("Add a source video to continue." if not _source else error
+                  or state_text.get(preview.state, "Source ready"))
         if not error and preview.state == "ready":
             status = f"{status} · {self._project_config_status}"
         self.project_readiness.setText(status)
@@ -1467,9 +1541,10 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _update_project_name(self, metadata: YouTubeMetadata | None) -> None:
+        self._anchor_project_source_scroll()
         self._latest_youtube_metadata = metadata
         if metadata is None:
-            self.yt_subtitles_hint.setText("Whisper is used when a subtitle track is unavailable.")
+            self.yt_subtitles_hint.setText("Falls back to Whisper when unavailable.")
         elif metadata.has_subtitles:
             parts = []
             if metadata.subtitle_languages:
@@ -1478,7 +1553,7 @@ class MainWindow(QMainWindow):
                 parts.append(f"Auto: {', '.join(metadata.auto_caption_languages[:6])}")
             self.yt_subtitles_hint.setText("Available YouTube tracks · " + "  ·  ".join(parts))
         else:
-            self.yt_subtitles_hint.setText("No YouTube subtitles detected; Speech-to-Text will be used.")
+            self.yt_subtitles_hint.setText("No YouTube subtitles detected. Whisper is used as a fallback.")
         self.yt_subtitles_hint.setToolTip(self.yt_subtitles_hint.text())
         self._sync_highlight_mode_availability(refresh_replay=True)
 
@@ -2390,11 +2465,11 @@ class MainWindow(QMainWindow):
         if hasattr(self, "reframe_style_combo"):
             visible = mode not in ("off", "fit_original")
             self.reframe_style_combo.setEnabled(visible)
-            self._project_creative_form.setRowVisible(self.reframe_style_combo, visible)
+            self._project_framing_form.setRowVisible(self.reframe_style_combo, visible)
         self._persist_project_preferences()
 
     def _on_project_captions_toggled(self, enabled: bool) -> None:
-        self._project_creative_form.setRowVisible(self.template_combo, enabled)
+        self._project_caption_form.setRowVisible(self.template_combo, enabled)
         self._persist_project_preferences()
 
     def _on_project_template_changed(self, name: str) -> None:

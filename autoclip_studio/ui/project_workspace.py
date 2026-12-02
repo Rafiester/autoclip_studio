@@ -2,48 +2,74 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from math import lcm
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..captions import TEMPLATES
+from ..captions import TEMPLATES, template_font
 from .theme import RADIUS, SPACING, TYPOGRAPHY, theme_manager
 
 
 class ProjectActionBar(QFrame):
-    def __init__(self, settings_button: QPushButton) -> None:
+    def __init__(self, summary: QLabel, status: QLabel, settings: QPushButton, generate: QPushButton) -> None:
         super().__init__(objectName="projectActionBar")
-        self.settings_button = settings_button
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(SPACING["md"], SPACING["ms"], SPACING["md"], SPACING["ms"])
+        self.grid.setHorizontalSpacing(SPACING["ms"])
+        self.grid.setVerticalSpacing(SPACING["sm"])
+        self.copy = QVBoxLayout()
+        self.copy.setSpacing(SPACING["xs"])
+        self.copy.addWidget(summary)
+        self.copy.addWidget(status)
+        self.actions = QHBoxLayout()
+        self.actions.setSpacing(SPACING["sm"])
+        self.actions.addStretch()
+        self.actions.addWidget(settings)
+        self.actions.addWidget(generate)
+        for button in (settings, generate):
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        settings.setMinimumHeight(generate.sizeHint().height())
+        self._stacked = None
+        self._arrange(False)
+
+    def _arrange(self, stacked: bool) -> None:
+        if self._stacked == stacked:
+            return
+        self._stacked = stacked
+        self.grid.removeItem(self.copy)
+        self.grid.removeItem(self.actions)
+        self.grid.setColumnStretch(0, 1)
+        self.grid.addLayout(self.copy, 0, 0, 1, 2 if stacked else 1)
+        self.grid.addLayout(self.actions, int(stacked), 0 if stacked else 1, 1, 2 if stacked else 1)
 
     def resizeEvent(self, event) -> None:
-        label = "" if event.size().width() < 570 else "Settings"
-        if self.settings_button.text() != label:
-            self.settings_button.setText(label)
+        self._arrange(event.size().width() < 560)
         super().resizeEvent(event)
 
 
 class ResponsiveProjectPair(QWidget):
-    def __init__(self, controls: QWidget, preview: QWidget) -> None:
+    def __init__(self, controls: QWidget, preview: QWidget, *,
+                 breakpoint: int = 850, stretches: tuple[int, int] = (3, 2)) -> None:
         super().__init__()
+        self.breakpoint = breakpoint
+        self.stretches = stretches
         self.columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
         self.columns.setContentsMargins(0, 0, 0, 0)
-        self.columns.setSpacing(SPACING["ms"])
-        self.columns.addWidget(controls, 3)
-        self.columns.addWidget(preview, 2)
+        self.columns.setSpacing(SPACING["md"])
+        self.columns.addWidget(controls, 0, Qt.AlignmentFlag.AlignTop)
+        self.columns.addWidget(preview, 0, Qt.AlignmentFlag.AlignTop)
 
     def resizeEvent(self, event) -> None:
-        direction = (QBoxLayout.Direction.LeftToRight if event.size().width() >= 850
-                     else QBoxLayout.Direction.TopToBottom)
+        wide = event.size().width() >= self.breakpoint
+        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
         if self.columns.direction() != direction:
             self.columns.setDirection(direction)
-            self.columns.itemAt(1).setAlignment(
-                Qt.AlignmentFlag.AlignTop if direction == QBoxLayout.Direction.LeftToRight else Qt.AlignmentFlag(0)
-            )
+            for i, stretch in enumerate(self.stretches):
+                self.columns.setStretch(i, stretch if wide else 0)
         super().resizeEvent(event)
 
 
@@ -69,7 +95,7 @@ class ProjectChoices(QWidget):
             button.setAccessibleDescription(detail)
             button.setToolTip(detail)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setFixedHeight(76 if formats else 68)
+            button.setFixedHeight(88 if formats else 62)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.group.addButton(button)
             button.clicked.connect(lambda _checked=False, key=value: binding.setCurrentIndex(binding.findData(key)))
@@ -109,7 +135,7 @@ class ProjectChoices(QWidget):
 
     def resizeEvent(self, event) -> None:
         width = event.size().width()
-        columns = (5 if width >= 740 else 3 if width >= 468 else 2) if self.formats else 2
+        columns = (5 if width >= 750 else 3 if width >= 470 else 2) if self.formats else 2
         self._arrange(columns)
         super().resizeEvent(event)
 
@@ -120,16 +146,11 @@ class ProjectChoices(QWidget):
         buttons = [button for button, _, _ in self.cards.values()]
         for button in buttons:
             self.grid.removeWidget(button)
-        # The last row shares its full width among the remaining cards.
-        units = lcm(columns, len(buttons) % columns or columns)
-        for index in range(self.grid.columnCount()):
-            self.grid.setColumnStretch(index, 0)
-        for index in range(units):
-            self.grid.setColumnStretch(index, 1)
+        for index in range(max(columns, self.grid.columnCount())):
+            self.grid.setColumnStretch(index, int(index < columns))
         for index, button in enumerate(buttons):
             row, column = divmod(index, columns)
-            width = units // min(columns, len(buttons) - row * columns)
-            self.grid.addWidget(button, row, column * width, 1, width)
+            self.grid.addWidget(button, row, column)
 
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
@@ -139,10 +160,10 @@ class ProjectChoices(QWidget):
                 border-radius: {RADIUS['md']}px; padding: 0;
             }}
             QPushButton#projectChoice:hover {{ background: {t['bg_hover']}; }}
-            QPushButton#projectChoice:checked, QPushButton#projectChoice:focus {{
-                border-color: {t['brand_accent']};
+            QPushButton#projectChoice:checked {{
+                background: {t['brand_tint']}; border-color: {t['brand_accent']};
             }}
-            QPushButton#projectChoice:checked {{ background: {t['brand_tint']}; }}
+            QPushButton#projectChoice:focus {{ border: 2px solid {t['brand_accent']}; }}
             QPushButton#projectChoice:checked:hover {{ background: {t['brand_tint_hover']}; }}
             QLabel#projectChoiceTitle {{ color: {t['text_primary']}; font-weight: 600; background: transparent; }}
             QLabel#projectChoiceDetail {{ color: {t['text_secondary']}; font-size: {TYPOGRAPHY['secondary'][0]}px; background: transparent; }}
@@ -155,9 +176,8 @@ class OutputComposition(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setMinimumHeight(300)
-        self.setMaximumHeight(395)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setFixedHeight(224)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAccessibleName("Illustrative output preview")
         self.image = QImage()
         self.resolution = (1080, 1920)
@@ -167,7 +187,7 @@ class OutputComposition(QWidget):
         theme_manager().theme_changed.connect(self.update)
 
     def sizeHint(self) -> QSize:
-        return QSize(310, 360)
+        return QSize(310, 224)
 
     def configure(self, image: QImage, resolution: tuple[int, int], template: str,
                   reframe: str, caption_position: float) -> None:
@@ -205,14 +225,14 @@ class OutputComposition(QWidget):
             target.moveCenter(frame.center())
             painter.drawImage(target, self.image)
         else:
-            self._paint_placeholder(painter, frame, QColor(t["brand_accent"]))
+            self._paint_guides(painter, frame, QColor(t["bg_alt_row"]), QColor(t["border_strong"]))
         if self.reframe == "split_screen":
             painter.setPen(QPen(QColor(t["brand_accent"]), 1, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(frame.left(), frame.center().y()), QPointF(frame.right(), frame.center().y()))
         template = TEMPLATES.get(self.template)
         if template:
             font = painter.font()
-            font.setFamily(template.font)
+            font.setFamily(template_font(template))
             font.setBold(template.bold or template.uppercase)
             font.setPixelSize(max(8, min(28, round(template.size * frame.height() / 1000))))
             sample = template.sample.upper() if template.uppercase else template.sample
@@ -224,10 +244,11 @@ class OutputComposition(QWidget):
             painter.translate(frame.center().x(), frame.top() + frame.height() * self.caption_position)
             painter.scale(shrink, shrink)
             painter.translate(-bounds.center())
-            painter.setPen(QPen(QColor("#17171B"), max(1.0, template.outline * .31), Qt.PenStyle.SolidLine,
-                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.setBrush(QColor(template.accent if template.effect in {"glow", "emphasis", "karaoke"} else template.primary))
-            painter.drawPath(shape)
+            outline = QPen(QColor("#17171B"), max(1.0, template.outline * .31), Qt.PenStyle.SolidLine,
+                           Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.strokePath(shape, outline)
+            fill = template.accent if template.effect in {"glow", "emphasis", "karaoke"} else template.primary
+            painter.fillPath(shape, QColor(fill))
             painter.restore()
         painter.restore()
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -235,27 +256,12 @@ class OutputComposition(QWidget):
         painter.drawRoundedRect(frame, 5, 5)
 
     @staticmethod
-    def _paint_placeholder(painter: QPainter, frame: QRectF, accent: QColor) -> None:
-        wash = QLinearGradient(frame.topLeft(), frame.bottomRight())
-        wash.setColorAt(0, QColor("#30343E"))
-        wash.setColorAt(1, QColor("#171920"))
-        painter.fillRect(frame, wash)
-        painter.save()
-        painter.translate(frame.topLeft())
-        painter.scale(frame.width(), frame.height())
-        backdrop = QPainterPath(QPointF(0, .70))
-        backdrop.cubicTo(.37, .53, .60, .35, 1, .39)
-        backdrop.lineTo(1, 1)
-        backdrop.lineTo(0, 1)
-        backdrop.closeSubpath()
-        painter.fillPath(backdrop, QColor("#22252D"))
-        painter.restore()
+    def _paint_guides(painter: QPainter, frame: QRectF, surface: QColor, line: QColor) -> None:
+        painter.fillRect(frame, surface)
         guides = frame.adjusted(frame.width() * .09, frame.height() * .08,
                                 -frame.width() * .09, -frame.height() * .08)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(237, 240, 247, 48), 1, Qt.PenStyle.DotLine))
+        painter.setPen(QPen(line, 1, Qt.PenStyle.DotLine))
         painter.drawRect(guides)
         painter.drawLine(QPointF(guides.center().x(), guides.top()), QPointF(guides.center().x(), guides.bottom()))
         painter.drawLine(QPointF(guides.left(), guides.center().y()), QPointF(guides.right(), guides.center().y()))
-        painter.setPen(QPen(accent, 1.5))
-        painter.drawLine(guides.topLeft(), guides.topLeft() + QPointF(min(14., guides.width() / 4), 0))

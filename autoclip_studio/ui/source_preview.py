@@ -4,15 +4,15 @@ from collections.abc import Callable
 from math import gcd
 import re
 
-from PySide6.QtCore import QAbstractAnimation, QRect, QRectF, QSize, Qt, Signal, Slot, QVariantAnimation
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath
+from PySide6.QtCore import QAbstractAnimation, QRectF, QSize, Qt, Signal, Slot, QVariantAnimation
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ..process import ProcessManager
 from ..worker import FunctionThread
 from .icons import lucide_icon
 from .motion import MOTION, prefers_reduced_motion
-from .theme import theme_manager
+from .theme import SPACING, theme_manager
 
 
 def duration_text(duration: int) -> tuple[str, str]:
@@ -26,22 +26,17 @@ def duration_text(duration: int) -> tuple[str, str]:
 class SourceThumbnail(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedSize(168, 95)
+        self.setFixedSize(144, 81)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.image = QImage()
-        self.clock = ""
-        self.loading = False
         self.fade = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=MOTION.standard_ms)
         self.fade.valueChanged.connect(self.update)
         theme_manager().theme_changed.connect(self.update)
 
-    def display(self, image: QImage | None, clock: str = "", *, loading: bool = False) -> None:
+    def display(self, image: QImage | None) -> None:
         self.fade.stop()
         self.image = image if image is not None else QImage()
-        self.clock = clock
-        self.loading = loading
-        self.setAccessibleName("Loading video thumbnail" if loading else
-                               "Thumbnail unavailable" if self.image.isNull() else "Video thumbnail")
+        self.setAccessibleName("Video thumbnail")
         if not self.image.isNull() and self.isVisible() and not prefers_reduced_motion():
             self.fade.start()
         self.update()
@@ -64,24 +59,6 @@ class SourceThumbnail(QWidget):
                 painter.setOpacity(float(self.fade.currentValue()))
             painter.drawImage(target, self.image)
             painter.restore()
-        elif not self.loading:
-            icon = lucide_icon("film", t["text_secondary"], 24)
-            target = QRect(0, 0, 24, 24)
-            target.moveCenter(self.rect().center())
-            icon.paint(painter, target)
-        if self.clock:
-            import sys
-            font = QFont("Menlo" if sys.platform == "darwin" else "Consolas")
-            font.setPixelSize(13)
-            font.setBold(True)
-            painter.setFont(font)
-            width = painter.fontMetrics().horizontalAdvance(self.clock) + 12
-            badge = QRectF(self.width() - width - 7, self.height() - 27, width, 20)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(10, 11, 17, 224))
-            painter.drawRoundedRect(badge, 4, 4)
-            painter.setPen(QColor("#ffffff"))
-            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, self.clock)
 
 
 def source_aspect(width: int, height: int) -> str:
@@ -97,52 +74,54 @@ def aspect_from_resolution(resolution: str) -> str:
 
 
 class SourcePreviewCard(QFrame):
-    """Fixed-height presentation and latest-request handling shared by source previews."""
+    """Compact source presentation with shared latest-request handling."""
 
+    presentation_changing = Signal()
     state_changed = Signal(str)
     metadata_changed = Signal(object)
     idle = Signal()
 
     def __init__(self) -> None:
-        super().__init__(objectName="videoPreview")
+        super().__init__(objectName="projectSourceDetails")
+        self.setStyleSheet("QFrame#projectSourceDetails { background: transparent; }")
         self.thread: FunctionThread | None = None
         self.manager: ProcessManager | None = None
         self._running_key = None
         self._pending = False
         self.state = "empty"
-        self.setFixedHeight(146)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 9, 10, 9)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, SPACING["xs"], 0, SPACING["xs"])
+        layout.setSpacing(SPACING["ms"])
+        self.glyph = QLabel()
+        self.glyph.setFixedSize(18, 18)
+        layout.addWidget(self.glyph, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.thumbnail = SourceThumbnail()
-        layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.thumbnail, alignment=Qt.AlignmentFlag.AlignVCenter)
         body = QVBoxLayout()
-        body.setSpacing(2)
+        body.setSpacing(SPACING["xs"])
         self.status = self._label("videoPreviewStatus")
         self.status.setAccessibleName("Source preview status")
-        self.status.setMaximumHeight(65)
-        theme_manager().theme_changed.connect(self._color_status)
+        theme_manager().theme_changed.connect(self._apply_theme)
         body.addWidget(self.status)
-        self.skeleton = QWidget(objectName="videoPreviewSkeleton")
-        bars = QVBoxLayout(self.skeleton)
-        bars.setContentsMargins(0, 6, 0, 0)
-        bars.setSpacing(9)
-        for width, height in ((168, 11), (108, 8), (138, 8)):
-            bar = QFrame(objectName="videoPreviewBar")
-            bar.setFixedHeight(height)
-            bar.setMaximumWidth(width)
-            bars.addWidget(bar)
-        body.addWidget(self.skeleton)
         self.title = self._label("videoPreviewTitle")
-        self.title.setMaximumHeight(42)
+        self.title.setWordWrap(False)
+        self._full_title = ""
         self.channel = self._label("videoPreviewChannel")
         self.stats = self._label("videoPreviewDetail")
         self.additional = self._label("videoPreviewDetail")
         self.details = (self.title, self.channel, self.stats, self.additional)
         for label in self.details:
             body.addWidget(label)
-        body.addStretch()
         layout.addLayout(body, 1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide_title()
+
+    def _elide_title(self) -> None:
+        self.title.setText(self.title.fontMetrics().elidedText(
+            self._full_title, Qt.TextElideMode.ElideRight, self.title.width(),
+        ))
 
     @staticmethod
     def _label(name: str) -> QLabel:
@@ -151,26 +130,33 @@ class SourcePreviewCard(QFrame):
         return label
 
     def present(self, state: str, status: str, *, title: str = "", channel: str = "",
-                stats: str = "", additional: str = "", image: QImage | None = None, clock: str = "") -> None:
+                stats: str = "", additional: str = "", image: QImage | None = None) -> None:
+        self.presentation_changing.emit()
         self.state = state
+        if state == "empty":
+            status = "Add a video to get started."
         self.status.setText(status)
         self.status.setToolTip(status)
-        self._color_status()
-        self.skeleton.setVisible(state == "fetching")
-        self.thumbnail.display(image, clock, loading=state == "fetching")
+        self.status.setVisible(state != "ready")
+        self.glyph.setVisible(state != "ready")
+        self.thumbnail.display(image)
+        self.thumbnail.setVisible(not self.thumbnail.image.isNull())
+        self._full_title = title
         for label, value in zip(self.details, (title, channel, stats, additional)):
             label.setText(value)
+            label.setAccessibleName(value)
             label.setToolTip(value)
             label.setVisible(bool(value))
+        self._apply_theme()
+        self._elide_title()
         self.state_changed.emit(state)
 
-    def _color_status(self, _resolved: str = "") -> None:
-        key = {
-            "ready": "semantic_success",
-            "invalid": "semantic_danger_fg",
-            "failed": "semantic_danger_fg",
-        }.get(self.state, "text_secondary")
-        self.status.setStyleSheet(f"color: {theme_manager().tokens[key]};")
+    def _apply_theme(self, _resolved: str = "") -> None:
+        tokens = theme_manager().tokens
+        key = "semantic_danger_fg" if self.state in {"invalid", "failed"} else "text_secondary"
+        self.status.setStyleSheet(f"color: {tokens[key]};")
+        icon = "alert-circle" if self.state in {"invalid", "failed"} else "film"
+        self.glyph.setPixmap(lucide_icon(icon, tokens[key], 18).pixmap(QSize(18, 18), self.glyph.devicePixelRatioF()))
 
     @property
     def busy(self) -> bool:

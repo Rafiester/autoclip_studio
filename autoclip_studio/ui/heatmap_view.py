@@ -5,11 +5,10 @@ from bisect import bisect_right
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QToolTip, QVBoxLayout, QWidget
 
 from ..heatmap import HeatmapPoint, HighlightRegion, format_clock, parse_heatmap, summarize_heatmap
-from .components import StatusBadge
-from .theme import theme_manager
+from .theme import SPACING, theme_manager
 
 
 class _HeatmapGraph(QWidget):
@@ -17,7 +16,7 @@ class _HeatmapGraph(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedHeight(138)
+        self.setFixedHeight(112)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Audience replay graph")
@@ -178,16 +177,13 @@ class _HeatmapGraph(QWidget):
 
 class AudienceHeatmapWidget(QFrame):
     def __init__(self) -> None:
-        super().__init__(objectName="card")
+        super().__init__(objectName="projectReplay")
+        self.setStyleSheet("QFrame#projectReplay { background: transparent; }")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(6)
-        header = QHBoxLayout()
+        layout.setContentsMargins(0, SPACING["xs"], 0, 0)
+        layout.setSpacing(SPACING["xs"])
         self.title_label = QLabel("Audience replay", objectName="cardTitle")
-        self.availability_chip = StatusBadge("Unavailable", status="neutral", parent=self)
-        header.addWidget(self.title_label, 1)
-        header.addWidget(self.availability_chip)
-        layout.addLayout(header)
+        layout.addWidget(self.title_label)
         self.graph = _HeatmapGraph()
         self.graph.peak_selected.connect(self._show_selection)
         layout.addWidget(self.graph)
@@ -202,12 +198,13 @@ class AudienceHeatmapWidget(QFrame):
         self.graph.set_data([], [])
         self.hide()
 
-    def show_state(self, label: str, message: str) -> None:
-        self.availability_chip.set_status(label, "neutral")
+    def show_state(self, message: str) -> None:
+        self.title_label.hide()
         if self.graph.has_data:
             self.graph.set_data([], [])
         self.graph.hide()
         self.peaks_label.setText(message)
+        self.peaks_label.show()
         self.selection_label.hide()
         self.show()
 
@@ -228,9 +225,9 @@ class AudienceHeatmapWidget(QFrame):
                                     video_duration=duration)
         if not summary.available:
             return False
-        self.availability_chip.set_status("Available", "ready")
+        self.title_label.show()
         self.graph.set_data(list(summary.points), list(summary.regions), float(duration or 0.0))
         self.graph.show()
-        self.peaks_label.setText("Relative audience activity across the source. Peak selection is for inspection.")
+        self.peaks_label.hide()
         self.selection_label.setVisible(bool(summary.regions))
         return True

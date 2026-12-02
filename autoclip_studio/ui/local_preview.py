@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, Signal, Slot
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QWidget,
+    QFrame, QHBoxLayout, QPushButton, QWidget,
 )
 
 from ..media import probe
@@ -16,6 +16,7 @@ from ..thumbnails import extract_frame_at
 from cv2 import error as OpenCVError
 
 from .source_preview import SourcePreviewCard, duration_text, source_aspect
+from .theme import SPACING
 
 
 LOCAL_VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v"}
@@ -101,17 +102,13 @@ class LocalVideoDropZone(QFrame):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("card")
         self.setAcceptDrops(True)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
-        self.label = QLabel("Drop a local video here.", objectName="muted")
-        self.label.setWordWrap(True)
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(SPACING["sm"])
         self.browse_btn = QPushButton("Browse Video…")
         self.browse_btn.clicked.connect(self.browse_requested.emit)
-        layout.addWidget(self.label, 1)
-        layout.addWidget(self.browse_btn)
+        self.row.addWidget(self.browse_btn)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -163,7 +160,7 @@ class LocalVideoPreview(SourcePreviewCard):
     def _fetch(self) -> None:
         target = self.video_path
         if target is not None:
-            self.present("fetching", "Reading local video metadata…")
+            self.present("fetching", "Reading video details…")
             self.request(target, lambda manager: _load_local_preview(target, manager), "Local video probe")
 
     def clear(self) -> None:
@@ -187,7 +184,7 @@ class LocalVideoPreview(SourcePreviewCard):
             f"{meta.fps:.2f} fps" if isfinite(meta.fps) and meta.fps > 0 else "",
         )))
         self.present("ready", "Local video ready", title=meta.filename, stats=stats,
-                     additional=f"File size: {_format_size(meta.file_size)}", image=image, clock=clock)
+                     additional=f"File size: {_format_size(meta.file_size)}", image=image)
         self.metadata_changed.emit(meta)
 
     @Slot(str)

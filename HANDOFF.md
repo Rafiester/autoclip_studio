@@ -2,9 +2,16 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Publishing Studio Phase 1
+**Current Phase:** Project workspace refinement
 
 ## Execution Status
+
+### Project workspace refinement
+
+- The footer and scroll viewport are separate layout siblings with a 24 px scroll inset, 20 px separation and 20 px bottom page margin. Footer buttons stay labelled on narrow windows and wrap below the summary.
+- Source details use a compact placeholder, real thumbnail and conditional replay within one section. A scroll anchor follows both thumbnail and replay layout updates. Local sources keep file browsing, drag-and-drop and SRT import.
+- Clip Settings uses its natural height, with equal-width cards on incomplete format rows and a stable 224 px composition canvas. Framing and Captions pairs on wide windows and stacks on narrow ones. Hybrid weighting and Advanced Options fit inline with the existing preference bindings.
+- The Cocoa source app verification used existing cached YouTube thumbnails and replay data, a local video fixture, and Light, Dark and System themes. The native checks passed at 2.0 and 2.5 device pixel ratios, and 23 focused tests passed. Captures are in `/tmp/autoclip-project-refinement/native` and `/tmp/autoclip-project-refinement/scaled`. Windows runtime verification remains open. The pre-change checkpoint is `checkpoint/project-simplification-before` at `d246654`.
 
 ### Publishing Studio Phase 1
 

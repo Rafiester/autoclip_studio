@@ -71,7 +71,7 @@ class YouTubePreview(SourcePreviewCard):
             return
         self.debounce.stop()
         self.metadata_unavailable = False
-        self.present("fetching", "Fetching video metadata…")
+        self.present("fetching", "Loading video details…")
         self.request(video_id, lambda manager: _load_preview(video_id, manager), "Video detection")
 
     @Slot(object)
@@ -93,7 +93,7 @@ class YouTubePreview(SourcePreviewCard):
             stats="  ·  ".join(filter(None, (f"{clock} ({words})" if words else "",
                             f"Up to {metadata.resolution}" if metadata.resolution else "",
                             aspect_from_resolution(metadata.resolution)))),
-            additional="  ·  ".join(filter(None, (views, upload))), image=image, clock=clock,
+            additional="  ·  ".join(filter(None, (views, upload))), image=image,
         )
         self.metadata_changed.emit(metadata)
 

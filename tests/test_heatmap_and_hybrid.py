@@ -184,7 +184,7 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
         win.show_page(win.PAGE_PROJECT)
 
         assert win.highlight_mode_combo.currentData() == "smart"
-        assert win.highlight_mode_note.text() == "Ready to generate. No API configuration required."
+        assert win.highlight_mode_note.isHidden()
         assert win.project_config_shortcut.toolTip() == "Transcription settings"
         win._select_highlight_mode("hybrid")
         # Metadata refresh preserves the selected mode.
@@ -200,7 +200,7 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
         app.processEvents()
         assert win.highlight_mode_combo.currentData() == "hybrid"
         assert win.heatmap_widget.isVisible()
-        assert "Available" in win.heatmap_widget.availability_chip.text()
+        assert win.heatmap_widget.graph.isVisible()
         assert "Manual: id" in win.yt_subtitles_hint.text()
 
         # Missing replay data offers both explicit alternatives for Hybrid.
@@ -220,7 +220,7 @@ def test_ui_heatmap_mode_fallback_and_clip_score_breakdown(tmp_path: Path, monke
         assert win.highlight_mode_combo.currentData() == "hybrid"
         win.highlight_switch_smart.click()
         assert win.highlight_mode_combo.currentData() == "smart"
-        assert win.highlight_mode_note.text() == "Replay data unavailable. Using local analysis instead."
+        assert win.highlight_mode_note.isHidden()
 
         # Generated Clips detail panel shows Combined, AI, Replay scores & selection reason
         win.show_page(win.PAGE_CLIPS)
