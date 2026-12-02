@@ -23,10 +23,18 @@ from .theme import SPACING, theme_manager
 
 
 class ReviewPublishingDialog(QDialog):
-    def __init__(self, parent, drafts: list[PublishingDraft], mode: PublishingMode, *, preview_only: bool) -> None:
+    def __init__(
+        self,
+        parent,
+        drafts: list[PublishingDraft],
+        mode: PublishingMode,
+        *,
+        preview_only: bool,
+        warnings: list[str] | None = None,
+    ) -> None:
         title = {
-            PublishingMode.NOW: "Review publishing preview",
-            PublishingMode.SCHEDULE: "Review schedule",
+            PublishingMode.NOW: "Review publishing preview" if preview_only else "Confirm Facebook publication",
+            PublishingMode.SCHEDULE: "Review schedule" if preview_only else "Confirm remote Facebook schedule",
             PublishingMode.DRAFT: "Review drafts",
         }[mode]
         super().__init__(parent, windowTitle=title)
@@ -42,6 +50,15 @@ class ReviewPublishingDialog(QDialog):
                 PublishingMode.DRAFT: "Drafts are saved on this device and can be reopened in Manage Content.",
             }[mode]
             layout.addWidget(label(detail, "helperText"))
+        else:
+            detail = {
+                PublishingMode.NOW: "Selected Reels will be uploaded and published immediately to your authorized Facebook Page.",
+                PublishingMode.SCHEDULE: "Selected Reels will be uploaded and registered with Facebook's server-side scheduler (10 minutes to 29 days ahead).",
+                PublishingMode.DRAFT: "Drafts are saved locally on this device and will not be uploaded until you confirm publication.",
+            }[mode]
+            layout.addWidget(label(detail, "helperText"))
+        if warnings:
+            layout.addWidget(label("Warnings:\n• " + "\n• ".join(warnings), "muted"))
         scroll, body = scroll_column()
         for draft in drafts:
             panel, summary = card()
@@ -59,8 +76,8 @@ class ReviewPublishingDialog(QDialog):
         actions.addStretch()
         actions.addWidget(button("Back", self.reject))
         action = {
-            PublishingMode.NOW: "Run Publishing Preview" if preview_only else "Publish",
-            PublishingMode.SCHEDULE: "Save Local Schedule" if preview_only else "Confirm Schedule",
+            PublishingMode.NOW: "Run Publishing Preview" if preview_only else "Upload & Publish",
+            PublishingMode.SCHEDULE: "Save Local Schedule" if preview_only else "Upload & Schedule",
             PublishingMode.DRAFT: "Save Drafts",
         }[mode]
         actions.addWidget(button(action, self.accept, variant="primary"))
@@ -68,8 +85,9 @@ class ReviewPublishingDialog(QDialog):
 
 
 class ScheduleTab(QWidget):
-    def __init__(self, auto_schedule) -> None:
+    def __init__(self, auto_schedule, *, preview_only: bool = True) -> None:
         super().__init__()
+        self.preview_only = preview_only
         self.records: list[PublicationRecord] = []
         self.marked: set[QDate] = set()
         self.zone = system_timezone_id()
@@ -79,7 +97,12 @@ class ScheduleTab(QWidget):
         top.addWidget(label("Content calendar", "sectionTitle"), 1)
         top.addWidget(button("Auto Schedule", auto_schedule, icon="calendar", variant="primary"))
         body.addLayout(top)
-        body.addWidget(label(f"Calendar timezone: {self.zone}. Local plans and labelled demo posts appear here.", "muted"))
+        subtitle = (
+            f"Calendar timezone: {self.zone}. Local plans and labelled demo posts appear here."
+            if preview_only
+            else f"Calendar timezone: {self.zone}. Local schedule drafts, pending uploads, confirmed Facebook schedules, and failed items appear here."
+        )
+        body.addWidget(label(subtitle, "muted"))
 
         calendar_card, calendar_layout = card()
         self.calendar = QCalendarWidget()
@@ -131,8 +154,22 @@ class ScheduleTab(QWidget):
         self.refresh()
 
     def set_records(self, records: list[PublicationRecord]) -> None:
-        self.records = [record for record in records if record.job.status == PublishingStatus.SCHEDULED
-                        and record.draft.schedule is not None]
+        self.records = [
+            record for record in records
+            if record.draft.schedule is not None
+            and record.job.status in {
+                PublishingStatus.SCHEDULED,
+                PublishingStatus.DRAFT,
+                PublishingStatus.WAITING,
+                PublishingStatus.UPLOADING,
+                PublishingStatus.UPLOADED,
+                PublishingStatus.PROCESSING,
+                PublishingStatus.PUBLISHING,
+                PublishingStatus.PUBLISHED,
+                PublishingStatus.FAILED,
+                PublishingStatus.UNKNOWN,
+            }
+        ]
         self.records.sort(key=lambda record: record.draft.schedule.instant())
         self.refresh()
 
@@ -188,8 +225,22 @@ class ScheduleTab(QWidget):
             self.upcoming.addItem(item)
 
     @staticmethod
-    def _record_info(record):
-        kind = "Demo example" if record.demonstration else "Local preview"
+    def _record_info(record: PublicationRecord):
+        if record.demonstration:
+            kind = "Demo example"
+        elif record.job.status == PublishingStatus.SCHEDULED and record.remote_scheduled:
+            kind = "Confirmed on Facebook"
+        elif record.job.status == PublishingStatus.PUBLISHED:
+            kind = "Published"
+        elif record.job.status in {
+            PublishingStatus.WAITING, PublishingStatus.UPLOADING, PublishingStatus.UPLOADED,
+            PublishingStatus.PROCESSING, PublishingStatus.PUBLISHING,
+        }:
+            kind = str(record.job.status)
+        elif record.job.status in {PublishingStatus.FAILED, PublishingStatus.UNKNOWN}:
+            kind = str(record.job.status)
+        else:
+            kind = "Local draft schedule"
         return f"{record.draft.schedule.label()} • {kind}"
 
     def _jump_to_post(self, item):
@@ -200,15 +251,19 @@ class ScheduleTab(QWidget):
 
 class AutoScheduleDialog(QDialog):
     def __init__(self, parent, service: PublishingService, drafts: list[PublishingDraft], selected: set[str]) -> None:
-        super().__init__(parent, windowTitle="Auto Schedule preview")
+        super().__init__(parent, windowTitle="Auto Schedule preview" if service.preview_only else "Auto Schedule")
         self.resize(710, 720)
         self.service = service
         self.drafts = drafts
         self.proposals: list[PublishingDraft] = []
         root = column(self, margin=SPACING["lg"])
         root.addWidget(label("Auto Schedule", "sectionTitle"))
-        root.addWidget(label("Distribute clips across a local schedule. Review and adjust individual times before saving.",
-                             "muted"))
+        root.addWidget(label(
+            "Distribute clips across a local schedule. Review and adjust individual times before saving."
+            if service.preview_only
+            else "Generate a proposed posting schedule locally. Review and confirm before uploading to Facebook.",
+            "muted",
+        ))
         self.scroll, layout = scroll_column()
         root.addWidget(self.scroll, 1)
         self.clips = PublishingList("Clips to schedule", height=108)

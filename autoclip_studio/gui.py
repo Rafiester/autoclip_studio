@@ -35,7 +35,7 @@ from .paths import APP_ROOT, CACHE_DIR, LOG_DIR, OUTPUT_DIR, asset_path, ensure_
 from .pipeline import Pipeline
 from .project_naming import derive_project_name, resolve_existing_project_output_dir
 from .providers import AIProvider, ProviderError
-from .publishing import MockPublishingService
+from .publishing import FacebookPublishingService
 from .smart_reframe import REFRAME_MODES, REFRAME_STYLES
 from .speech_engine import MODELS
 from .storage import CleanupResult, StorageService
@@ -186,7 +186,10 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._clips_page())                               # 2: clips
         self.stack.addWidget(self._templates_page())                           # 3: templates
         self.publishing = PublishingStudio(
-            MockPublishingService(self.database.path.with_suffix(".publishing.json")),
+            FacebookPublishingService(
+                self.database.path.with_suffix(".publishing.json"),
+                resolve_clip=self.database.get_clip,
+            ),
             self.database.clips, self.database.get_clip,
         )
         self.publishing.preview_requested.connect(self._mount_publishing_preview)
@@ -1143,16 +1146,24 @@ class MainWindow(QMainWindow):
     def _storage_scan_options(self) -> dict:
         playing_path = (self.player.source().toLocalFile()
                         if self.player.playbackState() != QMediaPlayer.PlaybackState.StoppedState else "")
+        publishing_ids = (
+            self.publishing.service.protected_clip_ids()
+            if hasattr(self, "publishing") else frozenset()
+        )
         return {
             "output": str(self.settings.data.get("output_dir") or ""),
             "in_use": (self.local_source_input.text().strip(), self.srt_input.text().strip(),
                        playing_path, self.caption_library.player.source().toLocalFile()),
             "busy_ids": self.thumb_runner.busy_ids(),
+            "publishing_protected_ids": publishing_ids,
         }
 
     def _prepare_storage_cleanup(self, generated: bool) -> str:
         if self.closing or self.worker_thread or self.utility_threads or self.caption_library.busy:
             return "Cleanup is unavailable while media tasks are running. Try again when they finish."
+        if generated and hasattr(self, "publishing") and hasattr(self.publishing.service, "has_active_uploads"):
+            if self.publishing.service.has_active_uploads():
+                return "Some clips are required by pending publishing jobs. Wait for active uploads to finish."
         if self.youtube_preview.busy or self.youtube_preview.debounce.isActive() or self.local_preview.busy:
             return "A source preview is updating. Try again when it finishes."
         if not self._storage_lock.tryLock(0):
@@ -2346,6 +2357,27 @@ class MainWindow(QMainWindow):
     def execute_clip_deletion(self, clips: list[dict], *, delete_files: bool = False) -> None:
         if self.storage_view.cleaning:
             return
+        protected_ids = (
+            self.publishing.service.protected_clip_ids()
+            if delete_files and hasattr(self, "publishing") else frozenset()
+        )
+        blocked_clips = [c for c in clips if str(c.get("id") or "") in protected_ids]
+        eligible_clips = [c for c in clips if str(c.get("id") or "") not in protected_ids]
+        if blocked_clips and not eligible_clips:
+            QMessageBox.warning(
+                self,
+                "Protected publishing clips",
+                "Some clips are required by pending publishing jobs.\n\n"
+                "Remove or complete those publishing drafts/jobs in Publishing Studio before deleting their local video files.",
+            )
+            return
+        if blocked_clips:
+            QMessageBox.information(
+                self,
+                "Some clips protected",
+                f"{len(blocked_clips)} clip(s) were skipped because some clips are required by pending publishing jobs.",
+            )
+        clips = eligible_clips
         def _release_handles(target_paths: set[Path]) -> None:
             active_src = self.player.source().toLocalFile()
             current_clip = self._selected_clip()
@@ -2901,6 +2933,8 @@ class MainWindow(QMainWindow):
         if not self.closing:
             self.closing = True
             self.publishing.create.stop_metrics.set()
+            if hasattr(self.publishing.service, "shutdown"):
+                self.publishing.service.shutdown()
             self.settings.update_ui_state({
                 "window_width": int(self.width()),
                 "window_height": int(self.height()),

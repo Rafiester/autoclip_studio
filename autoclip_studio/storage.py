@@ -133,6 +133,7 @@ class StorageSnapshot:
     missing: int = 0
     inaccessible: int = 0
     excluded_clips: int = 0
+    publishing_protected_clips: int = 0
     library_count: int = 0
     active_project: bool = False
 
@@ -220,7 +221,8 @@ class StorageService:
                 snapshot.inaccessible += 1
 
     def scan(self, *, output: str = "", in_use: tuple[str, ...] = (),
-             busy_ids: frozenset[str] = frozenset()) -> StorageSnapshot:
+             busy_ids: frozenset[str] = frozenset(),
+             publishing_protected_ids: frozenset[str] = frozenset()) -> StorageSnapshot:
         snapshot = StorageSnapshot()
         projects = {p["id"]: p for p in self.db.projects(-1)}
         clips = self.db.clips(-1)
@@ -304,14 +306,17 @@ class StorageService:
                 continue
             if info is not None:
                 account(path, info, snapshot.videos)
-            blocked = (pid in retry_ids or clip["id"] in busy_ids or path in live_refs or clip_paths[path] != 1
-                       or bool(info and info.st_nlink != 1))
+            pub_protected = clip["id"] in publishing_protected_ids
+            blocked = (pid in retry_ids or clip["id"] in busy_ids or pub_protected or path in live_refs
+                       or clip_paths[path] != 1 or bool(info and info.st_nlink != 1))
             if not blocked:
                 snapshot.generated[clip["id"]] = clip
                 if info is not None:
                     snapshot.generated_files[path] = StorageFile(path, _key(info))
             else:
                 snapshot.excluded_clips += 1
+                if pub_protected:
+                    snapshot.publishing_protected_clips += 1
             if manifest_owned:
                 for name in ("project.json", "transcript.json", "transcript.srt"):
                     metadata = folder / name

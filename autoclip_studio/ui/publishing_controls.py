@@ -8,12 +8,16 @@ from PySide6.QtCore import QDate, QObject, QSize, QTime, QTimeZone, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QBoxLayout, QComboBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QProgressBar, QScrollArea, QSizePolicy, QTimeEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QTimeEdit,
     QPushButton, QVBoxLayout, QWidget,
 )
 
+from ..config import credential_store_name
+from ..facebook_api import FACEBOOK_GRAPH_API_VERSION
 from ..paths import ASSETS_DIR
 from ..publishing import AccountIdentity, PublishingJobState, PublishingService, PublishingStatus, system_timezone_id
+from ..storage import format_storage_bytes
+from ..worker import FunctionThread
 from .components import StatusBadge, make_button, sync_button_icon
 from .dropdown import apply_dropdown_system
 from .icons import lucide_icon
@@ -274,17 +278,43 @@ class AccountConnection(QFrame):
         self.refresh()
 
     def refresh(self) -> None:
-        connected = bool(self.service.connection.pages)
-        destination = self.destination if self.destination in self.service.connection.pages else None
-        self.title.setText(destination.name if destination else
-                           "Facebook demonstration Pages" if connected else "Connect Facebook Page")
-        self.detail.setText(
-            "Demo account connected" if connected
-            else "Use a demo account to preview publishing and scheduling."
-        )
-        self.action.setText("Manage Account" if connected else "Connect Account")
+        pages = self.service.connection.pages
+        connected = bool(pages)
+        destination = self.destination if self.destination in pages else (pages[0] if connected else None)
+        if self.service.preview_only:
+            self.title.setText(destination.name if destination else
+                               "Facebook demonstration Pages" if connected else "Connect Facebook Page")
+            self.detail.setText(
+                "Demo account connected" if connected
+                else "Use a demo account to preview publishing and scheduling."
+            )
+            self.action.setText("Manage Account" if connected else "Connect Account")
+            return
+
+        if connected and destination is not None:
+            self.title.setText(destination.name)
+            if self.service.connection.error:
+                self.detail.setText(f"Page ID {destination.id} • {self.service.connection.error}")
+            else:
+                self.detail.setText(
+                    f"Page ID {destination.id} • Verified via Graph API {FACEBOOK_GRAPH_API_VERSION}"
+                )
+            self.action.setText("Manage Account")
+        else:
+            self.title.setText("Connect Facebook Page")
+            self.detail.setText(
+                self.service.connection.error
+                or f"Authorize a Facebook Page with a Page Access Token ({credential_store_name()})."
+            )
+            self.action.setText("Connect Account")
 
     def manage(self) -> None:
+        if self.service.preview_only:
+            self._manage_demo()
+        else:
+            self._manage_facebook()
+
+    def _manage_demo(self) -> None:
         dialog = QDialog(self, windowTitle="Facebook account preview")
         dialog.setMinimumWidth(420)
         layout = column(dialog, margin=SPACING["lg"])
@@ -323,37 +353,230 @@ class AccountConnection(QFrame):
         layout.addWidget(done, alignment=Qt.AlignmentFlag.AlignRight)
         dialog.exec()
 
+    def _manage_facebook(self) -> None:
+        dialog = QDialog(self, windowTitle="Connect Facebook Page")
+        dialog.setMinimumWidth(520)
+        layout = column(dialog, margin=SPACING["lg"])
+        layout.addWidget(label("Facebook Page connection", "sectionTitle"))
+        layout.addWidget(label(
+            f"Enter your Facebook Page ID and an authorized Page Access Token. "
+            f"Tokens are stored securely in {credential_store_name()} and never saved in plain text.",
+            "muted",
+        ))
+
+        pages = self.service.connection.pages
+        current_page = self.destination if self.destination in pages else (pages[0] if pages else None)
+
+        page_id_input = add_field(
+            layout,
+            "Facebook Page ID",
+            QLineEdit(current_page.id if current_page else "", placeholderText="Numeric Page ID (e.g. 123456789012345)"),
+        )
+        token_host = QWidget(objectName="publishingLayout")
+        token_row = row_layout(token_host, gap=SPACING["xs"])
+        token_input = QLineEdit(placeholderText="Paste Page Access Token (stored in secure credential store)")
+        token_input.setEchoMode(QLineEdit.EchoMode.Password)
+        toggle_vis = button("Show", None, variant="subtle")
+
+        def _toggle_token():
+            masked = token_input.echoMode() == QLineEdit.EchoMode.Password
+            token_input.setEchoMode(QLineEdit.EchoMode.Normal if masked else QLineEdit.EchoMode.Password)
+            toggle_vis.setText("Hide" if masked else "Show")
+
+        toggle_vis.clicked.connect(_toggle_token)
+        token_row.addWidget(token_input, 1)
+        token_row.addWidget(toggle_vis)
+        add_field(layout, "Page Access Token", token_host)
+
+        status_label = label(self.service.connection.status_message or "Not connected", "muted")
+        layout.addWidget(status_label)
+
+        diag_toggle = button("Permission & API diagnostics", None, variant="subtle")
+        diag_label = label("\n".join(self.service.connection.diagnostics), "helperText")
+        diag_label.setVisible(False)
+
+        def _toggle_diag():
+            diag_label.setVisible(not diag_label.isVisible())
+
+        diag_toggle.clicked.connect(_toggle_diag)
+        layout.addWidget(diag_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(diag_label)
+
+        actions = row_layout()
+        connect_btn = button("Reconnect" if pages else "Connect Account", None, variant="primary")
+        test_btn = button("Test Connection", None)
+        disconnect_btn = button("Disconnect", None, variant="danger")
+        done_btn = button("Done", dialog.accept)
+        for act in (connect_btn, test_btn, disconnect_btn):
+            actions.addWidget(act)
+        actions.addStretch()
+        layout.addLayout(actions)
+        layout.addWidget(done_btn, alignment=Qt.AlignmentFlag.AlignRight)
+
+        active_threads: list[FunctionThread] = []
+
+        def _sync_buttons(busy: bool = False):
+            connected = bool(self.service.connection.pages)
+            connect_btn.setText("Reconnect" if connected else "Connect Account")
+            connect_btn.setEnabled(not busy)
+            test_btn.setEnabled(connected and not busy)
+            disconnect_btn.setEnabled(connected and not busy)
+            done_btn.setEnabled(not busy)
+            diag_text = "\n".join(self.service.connection.diagnostics)
+            diag_label.setText(diag_text or "No diagnostics recorded yet.")
+            diag_toggle.setVisible(bool(diag_text))
+
+        def _run_async(fn, on_ok, label_text: str):
+            _sync_buttons(busy=True)
+            status_label.setText(label_text)
+            thread = FunctionThread(fn, dialog, operation=label_text)
+            active_threads.append(thread)
+
+            def _ok(res):
+                on_ok(res)
+                self.refresh()
+                self.changed.emit()
+                _sync_buttons(busy=False)
+
+            def _err(err_msg: str):
+                status_label.setText(err_msg)
+                _sync_buttons(busy=False)
+
+            def _fin():
+                if thread in active_threads:
+                    active_threads.remove(thread)
+
+            thread.succeeded.connect(_ok)
+            thread.failed.connect(_err)
+            thread.finished.connect(_fin)
+            thread.start()
+
+        def _do_connect():
+            pid = page_id_input.text().strip()
+            tok = token_input.text().strip()
+            if not pid or not tok:
+                status_label.setText("Enter both a numeric Facebook Page ID and a Page Access Token.")
+                return
+
+            def _work():
+                return self.service.connect_account_credentials(pid, tok)
+
+            def _done(ver):
+                token_input.clear()
+                status_label.setText(
+                    f"Verified {ver.primary_page.name} (ID: {ver.primary_page.id}). "
+                    + ("Ready to publish Reels." if ver.primary_page.can_publish else "Publishing permission is missing.")
+                )
+
+            _run_async(_work, _done, "Verifying Facebook Page and permissions…")
+
+        def _do_test():
+            pid = page_id_input.text().strip() or (self.service.connection.pages[0].id if self.service.connection.pages else None)
+            _run_async(
+                lambda: self.service.test_connection(pid),
+                lambda msg: status_label.setText(str(msg)),
+                "Testing Facebook Page connection…",
+            )
+
+        def _do_disconnect():
+            answer = QMessageBox.question(
+                dialog,
+                "Disconnect Facebook Page?",
+                "Remove the stored Facebook Page Access Token from this device? Published Facebook Reels will not be affected.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.service.disconnect_account()
+            token_input.clear()
+            status_label.setText("Disconnected. Stored access tokens were removed from this device.")
+            self.refresh()
+            self.changed.emit()
+            _sync_buttons(busy=False)
+
+        connect_btn.clicked.connect(_do_connect)
+        test_btn.clicked.connect(_do_test)
+        disconnect_btn.clicked.connect(_do_disconnect)
+        _sync_buttons(busy=False)
+        dialog.exec()
+        for t in list(active_threads):
+            if t.isRunning():
+                t.wait(1500)
+
 
 class JobStatusDetails(QWidget):
-    """Status, progress, remote state and retry presentation for a service job snapshot."""
+    """Status, progress, transfer metrics, remote state, and expandable technical diagnostics."""
 
     def __init__(self, state: PublishingJobState, *, demonstration=False) -> None:
         super().__init__()
         self.demonstration = demonstration
         layout = column(self, gap=SPACING["sm"])
         self.badge = StatusBadge()
+        self.operation = label(role="helperText")
         self.message = label(role="muted")
         self.progress = QProgressBar()
         self.progress.setAccessibleName("Upload progress")
+        self.transfer = label(role="helperText")
         self.error = label(role="muted")
         self.remote = label(role="helperText")
         self.retry = label(role="helperText")
-        for widget in (self.badge, self.message, self.progress, self.error, self.remote, self.retry):
+        self.diag_toggle = button("Show technical details", self._toggle_diag, variant="subtle")
+        self.diag_detail = label(role="helperText")
+        self.diag_detail.hide()
+        for widget in (
+            self.badge, self.operation, self.message, self.progress, self.transfer,
+            self.error, self.remote, self.retry, self.diag_toggle, self.diag_detail,
+        ):
             layout.addWidget(widget)
         self.display(state)
 
+    def _toggle_diag(self) -> None:
+        show = not self.diag_detail.isVisible()
+        self.diag_detail.setVisible(show)
+        self.diag_toggle.setText("Hide technical details" if show else "Show technical details")
+
     def display(self, state: PublishingJobState) -> None:
         tone = {
-            PublishingStatus.PUBLISHED: "success", PublishingStatus.FAILED: "danger",
-            PublishingStatus.SCHEDULED: "info", PublishingStatus.READY: "info",
+            PublishingStatus.PUBLISHED: "success",
+            PublishingStatus.FAILED: "danger",
+            PublishingStatus.UNKNOWN: "warning",
+            PublishingStatus.CANCELLED: "neutral",
+            PublishingStatus.SCHEDULED: "info",
+            PublishingStatus.READY: "info",
+            PublishingStatus.WAITING: "info",
+            PublishingStatus.UPLOADING: "info",
+            PublishingStatus.UPLOADED: "info",
+            PublishingStatus.PROCESSING: "info",
+            PublishingStatus.PUBLISHING: "info",
         }.get(state.status, "neutral")
         suffix = " · Demo" if self.demonstration else ""
         self.badge.set_status(f"{state.status}{suffix}", tone)
         self.progress.setVisible(state.progress is not None)
         self.progress.setValue(state.progress or 0)
+
+        transfer_text = ""
+        if state.total_bytes > 0:
+            pct = f"{state.progress}%" if state.progress is not None else ""
+            transfer_text = f"{format_storage_bytes(state.bytes_uploaded)} / {format_storage_bytes(state.total_bytes)}"
+            if pct:
+                transfer_text += f" ({pct})"
+            if state.speed_bps > 0:
+                transfer_text += f" • {format_storage_bytes(int(state.speed_bps))}/s"
+
+        tech = state.error.technical_detail if state.error else ""
+        self.diag_detail.setText(tech)
+        self.diag_toggle.setVisible(bool(tech))
+        if not tech:
+            self.diag_detail.hide()
+
         for widget, value in (
-            (self.message, state.message), (self.error, state.error.message if state.error else ""),
-            (self.remote, state.remote_status), (self.retry, "Retry available" if state.error and state.error.retryable else ""),
+            (self.operation, state.operation),
+            (self.message, state.message),
+            (self.transfer, transfer_text),
+            (self.error, state.error.message if state.error else ""),
+            (self.remote, f"Remote status: {state.remote_status}" if state.remote_status else ""),
+            (self.retry, "Retry available" if state.error and state.error.retryable else ""),
         ):
             widget.setText(value)
             widget.setVisible(bool(value))

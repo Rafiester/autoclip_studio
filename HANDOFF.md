@@ -2,9 +2,25 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Project workspace refinement
+**Current Phase:** Phase 2 — Facebook Publishing Engine Implementation
 
 ## Execution Status
+
+### Phase 2: Facebook Publishing Engine Implementation
+
+- **Meta Graph API Foundation & Security ([`autoclip_studio/facebook_api.py`](autoclip_studio/facebook_api.py)):**
+  - Verified and pinned Meta Graph API **`v27.0`** for Facebook Reels (`POST /{page_id}/video_reels` `start` → streamed binary `rupload.facebook.com` → `finish` with `PUBLISHED`/`SCHEDULED` + `scheduled_publish_time` → `GET /{video_id}?fields=status,permalink_url,post_id`).
+  - Implemented strict HTTPS host allowlist (`graph.facebook.com`, `rupload.facebook.com`), `redact_secrets()`, `normalize_permalink_url()`, FFprobe-based `validate_reel_media()` (`9:16`, `>= 540×960`, `3–90s`, H.264/HEVC, AAC, `<= 1 GB`, no auto-reencoding), and `FacebookCredentialStore` backed exclusively by OS secure storage (macOS Keychain / Windows Credential Manager) with fail-safe rejection of `fail`/`null`/`plaintext` keyring backends.
+- **Durable Publishing Engine & Queue ([`autoclip_studio/publishing.py`](autoclip_studio/publishing.py)):**
+  - Implemented `FacebookPublishingService` with versioned atomic persistence (`QLockFile` + `QSaveFile`, strictly secret-free), sequential background queue worker, streamed chunked uploads with live byte/speed progress, remote scheduling validation (`10 minutes` to `29 days`, timezone-aware including `Asia/Jakarta`), restart recovery, duplicate protection (persisting `remote_video_id` before transfer and reconciling via `get_video_status` before retrying; `Status Unknown` on ambiguous finalization), and `protected_clip_ids()`.
+- **Approved UI & Storage Protection ([`autoclip_studio/ui/publishing_controls.py`](autoclip_studio/ui/publishing_controls.py), [`autoclip_studio/ui/publishing_workspace.py`](autoclip_studio/ui/publishing_workspace.py), [`autoclip_studio/ui/publishing_create.py`](autoclip_studio/ui/publishing_create.py), [`autoclip_studio/ui/publishing_schedule.py`](autoclip_studio/ui/publishing_schedule.py), [`autoclip_studio/storage.py`](autoclip_studio/storage.py), [`autoclip_studio/ui/storage_view.py`](autoclip_studio/ui/storage_view.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):**
+  - Replaced `MockPublishingService` in `MainWindow` with `FacebookPublishingService` while preserving the approved Phase 1 UI layout and keeping `MockPublishingService` isolated for dev/tests.
+  - Integrated `protected_clip_ids()` and `has_active_uploads()` into `StorageService.scan()`, `StorageView`, `_prepare_storage_cleanup()`, and Generated Clips deletion (`execute_clip_deletion()`) so pending/active/draft publishing clips cannot be silently deleted.
+- **Documentation & Verification:**
+  - Added [`docs/FACEBOOK_PUBLISHING.md`](docs/FACEBOOK_PUBLISHING.md) and updated [`docs/PUBLISHING_STUDIO_HANDOFF.md`](docs/PUBLISHING_STUDIO_HANDOFF.md).
+  - Pre-change checkpoint tag: `checkpoint/publishing-studio-phase-2-before` at `d246654`. Preserved existing uncommitted UI polish files (`dependency_view.py`, `theme.py`) outside Phase 2 commit scope.
+  - Automated tests on macOS Apple Silicon ARM64 (Python 3.12.16, PySide6 6.8.3): `tests/test_facebook_publishing.py` (12 passed), `tests/test_publishing_studio.py` (4 passed), `tests/test_storage.py` (7 passed), `tests/test_generated_clips_bulk.py` (3 passed), plus regression runs (`test_smart_detection.py`, `test_persistent_settings.py`, `test_project_workspace.py`) and native Cocoa `MainWindow` smoke (`MAINWINDOW_PHASE2_SMOKE_OK`).
+  - **Unverified / Platform limits:** Live Facebook Page publication was not executed because no authorized Facebook Page Access Token was provided in this environment (manual live verification checklist documented in `docs/FACEBOOK_PUBLISHING.md`). Native Windows runtime verification remains to be executed on Windows.
 
 ### Project workspace refinement
 

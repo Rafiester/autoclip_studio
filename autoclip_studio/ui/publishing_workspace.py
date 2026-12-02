@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedWidget, QWidget,
 )
 
+from ..facebook_api import FACEBOOK_GRAPH_API_VERSION
 from ..publishing import PublicationRecord, PublishingMode, PublishingService, PublishingStatus
 from .components import EmptyState
 from .motion import AnimatedHoverButton
@@ -46,7 +47,12 @@ class ManageContentTab(QWidget):
         scroll, body = scroll_column()
         column(self).addWidget(scroll, 1)
         body.addWidget(label("Publishing library", "sectionTitle"))
-        body.addWidget(label("Review your local drafts and schedules. Sample history is labelled Demo.", "muted"))
+        subtitle = (
+            "Review your local drafts and schedules. Sample history is labelled Demo."
+            if service.preview_only
+            else "Track local drafts, active uploads, confirmed Facebook schedules, and publishing history."
+        )
+        body.addWidget(label(subtitle, "muted"))
         metrics = QGridLayout()
         metrics.setHorizontalSpacing(SPACING["sm"])
         self.metrics = {}
@@ -69,7 +75,16 @@ class ManageContentTab(QWidget):
         self.search = QLineEdit(placeholderText="Search title, caption, or Page")
         self.search.setAccessibleName("Search publishing records")
         self.search.setClearButtonEnabled(True)
-        self.filter = combo([("All", ""), *((title, str(status)) for title, status in FILTERS)])
+        filter_choices = [
+            ("All", ""),
+            *((title, str(status)) for title, status in FILTERS),
+        ]
+        if not service.preview_only:
+            filter_choices.extend([
+                ("Queued / Active", "__active__"),
+                ("Status Unknown", str(PublishingStatus.UNKNOWN)),
+            ])
+        self.filter = combo(filter_choices)
         self.filter.setAccessibleName("Filter by publishing status")
         self.filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         filters.addWidget(self.search, 1)
@@ -88,9 +103,11 @@ class ManageContentTab(QWidget):
         self.edit = button("Edit Draft", self._edit, icon="edit-3")
         self.more = button("More Actions", None)
         self.menu = QMenu(self.more)
-        self.remove_action = self.menu.addAction("Remove Local Record", self._remove)
-        self.retry_action = self.menu.addAction("Retry Preview", self._retry)
+        self.refresh_action = self.menu.addAction("Refresh Status", self._reconcile)
+        self.retry_action = self.menu.addAction("Retry Preview" if service.preview_only else "Retry", self._retry)
+        self.cancel_action = self.menu.addAction("Cancel Upload", self._cancel)
         self.open_action = self.menu.addAction("Open Published Post", self._open)
+        self.remove_action = self.menu.addAction("Remove Local Record", self._remove)
         self.more.setMenu(self.menu)
         for control in (self.details, self.edit, self.more):
             actions.addWidget(control)
@@ -117,8 +134,15 @@ class ManageContentTab(QWidget):
         self.items.clear()
         query = self.search.text().strip().casefold()
         status = self.filter.currentData()
+        active_set = {
+            PublishingStatus.WAITING, PublishingStatus.UPLOADING, PublishingStatus.UPLOADED,
+            PublishingStatus.PROCESSING, PublishingStatus.PUBLISHING,
+        }
         for record in self.records.values():
-            if status and record.job.status != status:
+            if status == "__active__":
+                if record.job.status not in active_set:
+                    continue
+            elif status and record.job.status != status:
                 continue
             draft = record.draft
             clip = self.resolve_clip(draft.clip.id) if not record.demonstration else None
@@ -128,11 +152,22 @@ class ManageContentTab(QWidget):
             if query not in search_text:
                 continue
             timing = draft.schedule.label() if draft.schedule else record.published_at
-            kind = " • Demo" if record.demonstration else " • Local preview" if draft.schedule else ""
+            status_label = str(record.job.status)
+            if record.job.status == PublishingStatus.UPLOADING and record.job.progress is not None:
+                status_label = f"Uploading ({record.job.progress}%)"
+            if record.demonstration:
+                kind = " • Demo"
+            elif record.job.status == PublishingStatus.SCHEDULED and record.remote_scheduled:
+                kind = " • Confirmed on Facebook"
+            elif record.job.status == PublishingStatus.SCHEDULED and draft.schedule:
+                kind = " • Local preview" if self.service.preview_only else " • Local draft"
+            else:
+                kind = ""
             available = bool(clip and CreateTab.file_available(clip))
-            if not available and not record.demonstration:
+            needs_local = record.job.status not in {PublishingStatus.PUBLISHED} and not record.remote_scheduled
+            if not available and not record.demonstration and needs_local:
                 kind += " • Clip unavailable"
-            metadata = "  •  ".join((str(record.job.status) + kind, destination))
+            metadata = "  •  ".join((status_label + kind, destination))
             if timing:
                 metadata += f"\n{timing}"
             item = QListWidgetItem(clip_icon(clip.get("thumbnail_path", "") if available else ""),
@@ -158,11 +193,38 @@ class ManageContentTab(QWidget):
     def _sync_actions(self, *_args) -> None:
         record = self._current()
         self.details.setEnabled(record is not None)
-        self.edit.setVisible(bool(record and not record.demonstration and
-                                  record.job.status in {PublishingStatus.DRAFT, PublishingStatus.SCHEDULED}))
+        can_edit = bool(
+            record
+            and not record.demonstration
+            and (
+                record.job.status == PublishingStatus.DRAFT
+                or (record.job.status == PublishingStatus.SCHEDULED and not record.remote_scheduled)
+                or (record.job.status in {PublishingStatus.FAILED, PublishingStatus.CANCELLED} and not record.remote_video_id)
+            )
+        )
+        self.edit.setVisible(can_edit)
         self.edit.setText("Reschedule" if record and record.job.status == PublishingStatus.SCHEDULED else "Edit Draft")
-        self.remove_action.setVisible(bool(record and not record.demonstration))
-        self.retry_action.setVisible(bool(record and record.job.error and record.job.error.retryable))
+        self.refresh_action.setVisible(bool(
+            record and not record.demonstration and not self.service.preview_only and record.remote_video_id
+            and hasattr(self.service, "reconcile_record")
+        ))
+        self.cancel_action.setVisible(bool(
+            record and not record.demonstration and not self.service.preview_only
+            and record.job.status in {PublishingStatus.WAITING, PublishingStatus.UPLOADING}
+            and hasattr(self.service, "cancel_record")
+        ))
+        self.remove_action.setVisible(bool(
+            record and not record.demonstration
+            and record.job.status not in {PublishingStatus.UPLOADING, PublishingStatus.PUBLISHING}
+        ))
+        can_retry = bool(
+            record and (
+                (record.job.error and record.job.error.retryable)
+                or (not record.demonstration and record.job.status in {PublishingStatus.CANCELLED, PublishingStatus.UNKNOWN})
+            )
+            and record.job.status != PublishingStatus.PUBLISHED
+        )
+        self.retry_action.setVisible(can_retry)
         self.open_action.setVisible(bool(self._public_url(record)))
         self.more.setVisible(any(action.isVisible() for action in self.menu.actions()))
 
@@ -216,24 +278,53 @@ class ManageContentTab(QWidget):
     def view_details(self, *_args) -> None:
         self._details_dialog()
 
+    def _reconcile(self) -> None:
+        record = self._current()
+        if not record or not hasattr(self.service, "reconcile_record"):
+            return
+        try:
+            self.service.reconcile_record(record.id)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Refresh status", str(error))
+
+    def _cancel(self) -> None:
+        record = self._current()
+        if not record or not hasattr(self.service, "cancel_record"):
+            return
+        self.service.cancel_record(record.id)
+
     def _retry(self) -> None:
-        self._details_dialog(start_retry=True)
+        if self.service.preview_only:
+            self._details_dialog(start_retry=True)
+            return
+        record = self._current()
+        if not record or not hasattr(self.service, "retry_record"):
+            return
+        try:
+            self.service.retry_record(record.id)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Retry publishing", str(error))
 
     def _details_dialog(self, *, start_retry=False) -> None:
         if not (record := self._current()):
             return
         draft = record.draft
         dialog = QDialog(self, windowTitle="Publishing record")
-        dialog.resize(480, 390)
+        dialog.resize(510, 440)
         layout = column(dialog, margin=SPACING["lg"])
         layout.addWidget(label(draft.clip.title, "sectionTitle"))
         scroll, detail = scroll_column()
         layout.addWidget(scroll, 1)
         detail.addWidget(label(draft.account.name if draft.account else "No destination selected", "muted"))
         if draft.schedule:
-            detail.addWidget(label(draft.schedule.label(), "muted"))
+            sched_note = "Confirmed on Facebook" if record.remote_scheduled else "Local draft schedule"
+            detail.addWidget(label(f"{draft.schedule.label()} ({sched_note})", "muted"))
         if record.published_at:
             detail.addWidget(label(f"Publication date: {record.published_at}", "muted"))
+        if record.remote_video_id:
+            detail.addWidget(label(f"Facebook Video ID: {record.remote_video_id}", "helperText"))
+        if record.remote_post_id:
+            detail.addWidget(label(f"Facebook Post ID: {record.remote_post_id}", "helperText"))
         if draft.caption.text or draft.caption.hashtags:
             detail.addWidget(label(draft.caption.text or "No caption"))
             if draft.caption.hashtags:
@@ -246,19 +337,38 @@ class ManageContentTab(QWidget):
         actions = row_layout()
         actions.addStretch()
 
+        if record.remote_video_id and not record.demonstration and hasattr(self.service, "reconcile_record"):
+            def _do_refresh():
+                try:
+                    self.service.reconcile_record(record.id)
+                    QMessageBox.information(dialog, "Refresh status", "Status check started. Manage Content will update shortly.")
+                except (OSError, ValueError) as error:
+                    QMessageBox.warning(dialog, "Refresh status", str(error))
+            actions.addWidget(button("Refresh Status", _do_refresh))
+
         def retry():
             try:
-                status.display(self.service.retry_preview(record))
+                if self.service.preview_only:
+                    status.display(self.service.retry_preview(record))
+                elif hasattr(self.service, "retry_record"):
+                    updated = self.service.retry_record(record.id)
+                    status.display(updated.job)
                 retry_btn.setEnabled(False)
             except (OSError, ValueError) as error:
-                QMessageBox.warning(dialog, "Retry preview", str(error))
+                QMessageBox.warning(dialog, "Retry", str(error))
 
-        retry_btn = button("Retry Preview", retry)
-        if record.job.error and record.job.error.retryable:
+        retry_btn = button("Retry Preview" if self.service.preview_only else "Retry", retry)
+        can_retry = bool(
+            (record.job.error and record.job.error.retryable)
+            or (not record.demonstration and record.job.status in {PublishingStatus.CANCELLED, PublishingStatus.UNKNOWN})
+        ) and record.job.status != PublishingStatus.PUBLISHED
+        if can_retry:
             actions.addWidget(retry_btn)
         else:
             retry_btn.setParent(dialog)
             retry_btn.hide()
+        if url := self._public_url(record):
+            actions.addWidget(button("Open Published Post", lambda u=url: QDesktopServices.openUrl(u)))
         actions.addWidget(button("Done", dialog.accept, variant="primary"))
         layout.addLayout(actions)
         if start_retry:
@@ -287,6 +397,10 @@ class PublishingStudio(QWidget):
         self.routes.addWidget(self.landing)
         self.routes.addWidget(self.workspace)
         theme_manager().theme_changed.connect(self.apply_theme)
+        if hasattr(self.service, "records_changed"):
+            self.service.records_changed.connect(self.refresh_records)
+        if hasattr(self.service, "connection_changed"):
+            self.service.connection_changed.connect(self._account_changed)
         self.apply_theme()
         self._connection_changed()
 
@@ -360,7 +474,8 @@ class PublishingStudio(QWidget):
         heading = row_layout(gap=SPACING["ms"])
         heading.addWidget(facebook_mark(36))
         heading.addWidget(label("Facebook workspace", "pageTitle"), 1)
-        heading.addWidget(label("Publishing preview", "helperText", wrap=False))
+        badge_text = "Publishing preview" if self.service.preview_only else f"Facebook Reels · API {FACEBOOK_GRAPH_API_VERSION}"
+        heading.addWidget(label(badge_text, "helperText", wrap=False))
         layout.addLayout(heading)
         self.account = AccountConnection(self.service)
         self.account.changed.connect(self._account_changed)
@@ -381,7 +496,7 @@ class PublishingStudio(QWidget):
         self.create.add_clips_requested.connect(self._add_clips)
         self.create.review_requested.connect(self.review_create)
         self.create.page.currentIndexChanged.connect(self._sync_account_destination)
-        self.schedule = ScheduleTab(self._auto_schedule)
+        self.schedule = ScheduleTab(self._auto_schedule, preview_only=self.service.preview_only)
         self.manage = ManageContentTab(self.service, self.resolve_clip)
         self.manage.edit_requested.connect(self._edit_record)
         self.manage.changed.connect(self.refresh_records)
@@ -427,10 +542,18 @@ class PublishingStudio(QWidget):
 
     def _connection_changed(self, *, select_default=False) -> None:
         pages = self.service.connection.pages
-        self.platform_status.setText("Demo account connected" if pages else "Demo account disconnected")
-        self.platform_card.setAccessibleDescription(
-            f"{'Demo account connected.' if pages else 'Demo account disconnected.'} Reels, scheduling, and batch publishing."
-        )
+        if self.service.preview_only:
+            self.platform_status.setText("Demo account connected" if pages else "Demo account disconnected")
+            self.platform_card.setAccessibleDescription(
+                f"{'Demo account connected.' if pages else 'Demo account disconnected.'} Reels, scheduling, and batch publishing."
+            )
+        else:
+            status_text = f"Connected: {pages[0].name}" if pages else "Not connected"
+            self.platform_status.setText(status_text)
+            self.platform_card.setAccessibleDescription(
+                f"{status_text}. Reels, scheduling, and batch publishing."
+            )
+        self.account.refresh()
         self.create.refresh_accounts(select_default=select_default)
         self._sync_account_destination()
 
@@ -475,7 +598,15 @@ class PublishingStudio(QWidget):
         if errors := self._validate(drafts, mode):
             QMessageBox.warning(self, "Check publishing details", "\n".join(errors))
             return
-        dialog = ReviewPublishingDialog(self, drafts, mode, preview_only=self.service.preview_only)
+        warnings: list[str] = []
+        if not self.service.preview_only and mode != PublishingMode.DRAFT and hasattr(self.service, "validate_media"):
+            for draft in drafts:
+                res = self.service.validate_media(draft.clip.id)
+                for w in res.warnings:
+                    warnings.append(f"{draft.clip.title}: {w}")
+        dialog = ReviewPublishingDialog(
+            self, drafts, mode, preview_only=self.service.preview_only, warnings=warnings,
+        )
         if not dialog.exec():
             return
         try:

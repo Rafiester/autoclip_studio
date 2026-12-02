@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QCheckBox, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..storage import CATEGORIES, CleanupResult, StorageSnapshot, format_storage_bytes
@@ -98,38 +98,66 @@ class StorageView(QWidget):
 
         cache = SectionCard("Cache management")
         cache_body = cache.body_layout()
-        grid = QGridLayout()
-        grid.setVerticalSpacing(SPACING["xs"])
-        grid.setHorizontalSpacing(SPACING["ms"])
-        grid.setColumnStretch(1, 1)
+        cache_list = QVBoxLayout()
+        cache_list.setContentsMargins(0, 0, 0, 0)
+        cache_list.setSpacing(SPACING["sm"])
         self.checks = {}
-        for row, (key, (title, detail)) in enumerate(CATEGORIES.items()):
+        for key, (title, detail) in CATEGORIES.items():
+            row_card = QFrame(objectName="cacheItemRow")
+            row_lay = QHBoxLayout(row_card)
+            row_lay.setContentsMargins(14, 12, 14, 12)
+            row_lay.setSpacing(SPACING["md"])
+
+            left_col = QVBoxLayout()
+            left_col.setContentsMargins(0, 0, 0, 0)
+            left_col.setSpacing(3)
+
             check = QCheckBox(title)
+            check.setStyleSheet("font-weight: 500;")
             check.setAccessibleDescription(detail)
             check.setToolTip(detail)
             check.toggled.connect(self._sync_actions)
-            description = _text(detail)
+
+            description = _text(detail, "helperText")
+            description.setContentsMargins(24, 0, 0, 0)
+
+            left_col.addWidget(check)
+            left_col.addWidget(description)
+
             size = _text("—", "cardTitle")
+            size.setWordWrap(False)
+            size.setMinimumWidth(84)
+            size.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
             size.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            grid.addWidget(check, row * 2, 0, 1, 2)
-            grid.addWidget(size, row * 2, 2)
-            grid.addWidget(description, row * 2 + 1, 1, 1, 2)
-            grid.setRowMinimumHeight(row * 2 + 1, 25)
+
+            row_lay.addLayout(left_col, 1)
+            row_lay.addWidget(size, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            cache_list.addWidget(row_card)
             self.checks[key] = check, size
-        grid.setColumnMinimumWidth(0, SPACING["md"])
-        cache_body.addLayout(grid)
-        self.selected = _text("0 B selected")
+        cache_body.addLayout(cache_list)
+
+        self.selected = _text("0 B selected", "muted")
+        self.selected.setWordWrap(False)
+        self.selected.setStyleSheet("font-weight: 500;")
         self.select_all = QPushButton("Select All Cache", objectName="subtle")
         self.select_all.clicked.connect(lambda: self._select(True))
         self.deselect_all = QPushButton("Deselect All", objectName="subtle")
         self.deselect_all.clicked.connect(lambda: self._select(False))
         self.clear_selected = QPushButton("Clear Selected", objectName="primary")
         self.clear_selected.clicked.connect(self._confirm_cache)
-        actions = FlowLayout(spacing=SPACING["sm"])
-        for widget in (self.select_all, self.deselect_all, self.selected, self.clear_selected):
-            actions.addWidget(widget)
-        cache_body.addLayout(actions)
-        self.protection = _text()
+
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, SPACING["xs"], 0, 0)
+        actions_row.setSpacing(SPACING["sm"])
+        actions_row.addWidget(self.select_all)
+        actions_row.addWidget(self.deselect_all)
+        actions_row.addStretch(1)
+        actions_row.addWidget(self.selected, 0, Qt.AlignmentFlag.AlignVCenter)
+        actions_row.addWidget(self.clear_selected)
+        cache_body.addLayout(actions_row)
+
+        self.protection = _text("", "helperText")
+        self.protection.setContentsMargins(0, SPACING["xs"], 0, 0)
         cache_body.addWidget(self.protection)
         self.cache_result = _text()
         self.cache_result.hide()
@@ -213,6 +241,10 @@ class StorageView(QWidget):
         status = ["Models, settings, source originals and retry data are protected."]
         if snapshot.active_project:
             status.insert(0, "Cleanup is unavailable while a project is processing.")
+        if snapshot.publishing_protected_clips:
+            status.append(
+                f"Some clips are required by pending publishing jobs ({_count(snapshot.publishing_protected_clips, 'clip')} protected)."
+            )
         if snapshot.excluded_clips:
             status.append(f"Protected or unverified: {_count(snapshot.excluded_clips, 'library record')}.")
         if snapshot.missing or snapshot.inaccessible:

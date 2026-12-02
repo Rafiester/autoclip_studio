@@ -172,7 +172,8 @@ class CreateTab(QWidget):
         with QSignalBlocker(self.page):
             self.page.clear()
             choices = self.service.connection.pages
-            self.page.addItem("Select a Page" if choices else "Connect a demo Page", "")
+            empty_prompt = "Connect a demo Page" if self.service.preview_only else "Connect a Facebook Page"
+            self.page.addItem("Select a Page" if choices else empty_prompt, "")
             for account in choices:
                 self.page.addItem(account.name, account.id)
             self.page.setEnabled(bool(choices))
