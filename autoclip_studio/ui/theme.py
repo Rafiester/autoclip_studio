@@ -557,7 +557,7 @@ QPushButton#navChild {{
     padding: 0 12px;
     min-height: 36px;
     max-height: 36px;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 500;
 }}
 QPushButton#navChild:hover {{
@@ -1042,13 +1042,22 @@ QPushButton#captionSelect[selected="true"] {{
 
 /* Scrollbars */
 QScrollBar:vertical {{
-    width: 8px;
-    background: transparent;
+    width: 12px;
+    background: {t["bg_elevated"]};
+    border-radius: 6px;
+    margin: 2px 0;
+    padding: 2px;
 }}
 QScrollBar::handle:vertical {{
     background: {t["border_strong"]};
-    min-height: 28px;
+    min-height: 36px;
     border-radius: 4px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {t["text_supporting"]};
+}}
+QScrollBar::handle:vertical:pressed {{
+    background: {t["text_secondary"]};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -1056,13 +1065,22 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
     height: 0px;
 }}
 QScrollBar:horizontal {{
-    height: 8px;
-    background: transparent;
+    height: 12px;
+    background: {t["bg_elevated"]};
+    border-radius: 6px;
+    margin: 0 2px;
+    padding: 2px;
 }}
 QScrollBar::handle:horizontal {{
     background: {t["border_strong"]};
-    min-width: 28px;
+    min-width: 36px;
     border-radius: 4px;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background: {t["text_supporting"]};
+}}
+QScrollBar::handle:horizontal:pressed {{
+    background: {t["text_secondary"]};
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
@@ -1086,6 +1104,14 @@ QFrame#clipLibraryCard, QFrame#queueRowCard {{
     border: 1px solid {t["border_subtle"]};
     border-radius: 10px;
 }}
+QFrame#cacheItemRow {{
+    background: {t["bg_elevated"]};
+    border: 1px solid {t["border_subtle"]};
+    border-radius: 10px;
+}}
+QFrame#cacheItemRow:hover {{
+    border-color: {t["border_strong"]};
+}}
 QFrame#clipLibraryCard:hover, QFrame#queueRowCard:hover {{
     background: {t["bg_alt_row"]};
     border-color: {t["border_strong"]};
@@ -1106,9 +1132,10 @@ QLabel#scorePill {{
 QLabel#statusChip {{
     background: {t["bg_elevated"]};
     border-radius: 6px;
-    padding: 3px 8px;
-    font-size: 11px;
-    font-weight: 500;
+    padding: 4px 10px;
+    min-height: 18px;
+    font-size: 12px;
+    font-weight: 600;
     color: {t["text_secondary"]};
 }}
 QLabel#statusChip[tone="success"] {{
