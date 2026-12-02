@@ -7,6 +7,7 @@
 /dist/
 /release/
 /.autoclip.pid
+/.setup.lock
 
 # Python test and bytecode output
 __pycache__/
@@ -16,6 +17,7 @@ __pycache__/
 htmlcov/
 
 # Local app data and temporary files
+/.diagnostics/
 /data/
 output/
 cache/
