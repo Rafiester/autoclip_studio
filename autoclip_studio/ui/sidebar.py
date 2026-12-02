@@ -88,7 +88,7 @@ class _NavItemButton(QPushButton):
         self.setObjectName("nav")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(42)
+        self.setFixedHeight(44)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._label_text = label
         self._icon_name = icon_name
@@ -132,20 +132,20 @@ class _NavItemButton(QPushButton):
         if active:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(t["brand_tint"]))
-            painter.drawRoundedRect(bg_rect, 10, 10)
+            painter.drawRoundedRect(bg_rect, 8, 8)
         elif hovered:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(t["bg_nav_hover"]))
-            painter.drawRoundedRect(bg_rect, 10, 10)
+            painter.drawRoundedRect(bg_rect, 8, 8)
 
         if self.hasFocus():
             focus_pen = QPen(QColor(t["brand_border_soft"] if active else t["border_strong"]), 1.0)
             painter.setPen(focus_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(bg_rect, 10, 10)
+            painter.drawRoundedRect(bg_rect, 8, 8)
 
-        box_size = 30
-        icon_size = 17
+        box_size = 32
+        icon_size = 20
         cy = self.height() / 2.0
         box_y = cy - box_size / 2.0
 
@@ -163,17 +163,19 @@ class _NavItemButton(QPushButton):
         else:
             icon_color = t["text_primary"] if hovered else t["text_secondary"]
 
-        icon_pm = lucide_icon(self._icon_name, icon_color, icon_size).pixmap(icon_size, icon_size)
+        icon_pm = lucide_icon(self._icon_name, icon_color, icon_size).pixmap(
+            QSize(icon_size, icon_size), self.devicePixelRatioF()
+        )
         ix = box_x + (box_size - icon_size) / 2.0
         iy = box_y + (box_size - icon_size) / 2.0
         painter.drawPixmap(int(round(ix)), int(round(iy)), icon_pm)
 
         if not self._collapsed:
             right_reserve = 26 if self._has_chevron else 10
-            text_x = int(round(box_x + box_size + 10))
+            text_x = int(round(box_x + box_size + 12))
             text_w = max(0, self.width() - text_x - right_reserve)
             font = QFont(self.font())
-            font.setPixelSize(13)
+            font.setPixelSize(14)
             font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Medium)
             painter.setFont(font)
             text_color = t["text_primary"] if (active or hovered) else t["text_secondary"]
@@ -201,8 +203,8 @@ class _NavItemButton(QPushButton):
 class FloatingSidebar(QFrame):
     """Premium inset floating navigation sidebar with collapse toggle and bottom Settings trigger."""
 
-    EXPANDED_WIDTH = 240
-    COLLAPSED_WIDTH = 70
+    EXPANDED_WIDTH = 260
+    COLLAPSED_WIDTH = 72
 
     route_selected = Signal(str)
     settings_requested = Signal(str)
@@ -232,40 +234,40 @@ class FloatingSidebar(QFrame):
         self.setFixedWidth(self.COLLAPSED_WIDTH if self._collapsed else self.EXPANDED_WIDTH)
 
         self._root = QVBoxLayout(self)
-        self._root.setContentsMargins(12, 14, 12, 14)
-        self._root.setSpacing(8)
+        self._root.setContentsMargins(14, 14, 14, 14)
+        self._root.setSpacing(10)
 
-        # 1. Brand header (expanded full logo + top-right collapse button; collapsed symbol + expand toggle)
+        # 1. Brand header (compact top-right collapse button + prominent centered AutoClip Studio logo)
         self._header_widget = QWidget()
         self._header_widget.setStyleSheet("background: transparent;")
         self._header_layout = QVBoxLayout(self._header_widget)
-        self._header_layout.setContentsMargins(0, 0, 0, 2)
+        self._header_layout.setContentsMargins(0, 0, 0, 4)
         self._header_layout.setSpacing(6)
 
-        self._header_row = QHBoxLayout()
-        self._header_row.setContentsMargins(0, 0, 0, 0)
-        self._header_row.setSpacing(6)
-
-        self.brand_label = QLabel(objectName="brand")
-        self.brand_label.setAccessibleName("AutoClip Studio")
-        self.brand_label.setToolTip("AutoClip Studio")
-        self.brand_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
+        self._header_top_bar = QHBoxLayout()
+        self._header_top_bar.setContentsMargins(0, 0, 0, 0)
+        self._header_top_bar.addStretch(1)
         self.collapse_btn = QPushButton(objectName="sidebarCollapseBtn")
         self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.collapse_btn.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.collapse_btn.setIconSize(QSize(14, 14))
         self.collapse_btn.clicked.connect(self.toggle_collapsed)
+        self._header_top_bar.addWidget(self.collapse_btn)
+        self._header_top_host = QWidget()
+        self._header_top_host.setStyleSheet("background: transparent;")
+        self._header_top_host.setLayout(self._header_top_bar)
+        self._header_layout.addWidget(self._header_top_host)
 
-        # Balancing left spacer keeps the official logo dead-center beside the top-right collapse button
+        self.brand_label = QLabel(objectName="brand")
+        self.brand_label.setAccessibleName("AutoClip Studio")
+        self.brand_label.setToolTip("AutoClip Studio")
+        self.brand_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.brand_label.setStyleSheet("padding: 0; background: transparent;")
+        self._header_layout.addWidget(self.brand_label)
+
+        # Preserved attribute for backward compatibility
         self._header_left_balance = QWidget()
-        self._header_left_balance.setFixedSize(28, 1)
-        self._header_left_balance.setStyleSheet("background: transparent;")
-
-        self._header_row.addWidget(self._header_left_balance, 0)
-        self._header_row.addWidget(self.brand_label, 1)
-        self._header_row.addWidget(self.collapse_btn, 0, Qt.AlignmentFlag.AlignTop)
-        self._header_layout.addLayout(self._header_row)
+        self._header_left_balance.hide()
 
         self._collapsed_toggle_row = QHBoxLayout()
         self._collapsed_toggle_row.setContentsMargins(0, 0, 0, 0)
@@ -287,7 +289,7 @@ class FloatingSidebar(QFrame):
         top_div = QFrame(objectName="divider")
         self._root.addWidget(top_div)
 
-        # 2. Scrollable navigation body (prevents overflow when Settings expanded on compact windows)
+        # 2. Scrollable navigation body (prevents overflow on compact windows)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -296,8 +298,8 @@ class FloatingSidebar(QFrame):
         self._nav_host = QWidget()
         self._nav_host.setStyleSheet("background: transparent;")
         self._nav_layout = QVBoxLayout(self._nav_host)
-        self._nav_layout.setContentsMargins(0, 4, 0, 4)
-        self._nav_layout.setSpacing(5)
+        self._nav_layout.setContentsMargins(0, 6, 0, 2)
+        self._nav_layout.setSpacing(6)
 
         self.primary_buttons: dict[str, _NavItemButton] = {}
         self._route_buttons_by_index: dict[int, QPushButton] = {}
@@ -327,10 +329,9 @@ class FloatingSidebar(QFrame):
         self._root.addWidget(self._scroll, 1)
 
         # 3. Anchored compact version footer
-        bot_div = QFrame(objectName="divider")
-        self._root.addWidget(bot_div)
         self.version_label = QLabel(f"Version {__version__}", objectName="helperText")
         self.version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.version_label.setContentsMargins(0, 2, 0, 0)
         self._root.addWidget(self.version_label)
 
         self._sync_collapsed_visuals()
@@ -399,9 +400,9 @@ class FloatingSidebar(QFrame):
         if self._collapsed:
             self._root.setContentsMargins(10, 14, 10, 12)
         else:
-            self._root.setContentsMargins(12, 14, 12, 14)
+            self._root.setContentsMargins(14, 14, 14, 14)
 
-        self._header_left_balance.setVisible(not self._collapsed)
+        self._header_top_host.setVisible(not self._collapsed)
         self.collapse_btn.setVisible(not self._collapsed)
         self._collapsed_toggle_host.setVisible(self._collapsed)
 
@@ -447,32 +448,44 @@ class FloatingSidebar(QFrame):
         wordmark_path = asset_path("AutoClipTrans.png")
         image = QImage(str(wordmark_path)) if wordmark_path.is_file() else QImage()
         if not image.isNull():
-            if resolved_theme == "light":
-                # Keep the official red brand symbol untouched while rendering wordmark text crisp dark charcoal.
-                image = image.convertToFormat(QImage.Format.Format_ARGB32)
-                w, h = image.width(), image.height()
-                for y in range(h):
-                    for x in range(w):
-                        c = image.pixelColor(x, y)
+            image = image.convertToFormat(QImage.Format.Format_ARGB32)
+            w, h = image.width(), image.height()
+            # Safely trim excessive transparent padding in memory so visible branding fills 186 logical px cleanly.
+            min_x, min_y, max_x, max_y = w, h, -1, -1
+            for y in range(h):
+                for x in range(w):
+                    c = image.pixelColor(x, y)
+                    if c.alpha() > 8:
+                        if x < min_x:
+                            min_x = x
+                        if x > max_x:
+                            max_x = x
+                        if y < min_y:
+                            min_y = y
+                        if y > max_y:
+                            max_y = y
                         if (
-                            c.alpha() > 20
+                            resolved_theme == "light"
+                            and c.alpha() > 20
                             and c.red() > 160
                             and c.green() > 155
                             and c.blue() > 155
                             and abs(c.red() - c.blue()) < 35
                         ):
                             image.setPixelColor(x, y, QColor(23, 24, 28, c.alpha()))
+            if max_x >= min_x and max_y >= min_y:
+                image = image.copy(QRect(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
             pixmap = QPixmap.fromImage(image)
             scaled = pixmap.scaledToWidth(
-                int(round(162 * dpr)),
+                int(round(186 * dpr)),
                 Qt.TransformationMode.SmoothTransformation,
             )
             scaled.setDevicePixelRatio(dpr)
             self.brand_label.setPixmap(scaled)
-            self.brand_label.setFixedHeight(max(38, int(round(scaled.height() / dpr)) + 4))
+            self.brand_label.setFixedHeight(max(44, int(round(scaled.height() / dpr)) + 4))
         else:
             self.brand_label.setText("AutoClip Studio")
-            self.brand_label.setFixedHeight(38)
+            self.brand_label.setFixedHeight(44)
 
 
 class _ThemeMiniPreview(QWidget):

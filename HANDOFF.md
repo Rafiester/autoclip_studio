@@ -2,9 +2,20 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Global Spinbox, Arrow & Project Component Precision Fix
+**Current Phase:** Premium Floating Sidebar Refinement
 
 ## Execution Status
+
+### Premium Floating Sidebar Refinement
+
+- **Sidebar Proportions & Visual Polish ([`autoclip_studio/ui/sidebar.py`](autoclip_studio/ui/sidebar.py), [`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py)):**
+  - Updated floating sidebar dimensions to `260 px` expanded / `72 px` collapsed with `16 px` outer radius and `14 px` expanded (`10 px` collapsed) internal padding.
+  - Upgraded navigation items (`_NavItemButton` and `QPushButton#nav`) to `44 px` fixed height, `6 px` spacing, `8 px` pill radius, `32 × 32 px` icon box with `20 px` crisp high-DPI Lucide icons, and `14 px` Poppins Medium/SemiBold typography with consistent alignment and tooltips across expanded and collapsed states.
+  - Tightened header spacing with a compact top-right collapse button above centered branding and simplified the bottom footer (`Settings` + `Version 1.0.0` / `v1.0.0`) without duplicate dividers.
+- **Official Logo Sizing Correction (`autoclip_studio/ui/sidebar.py`):**
+  - Identified that `autoclip_studio/assets/AutoClipTrans.png` (`669 × 373 px`) contained large transparent margins around a `411 × 135 px` visible artwork box, making the logo render at only ~`99 px` wide previously.
+  - Trimmed transparent padding non-destructively in memory (`_apply_brand_pixmap()`) and rendered the visible wordmark at `186 × 61` logical px (`SmoothTransformation` at Retina DPR) while preserving Light-mode charcoal wordmark recoloring and the `32 × 32` official `symbol.png` in collapsed mode.
+- **Verification (macOS Apple Silicon ARM64, PySide6 6.8.3):** Verified exact sidebar geometry (`260 px` expanded, `72 px` collapsed, `186 × 61` logical px expanded brand, `32 × 32` collapsed symbol, uniform `44 px` height and tooltips across all primary nav items and `Settings`) and visually inspected native Dark & Light expanded/collapsed captures. Pre-change tag: `checkpoint/sidebar-refinement-before`. Windows runtime verification remains open.
 
 ### Global Spinbox, Arrow & Project Component Precision Fix
 

@@ -298,7 +298,7 @@ QScrollArea, QScrollArea > QWidget > QWidget {{
 QFrame#sidebar, QFrame#floatingSidebar {{
     background: {t["bg_sidebar"]};
     border: 1px solid {t["border_subtle"]};
-    border-radius: 20px;
+    border-radius: 16px;
 }}
 QFrame#floatingSidebar QScrollArea, QFrame#floatingSidebar QScrollArea > QWidget > QWidget {{
     background: transparent;
@@ -534,13 +534,13 @@ QPushButton#danger:disabled {{
 QPushButton#nav {{
     text-align: left;
     border: none;
-    border-radius: 10px;
+    border-radius: 8px;
     background: transparent;
     color: {t["text_secondary"]};
     padding: 0 10px;
-    min-height: 42px;
-    max-height: 42px;
-    font-size: 13px;
+    min-height: 44px;
+    max-height: 44px;
+    font-size: 14px;
     font-weight: 500;
 }}
 QPushButton#nav:hover {{
