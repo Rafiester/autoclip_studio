@@ -4,14 +4,120 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..captions import TEMPLATES, template_font
+from .icons import lucide_icon
 from .theme import RADIUS, SPACING, TYPOGRAPHY, theme_manager
+
+
+class SourceHeroPreview(QWidget):
+    """Full-width source video thumbnail preview with clean Lucide empty state and proportional high-DPI scaling."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(210)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName("Source video preview")
+        self.image = QImage()
+        self.status_text = ""
+        theme_manager().theme_changed.connect(self.update)
+
+    def set_preview(self, image: QImage | None, *, status: str = "") -> None:
+        self.image = image if image is not None else QImage()
+        self.status_text = status
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        t = theme_manager().tokens
+        painter = QPainter(self)
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+            | QPainter.RenderHint.TextAntialiasing
+        )
+        bounds = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(bounds, 10, 10)
+        painter.save()
+        painter.setClipPath(clip)
+        painter.fillRect(bounds, QColor(t["bg_elevated"]))
+
+        if not self.image.isNull():
+            iw, ih = self.image.width(), self.image.height()
+            if iw > 0 and ih > 0:
+                scale = min(bounds.width() / iw, bounds.height() / ih)
+                target = QRectF(0.0, 0.0, iw * scale, ih * scale)
+                target.moveCenter(bounds.center())
+                painter.drawImage(target, self.image)
+        else:
+            cx = bounds.center().x()
+            cy = bounds.center().y()
+            icon_size = 28
+            icon_pm = lucide_icon("image", t["text_supporting"], icon_size).pixmap(
+                QSize(icon_size, icon_size), self.devicePixelRatioF()
+            )
+            painter.drawPixmap(int(round(cx - icon_size / 2.0)), int(round(cy - 34)), icon_pm)
+
+            title_font = QFont(self.font())
+            title_font.setPixelSize(14)
+            title_font.setWeight(QFont.Weight.Medium)
+            painter.setFont(title_font)
+            painter.setPen(QColor(t["text_secondary"]))
+            painter.drawText(
+                QRectF(bounds.left() + 16, cy + 2, bounds.width() - 32, 22),
+                Qt.AlignmentFlag.AlignCenter,
+                "Video preview",
+            )
+
+            sub_font = QFont(self.font())
+            sub_font.setPixelSize(12)
+            sub_font.setWeight(QFont.Weight.Normal)
+            painter.setFont(sub_font)
+            painter.setPen(QColor(t["text_supporting"]))
+            painter.drawText(
+                QRectF(bounds.left() + 16, cy + 24, bounds.width() - 32, 20),
+                Qt.AlignmentFlag.AlignCenter,
+                self.status_text or "Load a video to preview",
+            )
+
+        painter.restore()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(t["border_subtle"]), 1.0))
+        painter.drawRoundedRect(bounds, 10, 10)
+
+
+class ResponsiveSubtitleRow(QWidget):
+    """Side-by-side two-column subtitle checkboxes on wide windows, stacking cleanly on narrow windows."""
+
+    def __init__(self, left_widget: QWidget, right_widget: QWidget, *, breakpoint: int = 460) -> None:
+        super().__init__(objectName="projectSubtitleRow")
+        self.setStyleSheet("QWidget#projectSubtitleRow { background: transparent; }")
+        self.left_widget = left_widget
+        self.right_widget = right_widget
+        self.breakpoint = breakpoint
+        self.box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(SPACING["md"])
+        self.box.addWidget(left_widget, 1)
+        self.box.addWidget(right_widget, 1)
+
+    def set_left_visible(self, visible: bool) -> None:
+        self.left_widget.setVisible(visible)
+        self.box.setStretch(0, 1 if visible else 0)
+        self.box.setStretch(1, 1)
+
+    def resizeEvent(self, event) -> None:
+        wide = event.size().width() >= self.breakpoint
+        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        if self.box.direction() != direction:
+            self.box.setDirection(direction)
+            self.box.setSpacing(SPACING["md"] if wide else SPACING["sm"])
+        super().resizeEvent(event)
 
 
 class ProjectActionBar(QFrame):
@@ -53,10 +159,14 @@ class ProjectActionBar(QFrame):
 
 class ResponsiveProjectPair(QWidget):
     def __init__(self, controls: QWidget, preview: QWidget, *,
-                 breakpoint: int = 850, stretches: tuple[int, int] = (3, 2)) -> None:
+                 breakpoint: int = 850, stretches: tuple[int, int] = (3, 2),
+                 equal_height: bool = False) -> None:
         super().__init__()
+        self.controls = controls
+        self.preview = preview
         self.breakpoint = breakpoint
         self.stretches = stretches
+        self.equal_height = equal_height
         self.columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
         self.columns.setContentsMargins(0, 0, 0, 0)
         self.columns.setSpacing(SPACING["md"])
@@ -68,6 +178,9 @@ class ResponsiveProjectPair(QWidget):
         direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
         if self.columns.direction() != direction:
             self.columns.setDirection(direction)
+            align = Qt.AlignmentFlag(0) if (wide and self.equal_height) else Qt.AlignmentFlag.AlignTop
+            self.columns.setAlignment(self.controls, align)
+            self.columns.setAlignment(self.preview, align)
             for i, stretch in enumerate(self.stretches):
                 self.columns.setStretch(i, stretch if wide else 0)
         super().resizeEvent(event)
@@ -95,13 +208,13 @@ class ProjectChoices(QWidget):
             button.setAccessibleDescription(detail)
             button.setToolTip(detail)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setFixedHeight(88 if formats else 62)
+            button.setFixedHeight(96 if formats else 62)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.group.addButton(button)
             button.clicked.connect(lambda _checked=False, key=value: binding.setCurrentIndex(binding.findData(key)))
             layout = QVBoxLayout(button)
             layout.setContentsMargins(SPACING["ms"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
-            layout.setSpacing(SPACING["xs"])
+            layout.setSpacing(3 if formats else SPACING["xs"])
             top = QHBoxLayout()
             top.setSpacing(SPACING["sm"])
             picture = QLabel()
@@ -110,7 +223,12 @@ class ProjectChoices(QWidget):
             top.addWidget(picture)
             top.addWidget(self._label(title, "projectChoiceTitle"), 1)
             layout.addLayout(top)
-            layout.addWidget(self._label(detail, "projectChoiceDetail"))
+            if formats and "\n" in detail:
+                res_line, plat_line = detail.split("\n", 1)
+                layout.addWidget(self._label(res_line, "projectChoiceResolution"))
+                layout.addWidget(self._label(plat_line, "projectChoiceDetail"))
+            else:
+                layout.addWidget(self._label(detail, "projectChoiceDetail"))
             layout.addStretch()
             self.cards[value] = (button, picture, icon)
         self._arrange(2)
@@ -166,6 +284,7 @@ class ProjectChoices(QWidget):
             QPushButton#projectChoice:focus {{ border: 2px solid {t['brand_accent']}; }}
             QPushButton#projectChoice:checked:hover {{ background: {t['brand_tint_hover']}; }}
             QLabel#projectChoiceTitle {{ color: {t['text_primary']}; font-weight: 600; background: transparent; }}
+            QLabel#projectChoiceResolution {{ color: {t['text_primary']}; font-size: 12px; font-weight: 500; background: transparent; }}
             QLabel#projectChoiceDetail {{ color: {t['text_secondary']}; font-size: {TYPOGRAPHY['secondary'][0]}px; background: transparent; }}
         """)
         self.sync()
@@ -176,8 +295,8 @@ class OutputComposition(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedHeight(236)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(236)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAccessibleName("Illustrative output preview")
         self.image = QImage()
         self.resolution = (1080, 1920)

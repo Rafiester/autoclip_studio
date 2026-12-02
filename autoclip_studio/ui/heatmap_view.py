@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from bisect import bisect_right
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QLabel, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolTip, QVBoxLayout, QWidget
 
 from ..heatmap import HeatmapPoint, HighlightRegion, format_clock, parse_heatmap, summarize_heatmap
+from .icons import lucide_icon
 from .theme import SPACING, theme_manager
 
 
@@ -27,6 +28,11 @@ class _HeatmapGraph(QWidget):
         self._hover_idx = -1
         self._selected = -1
         self._duration = 0.0
+        self._placeholder = "Load a video to view replay activity"
+
+    def set_placeholder(self, text: str) -> None:
+        self._placeholder = text
+        self.update()
 
     def set_data(self, points: list[HeatmapPoint], regions: list[HighlightRegion], duration: float = 0.0) -> None:
         self._points = points
@@ -131,9 +137,29 @@ class _HeatmapGraph(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         painter.setPen(QColor(tokens["brand_accent"] if self.hasFocus() else tokens["border_subtle"]))
-        painter.setBrush(QColor(tokens["bg_surface"]))
+        painter.setBrush(QColor(tokens["bg_surface"] if self._points else tokens["bg_elevated"]))
         painter.drawRoundedRect(bounds, 8, 8)
         rect = self._plot()
+        if not self._points:
+            grid_pen = QPen(QColor(tokens["border_subtle"]), 1, Qt.PenStyle.DashLine)
+            painter.setPen(grid_pen)
+            for frac in (0.2, 0.5, 0.8):
+                y = bounds.top() + bounds.height() * frac
+                painter.drawLine(QPointF(bounds.left() + 18, y), QPointF(bounds.right() - 18, y))
+            if self._placeholder:
+                font = painter.font()
+                font.setPixelSize(13)
+                painter.setFont(font)
+                fm = painter.fontMetrics()
+                text_w = fm.horizontalAdvance(self._placeholder) + 28
+                pill = QRectF(0, 0, min(bounds.width() - 24, text_w), 28)
+                pill.moveCenter(bounds.center())
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(tokens["bg_elevated"]))
+                painter.drawRoundedRect(pill, 6, 6)
+                painter.setPen(text)
+                painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, self._placeholder)
+            return
         painter.setPen(QColor(tokens["border_subtle"]))
         for level in (0, .5, 1):
             painter.drawLine(self._position(0, level), self._position(self._duration, level))
@@ -178,12 +204,20 @@ class _HeatmapGraph(QWidget):
 class AudienceHeatmapWidget(QFrame):
     def __init__(self) -> None:
         super().__init__(objectName="projectReplay")
-        self.setStyleSheet("QFrame#projectReplay { background: transparent; }")
+        self._empty_visible = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, SPACING["xs"], 0, 0)
-        layout.setSpacing(SPACING["xs"])
-        self.title_label = QLabel("Audience replay", objectName="cardTitle")
-        layout.addWidget(self.title_label)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(SPACING["sm"])
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(SPACING["sm"])
+        self._icon_label = QLabel()
+        self._icon_label.setFixedSize(16, 16)
+        self.title_label = QLabel("Audience Replay", objectName="cardTitle")
+        header.addWidget(self._icon_label)
+        header.addWidget(self.title_label)
+        header.addStretch(1)
+        layout.addLayout(header)
         self.graph = _HeatmapGraph()
         self.graph.peak_selected.connect(self._show_selection)
         layout.addWidget(self.graph)
@@ -192,14 +226,29 @@ class AudienceHeatmapWidget(QFrame):
         layout.addWidget(self.peaks_label)
         self.selection_label = QLabel(objectName="muted", wordWrap=True)
         layout.addWidget(self.selection_label)
-        self.hide()
+        theme_manager().theme_changed.connect(self.apply_theme)
+        self.apply_theme()
+        self.show_placeholder("Load a video to view replay activity")
+
+    def show_placeholder(self, message: str = "Load a video to view replay activity") -> None:
+        self._empty_visible = True
+        self.title_label.show()
+        self._icon_label.show()
+        self.graph.set_data([], [])
+        self.graph.set_placeholder(message)
+        self.graph.show()
+        self.peaks_label.hide()
+        self.selection_label.hide()
+        self.show()
 
     def clear(self) -> None:
         self.graph.set_data([], [])
         self.hide()
 
     def show_state(self, message: str) -> None:
-        self.title_label.hide()
+        self._empty_visible = False
+        self.title_label.show()
+        self._icon_label.show()
         if self.graph.has_data:
             self.graph.set_data([], [])
         self.graph.hide()
@@ -209,6 +258,16 @@ class AudienceHeatmapWidget(QFrame):
         self.show()
 
     def apply_theme(self, _resolved: str = "") -> None:
+        t = theme_manager().tokens
+        self.setStyleSheet(
+            f"QFrame#projectReplay {{ background: {t['bg_elevated']}; "
+            f"border: 1px solid {t['border_subtle']}; border-radius: 10px; }}"
+        )
+        self._icon_label.setPixmap(
+            lucide_icon("chart-no-axes-column", t["text_secondary"], 16).pixmap(
+                QSize(16, 16), self._icon_label.devicePixelRatioF()
+            )
+        )
         self.graph.update()
 
     def _show_selection(self, region: HighlightRegion | None) -> None:
@@ -225,9 +284,13 @@ class AudienceHeatmapWidget(QFrame):
                                     video_duration=duration)
         if not summary.available:
             return False
+        self._empty_visible = False
         self.title_label.show()
+        self._icon_label.show()
+        self.graph.set_placeholder("")
         self.graph.set_data(list(summary.points), list(summary.regions), float(duration or 0.0))
         self.graph.show()
         self.peaks_label.hide()
         self.selection_label.setVisible(bool(summary.regions))
+        self.show()
         return True

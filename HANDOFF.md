@@ -2,9 +2,15 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Project Output Preview, Caption Layout & Advanced Options Cleanup
+**Current Phase:** Final Source Video & Project Layout Refinement
 
 ## Execution Status
+
+### Final Source Video & Project Layout Refinement
+
+- **Source Video Layout ([`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/project_workspace.py`](autoclip_studio/ui/project_workspace.py), [`autoclip_studio/ui/heatmap_view.py`](autoclip_studio/ui/heatmap_view.py)):** Reordered Source Video to the exact 8-step vertical stack: heading → full-width `SourceHeroPreview` (`210 px` tall, centered Lucide `image` icon empty state, proportional high-DPI thumbnail scaling) → metadata block (`No video selected` empty state, title/channel/resolution/aspect ratio when loaded) → full-width 50/50 segmented `YouTube Link` / `Local File` selector with centered Lucide icons → input form → full-width `Audience Replay` (empty dashed grid placeholder in YouTube mode, hidden in Local File mode) → divider + `ResponsiveSubtitleRow` (`Use YouTube subtitles` with Whisper fallback tooltip + `Import existing SRT`, stacking on narrow widths and hiding YouTube subtitles in Local File mode) → conditional external `.srt` input.
+- **Detailed Format Cards & Equal-Height Pair ([`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/project_workspace.py`](autoclip_studio/ui/project_workspace.py)):** Upgraded all 5 output format cards to a 3-tier hierarchy with prominent pixel resolutions (`1080 × 1920 px`, `720 × 1280 px`, `1080 × 1350 px`, `1080 × 1080 px`, `1920 × 1080 px`), synchronized `Output preview` format title + resolution/aspect line, and enabled native equal-height stretching on `ResponsiveProjectPair(equal_height=True)` with top-aligned compact `Clip settings` and an expanding `OutputComposition` canvas.
+- **Verification (macOS Apple Silicon ARM64, PySide6 6.8.3):** `tests/test_project_workspace.py` (**6 passed**); verified exact geometry invariants (`YouTube=461px` vs `Local=461px`, `Clip settings=394px` vs `Output preview=394px`, identical subtitle baseline `y=0`, Local File mode hiding Audience Replay and YouTube subtitles) and visually inspected Dark & Light native captures. Pre-change tag: `checkpoint/source-video-layout-before`. Windows runtime verification remains open.
 
 ### Project Output Preview, Caption Layout & Advanced Options Cleanup
 

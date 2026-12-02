@@ -55,7 +55,10 @@ from .ui.local_preview import LocalVideoDropZone, LocalVideoMetadata, LocalVideo
 from .ui.log_view import LogView
 from .ui.motion import AnimatedChevronToggle, MOTION, animate_collapsible
 from .ui.performance_view import PerformanceView
-from .ui.project_workspace import OutputComposition, ProjectActionBar, ProjectChoices, ResponsiveProjectPair
+from .ui.project_workspace import (
+    OutputComposition, ProjectActionBar, ProjectChoices, ResponsiveProjectPair,
+    ResponsiveSubtitleRow, SourceHeroPreview,
+)
 from .ui.publishing_workspace import PublishingStudio
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
@@ -392,28 +395,55 @@ class MainWindow(QMainWindow):
         form.setSpacing(SPACING["md"])
         source_group = SectionCard("Source video")
         source_layout = source_group.body_layout()
+        source_layout.setSpacing(SPACING["md"])
 
-        tab_bar = QHBoxLayout()
-        tab_bar.setSpacing(0)
-        self.youtube_tab_btn = QPushButton("YouTube Link", objectName="sourceTab")
+        # 2. Large full-width video thumbnail
+        self.source_hero = SourceHeroPreview()
+        source_layout.addWidget(self.source_hero)
+
+        # 3. Video metadata and source status (directly underneath the thumbnail)
+        meta_block = QVBoxLayout()
+        meta_block.setContentsMargins(0, 0, 0, 0)
+        meta_block.setSpacing(3)
+        self.source_meta_title = self._wrapping_label("No video selected", object_name="cardTitle")
+        self.source_meta_channel = self._wrapping_label("", object_name="muted")
+        self.source_meta_channel.hide()
+        self.source_meta_stats = self._wrapping_label(
+            "Video title, duration, and resolution will appear here.", object_name="helperText",
+        )
+        meta_block.addWidget(self.source_meta_title)
+        meta_block.addWidget(self.source_meta_channel)
+        meta_block.addWidget(self.source_meta_stats)
+        source_layout.addLayout(meta_block)
+
+        # 4. Full-width 50/50 source type segmented control
+        self._source_tab_track = QFrame(objectName="sourceSegmentedTrack")
+        tab_bar = QHBoxLayout(self._source_tab_track)
+        tab_bar.setContentsMargins(4, 4, 4, 4)
+        tab_bar.setSpacing(4)
+        self.youtube_tab_btn = QPushButton("YouTube Link", objectName="sourceSegment")
         self.youtube_tab_btn.setCheckable(True)
         self.youtube_tab_btn.setChecked(True)
-        self.local_tab_btn = QPushButton("Local File", objectName="sourceTab")
+        self.youtube_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.youtube_tab_btn.setFixedHeight(38)
+        self.youtube_tab_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.local_tab_btn = QPushButton("Local File", objectName="sourceSegment")
         self.local_tab_btn.setCheckable(True)
-        self.youtube_tab_btn.setStyleSheet("border-top-right-radius: 0; border-bottom-right-radius: 0;")
-        self.local_tab_btn.setStyleSheet("border-top-left-radius: 0; border-bottom-left-radius: 0;")
+        self.local_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.local_tab_btn.setFixedHeight(38)
+        self.local_tab_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         sources = QButtonGroup(source_group)
         sources.addButton(self.youtube_tab_btn)
         sources.addButton(self.local_tab_btn)
         self.youtube_tab_btn.clicked.connect(lambda: self.set_source_tab(0))
         self.local_tab_btn.clicked.connect(lambda: self.set_source_tab(1))
-        tab_bar.addWidget(self.youtube_tab_btn)
-        tab_bar.addWidget(self.local_tab_btn)
-        tab_bar.addStretch()
-        source_layout.addLayout(tab_bar)
+        tab_bar.addWidget(self.youtube_tab_btn, 1)
+        tab_bar.addWidget(self.local_tab_btn, 1)
+        source_layout.addWidget(self._source_tab_track)
 
+        # 5. URL or local file input form
         self.source_stack = QStackedWidget()
-        # Tab 0: YouTube Link (preserved)
+        # Tab 0: YouTube Link
         yt_pane = QWidget()
         yt_layout = QVBoxLayout(yt_pane)
         yt_layout.setContentsMargins(0, 0, 0, 0)
@@ -422,14 +452,17 @@ class MainWindow(QMainWindow):
         self.source_input.setAccessibleName("YouTube video URL")
         self.source_input.setPlaceholderText("Paste a YouTube video or Shorts URL…")
         self.youtube_preview = YouTubePreview()
+        self.youtube_preview.setParent(yt_pane)
+        self.youtube_preview.hide()
         yt_input_row = QHBoxLayout()
+        yt_input_row.setContentsMargins(0, 0, 0, 0)
         yt_input_row.setSpacing(SPACING["sm"])
         yt_input_row.addWidget(self.source_input, 1)
         self.youtube_load = self.youtube_preview.retry
         self.youtube_load.setText("Load preview")
-        self.youtube_load.setObjectName("compactButton")
+        self.youtube_load.setObjectName("")
         self.youtube_load.setEnabled(False)
-        self.youtube_remove = QPushButton("Remove", objectName="compactButton")
+        self.youtube_remove = QPushButton("Remove", objectName="subtle")
         self.youtube_remove.setAccessibleName("Remove YouTube source")
         self.youtube_remove.clicked.connect(self.source_input.clear)
         self.youtube_remove.hide()
@@ -441,23 +474,6 @@ class MainWindow(QMainWindow):
         self.youtube_preview.idle.connect(self._finish_close)
         self.youtube_preview.state_changed.connect(self._on_youtube_preview_state)
         self.source_input.textChanged.connect(self.youtube_preview.set_source)
-        yt_layout.addWidget(self.youtube_preview)
-        self.heatmap_widget = AudienceHeatmapWidget()
-        self.use_yt_subtitles_check = QCheckBox("Use YouTube subtitles when available")
-        self.use_yt_subtitles_check.setChecked(bool(self.settings.project_defaults().get("use_youtube_subtitles", False)))
-        self.use_yt_subtitles_check.toggled.connect(self._persist_project_preferences)
-        self.use_yt_subtitles_check.setToolTip(
-            "Reuse manual YouTube subtitles or normalized automatic captions before running Whisper"
-        )
-        subtitles = QVBoxLayout()
-        subtitles.setSpacing(SPACING["xs"])
-        subtitles.addWidget(self.use_yt_subtitles_check)
-        self.yt_subtitles_hint = self._wrapping_label(
-            "Falls back to Whisper when unavailable.", object_name="helperText",
-        )
-        self.yt_subtitles_hint.setContentsMargins(SPACING["xl"], 0, 0, 0)
-        subtitles.addWidget(self.yt_subtitles_hint)
-        yt_layout.addLayout(subtitles)
         self.source_stack.addWidget(yt_pane)
 
         # Tab 1: Local File
@@ -476,25 +492,43 @@ class MainWindow(QMainWindow):
         self.local_source_input.textChanged.connect(self._on_local_text_changed)
         local_row = self.local_drop_zone.row
         local_row.insertWidget(0, self.local_source_input, 1)
-        self.local_remove = QPushButton("Remove", objectName="compactButton")
+        self.local_remove = QPushButton("Remove", objectName="subtle")
         self.local_remove.setAccessibleName("Remove local video")
         self.local_remove.clicked.connect(lambda: self._set_local_source(""))
         self.local_remove.hide()
         local_row.addWidget(self.local_remove)
         self.local_preview = LocalVideoPreview()
+        self.local_preview.setParent(local_pane)
+        self.local_preview.hide()
         self.local_preview.presentation_changing.connect(self._anchor_project_source_scroll)
         self.local_preview.state_changed.connect(self._on_local_preview_state)
         self.local_preview.idle.connect(self._finish_close)
-        local_layout.addWidget(self.local_preview)
         self.source_stack.addWidget(local_pane)
         source_layout.addWidget(self.source_stack)
-        self.set_source_tab(0)
 
-        # Compact optional SRT import
-        self.import_srt_check = QCheckBox("Import existing subtitle (.srt)")
+        # 6. Audience Replay visualization (immediately below source input form)
+        self.heatmap_widget = AudienceHeatmapWidget()
+        source_layout.addWidget(self.heatmap_widget)
+
+        # 7. Compact side-by-side subtitle options
+        source_layout.addWidget(QFrame(objectName="divider"))
+        self.use_yt_subtitles_check = QCheckBox("Use YouTube subtitles")
+        self.use_yt_subtitles_check.setChecked(bool(self.settings.project_defaults().get("use_youtube_subtitles", False)))
+        self.use_yt_subtitles_check.toggled.connect(self._persist_project_preferences)
+        self.use_yt_subtitles_check.setToolTip(
+            "Uses YouTube subtitles when available; otherwise falls back to Whisper."
+        )
+        self.import_srt_check = QCheckBox("Import existing SRT")
+        self.import_srt_check.setToolTip(
+            "Import an external .srt subtitle file instead of running automatic transcription."
+        )
         self.import_srt_check.toggled.connect(self._toggle_srt_panel)
-        source_layout.addWidget(self.import_srt_check)
+        self.subtitle_options_row = ResponsiveSubtitleRow(
+            self.use_yt_subtitles_check, self.import_srt_check,
+        )
+        source_layout.addWidget(self.subtitle_options_row)
 
+        # 8. Conditional external subtitle file input
         self.srt_panel = QWidget(objectName="projectSrtFields")
         self.srt_panel.setStyleSheet("QWidget#projectSrtFields { background: transparent; }")
         srt_layout = QVBoxLayout(self.srt_panel)
@@ -507,7 +541,7 @@ class MainWindow(QMainWindow):
         self.srt_input.setAccessibleName("Subtitle .srt file path")
         self.srt_input.setPlaceholderText("Choose an .srt file…")
         self.srt_input.textChanged.connect(self._validate_srt_inputs)
-        srt_browse = QPushButton("Browse .srt")
+        srt_browse = QPushButton("Browse")
         srt_browse.clicked.connect(self.browse_srt)
         self.srt_offset = protect_from_wheel(QDoubleSpinBox())
         self.srt_offset.setRange(-60.0, 60.0)
@@ -531,11 +565,11 @@ class MainWindow(QMainWindow):
         self._srt_error: str = ""
         self.srt_panel.hide()
         source_layout.addWidget(self.srt_panel)
-        source_layout.addWidget(self.heatmap_widget)
+        self.set_source_tab(0)
         form.addWidget(source_group)
         proj_defaults = self.settings.project_defaults()
         settings_group = SectionCard("Clip settings")
-        settings_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        settings_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         settings_layout = settings_group.body_layout()
         self.clip_count = configure_input(self._spin(1, 10, int(proj_defaults.get("clip_count", 3))))
         self.min_duration = configure_input(self._spin(10, 120, int(proj_defaults.get("min_duration", 25)), " sec"))
@@ -607,19 +641,26 @@ class MainWindow(QMainWindow):
         format_fields.setSpacing(SPACING["sm"])
         format_fields.addWidget(QLabel("Output format"))
         choices = [(value, title.split(" (", 1)[0],
-                    f"{ratio} · {value.replace('x', ' × ')}\n{description}", ratio)
+                    f"{value.replace('x', ' × ')} px\n{ratio} · {description}", ratio)
                    for value, ratio, title, description, _recommended in self._OUTPUT_FORMATS]
         self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_icon, formats=True)
         format_fields.addWidget(self.project_formats)
         settings_layout.addLayout(format_fields)
+        settings_layout.addStretch(1)
         self.project_output_panel = SectionCard("Output preview")
-        self.project_output_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        self.project_output_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         preview_layout = self.project_output_panel.body_layout()
         preview_layout.setSpacing(SPACING["sm"])
+        spec_col = QVBoxLayout()
+        spec_col.setContentsMargins(0, 0, 0, 0)
+        spec_col.setSpacing(2)
+        self.project_output_format_name = QLabel(objectName="cardTitle")
         self.project_output_spec = QLabel(objectName="muted")
-        preview_layout.addWidget(self.project_output_spec)
+        spec_col.addWidget(self.project_output_format_name)
+        spec_col.addWidget(self.project_output_spec)
+        preview_layout.addLayout(spec_col)
         self.project_composition = OutputComposition()
-        preview_layout.addWidget(self.project_composition)
+        preview_layout.addWidget(self.project_composition, 1)
         self.project_output_note = self._wrapping_label("", object_name="helperText")
         preview_layout.addWidget(self.project_output_note)
         automation = SectionCard("Framing and captions")
@@ -701,7 +742,9 @@ class MainWindow(QMainWindow):
         automation.body_layout().addWidget(self.caption_status_note)
         self._sync_caption_controls_state(self.captions.isChecked())
 
-        self.project_settings_pair = ResponsiveProjectPair(settings_group, self.project_output_panel)
+        self.project_settings_pair = ResponsiveProjectPair(
+            settings_group, self.project_output_panel, equal_height=True,
+        )
         form.addWidget(self.project_settings_pair)
         form.addWidget(automation)
         hl_group = SectionCard("Highlight Detection")
@@ -802,6 +845,40 @@ class MainWindow(QMainWindow):
             self._caption_anim_box.setStyleSheet(
                 f"QFrame#captionAnimationRow {{ background: {t['bg_elevated']}; "
                 f"border: 1px solid {t['border_subtle']}; border-radius: 8px; }}"
+            )
+        if hasattr(self, "_source_tab_track"):
+            self._source_tab_track.setStyleSheet(f"""
+                QFrame#sourceSegmentedTrack {{
+                    background: {t['bg_elevated']};
+                    border: 1px solid {t['border_subtle']};
+                    border-radius: 10px;
+                }}
+                QPushButton#sourceSegment {{
+                    background: transparent;
+                    border: 1px solid transparent;
+                    border-radius: 7px;
+                    color: {t['text_secondary']};
+                    font-size: 13px;
+                    font-weight: 500;
+                    padding: 0 12px;
+                }}
+                QPushButton#sourceSegment:hover {{
+                    background: {t['bg_hover']};
+                    color: {t['text_primary']};
+                }}
+                QPushButton#sourceSegment:checked {{
+                    background: {t['brand_tint']};
+                    border: 1px solid {t['brand_accent']};
+                    color: {t['text_primary']};
+                    font-weight: 600;
+                }}
+            """)
+            yt_active = self.youtube_tab_btn.isChecked()
+            self.youtube_tab_btn.setIcon(
+                lucide_icon("youtube", t["brand_accent"] if yt_active else t["text_secondary"], 16)
+            )
+            self.local_tab_btn.setIcon(
+                lucide_icon("folder-open", t["brand_accent"] if not yt_active else t["text_secondary"], 16)
             )
 
     def _queue_page(self) -> QWidget:
@@ -1280,6 +1357,48 @@ class MainWindow(QMainWindow):
                 self.clips_library.refresh_file_availability()
                 self.preview_selected()
 
+    def _sync_source_hero(self) -> None:
+        if not hasattr(self, "source_hero"):
+            return
+        using_local = self.source_stack.currentIndex() == 1
+        preview = self.local_preview if using_local else self.youtube_preview
+        state = preview.state
+        t = theme_manager().tokens
+
+        if state == "ready":
+            self.source_hero.set_preview(preview.thumbnail.image)
+            title = preview._full_title or "Video selected"
+            channel = preview.channel.text().strip()
+            stats_parts = [p for p in (preview.stats.text().strip(), preview.additional.text().strip()) if p]
+            self.source_meta_title.setText(title)
+            self.source_meta_title.setStyleSheet("")
+            self.source_meta_channel.setText(channel)
+            self.source_meta_channel.setVisible(bool(channel))
+            self.source_meta_stats.setText("  ·  ".join(stats_parts) or "Ready to clip")
+            self.source_meta_stats.setStyleSheet("")
+        elif state in {"validating", "fetching"}:
+            self.source_hero.set_preview(None, status=preview.status.text() or "Loading video details…")
+            self.source_meta_title.setText("Loading video…")
+            self.source_meta_title.setStyleSheet("")
+            self.source_meta_channel.hide()
+            self.source_meta_stats.setText(preview.status.text() or "Fetching video metadata…")
+            self.source_meta_stats.setStyleSheet("")
+        elif state in {"invalid", "failed", "unavailable"}:
+            err = preview.status.text() or "Could not load video preview."
+            self.source_hero.set_preview(None, status=err)
+            self.source_meta_title.setText("Video unavailable" if state == "unavailable" else "Check source video")
+            self.source_meta_title.setStyleSheet(f"color: {t['semantic_danger_fg']};")
+            self.source_meta_channel.hide()
+            self.source_meta_stats.setText(err)
+            self.source_meta_stats.setStyleSheet(f"color: {t['semantic_danger_fg']};")
+        else:
+            self.source_hero.set_preview(None, status="Load a video to preview")
+            self.source_meta_title.setText("No video selected")
+            self.source_meta_title.setStyleSheet("")
+            self.source_meta_channel.hide()
+            self.source_meta_stats.setText("Video title, duration, and resolution will appear here.")
+            self.source_meta_stats.setStyleSheet("")
+
     def set_source_tab(self, index: int) -> None:
         tab = 1 if index == 1 else 0
         self.youtube_tab_btn.setChecked(tab == 0)
@@ -1290,6 +1409,11 @@ class MainWindow(QMainWindow):
             policy = QSizePolicy.Policy.Preferred if i == tab else QSizePolicy.Policy.Ignored
             page.setSizePolicy(QSizePolicy.Policy.Expanding, policy)
         self.source_stack.adjustSize()
+        if hasattr(self, "subtitle_options_row"):
+            self.subtitle_options_row.set_left_visible(tab == 0)
+        if hasattr(self, "project_config_shortcut"):
+            self._style_project_actions()
+        self._sync_source_hero()
         if hasattr(self, "highlight_mode_combo"):
             self._sync_highlight_mode_availability()
             self._refresh_project_footer()
@@ -1313,6 +1437,7 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _on_local_preview_state(self, _state: str) -> None:
+        self._sync_source_hero()
         if self.source_stack.currentIndex() == 1 and hasattr(self, "project_settings_pair"):
             self._sync_highlight_mode_availability()
 
@@ -1321,6 +1446,7 @@ class MainWindow(QMainWindow):
         self.youtube_load.setEnabled(bool(self.youtube_preview.video_id) and state in {"validating", "unavailable", "failed"})
         self.youtube_load.setText("Retry preview" if state in {"unavailable", "failed"} else "Load preview")
         self.youtube_remove.setVisible(state != "empty")
+        self._sync_source_hero()
         if hasattr(self, "highlight_mode_combo") and state in {"validating", "fetching"}:
             self._sync_highlight_mode_availability()
         self._refresh_project_footer()
@@ -1426,12 +1552,14 @@ class MainWindow(QMainWindow):
         if refresh:
             self._refresh_replay_data()
         state = self.youtube_preview.state
-        if using_local or (metadata is None and state in {"empty", "invalid"}):
+        if using_local:
             self.heatmap_widget.hide()
         elif metadata and metadata.has_heatmap and self.heatmap_widget.graph.has_data:
             self.heatmap_widget.show()
         elif state in {"validating", "fetching"}:
-            self.heatmap_widget.hide()
+            self.heatmap_widget.show_placeholder("Loading replay activity…")
+        elif metadata is None and state in {"empty", "invalid"}:
+            self.heatmap_widget.show_placeholder("Load a video to view replay activity")
         else:
             self.heatmap_widget.show_state("Audience replay data is unavailable for this video.")
     @Slot()
@@ -1505,7 +1633,9 @@ class MainWindow(QMainWindow):
         ratio, resolution = self._resolved_output_format()
         format_name = next(title.split(" (", 1)[0] for value, _ratio, title, *_ in self._OUTPUT_FORMATS
                            if value == resolution)
-        self.project_output_spec.setText(f"{ratio}  ·  {resolution.replace('x', ' × ')}")
+        if hasattr(self, "project_output_format_name"):
+            self.project_output_format_name.setText(format_name)
+        self.project_output_spec.setText(f"{resolution.replace('x', ' × ')} px  ·  {ratio}")
         mode = self.highlight_mode_combo.currentText()
         mode_key = self.highlight_mode_combo.currentData()
         self.project_job_summary.setText(
@@ -1553,17 +1683,18 @@ class MainWindow(QMainWindow):
         self._anchor_project_source_scroll()
         self._latest_youtube_metadata = metadata
         if metadata is None:
-            self.yt_subtitles_hint.setText("Falls back to Whisper when unavailable.")
+            tip = "Uses YouTube subtitles when available; otherwise falls back to Whisper."
         elif metadata.has_subtitles:
             parts = []
             if metadata.subtitle_languages:
                 parts.append(f"Manual: {', '.join(metadata.subtitle_languages[:6])}")
             if metadata.auto_caption_languages:
                 parts.append(f"Auto: {', '.join(metadata.auto_caption_languages[:6])}")
-            self.yt_subtitles_hint.setText("Available YouTube tracks · " + "  ·  ".join(parts))
+            tip = "Available YouTube tracks · " + " · ".join(parts)
         else:
-            self.yt_subtitles_hint.setText("No YouTube subtitles detected. Whisper is used as a fallback.")
-        self.yt_subtitles_hint.setToolTip(self.yt_subtitles_hint.text())
+            tip = "No YouTube subtitles detected. Uses Whisper as a fallback."
+        self.use_yt_subtitles_check.setToolTip(tip)
+        self._sync_source_hero()
         self._sync_highlight_mode_availability(refresh_replay=True)
 
     def generate(self) -> None:
@@ -2589,11 +2720,11 @@ class MainWindow(QMainWindow):
         return icon
 
     _OUTPUT_FORMATS: tuple[tuple[str, str, str, str, bool], ...] = (
-        ("1080x1920", "9:16", "Vertical (9:16) — 1080 × 1920", "Shorts, Reels, TikTok", True),
-        ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280", "Smaller exports", False),
-        ("1080x1350", "4:5", "Portrait (4:5) — 1080 × 1350", "Instagram Feed", False),
-        ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080", "Instagram, Facebook", False),
-        ("1920x1080", "16:9", "Landscape (16:9) — 1920 × 1080", "YouTube", False),
+        ("1080x1920", "9:16", "Vertical Full HD (9:16) — 1080 × 1920 px", "TikTok, Reels, Shorts", True),
+        ("720x1280", "9:16", "Vertical HD (9:16) — 720 × 1280 px", "Smaller exports", False),
+        ("1080x1350", "4:5", "Portrait (4:5) — 1080 × 1350 px", "Instagram Feed", False),
+        ("1080x1080", "1:1", "Square (1:1) — 1080 × 1080 px", "Instagram, Facebook", False),
+        ("1920x1080", "16:9", "Landscape Full HD (16:9) — 1920 × 1080 px", "YouTube, Facebook", False),
     )
     _RESOLUTION_TO_ASPECT: dict[str, str] = {
         res: ratio for res, ratio, _title, _desc, _rec in _OUTPUT_FORMATS
