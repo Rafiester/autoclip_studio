@@ -152,7 +152,10 @@ class StartupSplashScreen(QWidget):
         top_bar = QHBoxLayout()
         top_bar.addStretch(1)
         self.version_label = QLabel(f"v{app_version}")
-        self.version_label.setFont(QFont(self._font_family, 10, QFont.Weight.Medium))
+        ver_font = QFont(self._font_family)
+        ver_font.setPixelSize(11)
+        ver_font.setWeight(QFont.Weight.Medium)
+        self.version_label.setFont(ver_font)
         self.version_label.setStyleSheet(
             f"color: {self._tokens['text_secondary']};"
             f" background: {self._tokens['bg_elevated']};"
@@ -167,14 +170,20 @@ class StartupSplashScreen(QWidget):
 
         self.title_label = QLabel("AutoClip Studio")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.title_label.setFont(QFont(self._font_family, 20, QFont.Weight.Bold))
+        title_font = QFont(self._font_family)
+        title_font.setPixelSize(24)
+        title_font.setWeight(QFont.Weight.Bold)
+        self.title_label.setFont(title_font)
         self.title_label.setStyleSheet(f"color: {self._tokens['text_primary']}; background: transparent;")
         root.addWidget(self.title_label)
 
         root.addSpacing(4)
         self.subtitle_label = QLabel("AI-powered video creation")
         self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.subtitle_label.setFont(QFont(self._font_family, 11, QFont.Weight.Normal))
+        sub_font = QFont(self._font_family)
+        sub_font.setPixelSize(13)
+        sub_font.setWeight(QFont.Weight.Normal)
+        self.subtitle_label.setFont(sub_font)
         self.subtitle_label.setStyleSheet(f"color: {self._tokens['text_secondary']}; background: transparent;")
         root.addWidget(self.subtitle_label)
 
@@ -183,7 +192,10 @@ class StartupSplashScreen(QWidget):
         self.status_label = QLabel(self._status)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_label.setWordWrap(True)
-        self.status_label.setFont(QFont(self._font_family, 10, QFont.Weight.Medium))
+        status_font = QFont(self._font_family)
+        status_font.setPixelSize(12)
+        status_font.setWeight(QFont.Weight.Medium)
+        self.status_label.setFont(status_font)
         self.status_label.setStyleSheet(f"color: {self._tokens['text_secondary']}; background: transparent;")
         root.addWidget(self.status_label)
 

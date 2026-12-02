@@ -39,10 +39,11 @@ TYPOGRAPHY: dict[str, tuple[int, int]] = {
     "section_heading": (18, 600),
     "card_heading": (15, 600),
     "body": (13, 400),
+    "input_label": (13, 500),
     "input": (13, 400),
     "button": (13, 500),
     "secondary": (12, 400),
-    "helper": (11, 400),
+    "helper": (12, 400),
     "metric": (28, 600),
 }
 
@@ -74,7 +75,8 @@ DARK_TOKENS: dict[str, str] = {
     "brand_disabled_fg": "#CCADB1",
     # Typography
     "text_primary": "#F5F5F7",
-    "text_secondary": "#A0A5B2",
+    "text_secondary": "#B5B8C2",
+    "text_supporting": "#979BA8",
     "text_disabled": "#696E7B",
     "text_on_brand": "#FFFFFF",
     # Semantic colors & tinted chip surfaces
@@ -124,7 +126,8 @@ LIGHT_TOKENS: dict[str, str] = {
     "brand_disabled_fg": "#744F53",
     # Typography
     "text_primary": "#17181C",
-    "text_secondary": "#667085",
+    "text_secondary": "#525866",
+    "text_supporting": "#667085",
     "text_disabled": "#98A2B3",
     "text_on_brand": "#FFFFFF",
     # Semantic colors & tinted chip surfaces
@@ -148,33 +151,86 @@ LIGHT_TOKENS: dict[str, str] = {
 
 _POPPINS_LOADED = False
 _POPPINS_FAMILY = ""
+_FONT_DIAGNOSTIC_LOGGED = False
 _STYLESHEET_CACHE: dict[tuple[str, str], str] = {}
+
+_POPPINS_FONT_FILES: tuple[str, ...] = (
+    "Poppins-Regular.ttf",
+    "Poppins-Medium.ttf",
+    "Poppins-SemiBold.ttf",
+    "Poppins-Bold.ttf",
+)
+
+
+def _fallback_ui_font() -> str:
+    return "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
 
 
 def load_bundled_fonts() -> str:
     """Load official bundled Poppins TTF weights into QFontDatabase once and return the active UI font family."""
-    global _POPPINS_LOADED, _POPPINS_FAMILY
+    global _POPPINS_LOADED, _POPPINS_FAMILY, _FONT_DIAGNOSTIC_LOGGED
     if _POPPINS_LOADED and _POPPINS_FAMILY:
         return _POPPINS_FAMILY
     font_dir = ASSETS_DIR / "fonts" / "poppins"
     loaded_families: list[str] = []
+    missing_or_failed: list[str] = []
     if QApplication.instance() is not None and font_dir.is_dir():
-        for filename in (
-            "Poppins-Regular.ttf",
-            "Poppins-Medium.ttf",
-            "Poppins-SemiBold.ttf",
-            "Poppins-Bold.ttf",
-        ):
+        for filename in _POPPINS_FONT_FILES:
             ttf = font_dir / filename
-            if ttf.is_file():
-                font_id = QFontDatabase.addApplicationFont(str(ttf))
-                if font_id >= 0:
-                    loaded_families.extend(QFontDatabase.applicationFontFamilies(font_id))
+            if not ttf.is_file():
+                missing_or_failed.append(filename)
+                continue
+            font_id = QFontDatabase.addApplicationFont(str(ttf))
+            if font_id >= 0:
+                loaded_families.extend(QFontDatabase.applicationFontFamilies(font_id))
+            else:
+                missing_or_failed.append(filename)
     if loaded_families:
         _POPPINS_FAMILY = loaded_families[0]
         _POPPINS_LOADED = True
+        if not _FONT_DIAGNOSTIC_LOGGED:
+            _FONT_DIAGNOSTIC_LOGGED = True
+            try:
+                from ..logging_utils import log_info, log_warning
+
+                styles = QFontDatabase.styles(_POPPINS_FAMILY)
+                log_info(f"UI font loaded: {_POPPINS_FAMILY} (styles={styles})")
+                if missing_or_failed:
+                    log_warning(f"Missing or failed Poppins font files: {', '.join(missing_or_failed)}")
+            except Exception:
+                pass
         return _POPPINS_FAMILY
-    return "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
+    fallback = _fallback_ui_font()
+    if QApplication.instance() is not None and not _FONT_DIAGNOSTIC_LOGGED:
+        _FONT_DIAGNOSTIC_LOGGED = True
+        try:
+            from ..logging_utils import log_warning
+
+            log_warning(
+                f"Bundled Poppins fonts unavailable in {font_dir}; falling back to {fallback!r}"
+            )
+        except Exception:
+            pass
+    return fallback
+
+
+def create_ui_font(
+    role: str = "body",
+    *,
+    family: str | None = None,
+    pixel_size: int | None = None,
+    weight: int | None = None,
+    hinting: QFont.HintingPreference | None = None,
+) -> QFont:
+    """Construct a crisp logical-pixel QFont for a semantic typography role."""
+    default_size, default_weight = TYPOGRAPHY.get(role, TYPOGRAPHY["body"])
+    font = QFont(family or load_bundled_fonts())
+    font.setPixelSize(pixel_size if pixel_size is not None else default_size)
+    font.setWeight(QFont.Weight(weight if weight is not None else default_weight))
+    font.setHintingPreference(
+        hinting if hinting is not None else QFont.HintingPreference.PreferDefaultHinting
+    )
+    return font
 
 
 def _icon_url(filename: str) -> str:
@@ -221,6 +277,11 @@ def build_theme_stylesheet(resolved: ResolvedTheme = "dark", font_family: str | 
     mono_font = '"Menlo", "Consolas", "Courier New"' if sys.platform == "darwin" else '"Consolas", "Menlo", "Courier New"'
 
     qss = f"""
+* {{
+    font-family: "{family}";
+    font-size: {TYPOGRAPHY["body"][0]}px;
+    font-weight: {TYPOGRAPHY["body"][1]};
+}}
 QMainWindow, QWidget, QDialog {{
     background: {t["bg_app"]};
 }}
@@ -285,8 +346,9 @@ QLabel#muted {{
     color: {t["text_secondary"]};
 }}
 QLabel#helperText {{
-    font-size: 11px;
-    color: {t["text_secondary"]};
+    font-size: {TYPOGRAPHY["helper"][0]}px;
+    font-weight: {TYPOGRAPHY["helper"][1]};
+    color: {t["text_supporting"]};
 }}
 QLabel#metricValue {{
     font-size: 28px;
@@ -1292,7 +1354,12 @@ class ThemeManager(QObject):
         if self._mode == "system":
             self.apply("system")
 
-    def apply(self, mode: str = "dark") -> ResolvedTheme:
+    def apply(
+        self,
+        mode: str = "dark",
+        *,
+        hinting: QFont.HintingPreference | None = None,
+    ) -> ResolvedTheme:
         normalized: AppearanceMode = mode if mode in {"dark", "light", "system"} else "dark"  # type: ignore[assignment]
         self._mode = normalized
         self._ensure_system_hook()
@@ -1305,10 +1372,7 @@ class ThemeManager(QObject):
             from .style import install_global_wheel_protection
 
             install_global_wheel_protection(app)
-            base_font = QFont(self._font_family)
-            size, weight = TYPOGRAPHY["body"]
-            base_font.setPixelSize(size)
-            base_font.setWeight(QFont.Weight(weight))
+            base_font = create_ui_font("body", family=self._font_family, hinting=hinting)
             app.setFont(base_font)
             app.setPalette(build_palette(resolved))
             app.setStyleSheet(build_theme_stylesheet(resolved, self._font_family))

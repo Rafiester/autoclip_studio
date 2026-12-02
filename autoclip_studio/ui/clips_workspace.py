@@ -276,7 +276,7 @@ class ClipLibraryCard(QFrame):
             title_lbl.setWordWrap(True)
             title_lbl.setMinimumWidth(0)
             title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-            title_lbl.setStyleSheet(f"font-weight: 600; font-size: 13.5px; color: {t['text_primary']};")
+            title_lbl.setStyleSheet(f"font-weight: 600; font-size: 14px; color: {t['text_primary']};")
 
             meta_col = QVBoxLayout()
             meta_col.setContentsMargins(0, 0, 0, 0)

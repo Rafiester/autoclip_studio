@@ -299,7 +299,10 @@ class _PositionPreview(QWidget):
         painter.setPen(face_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(face_rect, 6, 6)
-        painter.setFont(QFont("Segoe UI", 7))
+        face_font = QFont(self.font())
+        face_font.setPixelSize(10)
+        face_font.setWeight(QFont.Weight.Medium)
+        painter.setFont(face_font)
         painter.drawText(face_rect.adjusted(2, -13, 0, 0), Qt.AlignmentFlag.AlignLeft, "Face Zone")
 
         # Conservative Platform Safe-Area UI Guides (never exported)

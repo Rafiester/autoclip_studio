@@ -2827,6 +2827,9 @@ def run(
     app.setApplicationName("AutoClip Studio")
     app.setApplicationDisplayName("AutoClip Studio")
     app.setOrganizationName("AutoClip")
+    from .ui.theme import create_ui_font, load_bundled_fonts
+
+    app.setFont(create_ui_font("body", family=load_bundled_fonts()))
     install_global_wheel_protection(app)
     icon_path = asset_path("autoclip.icns" if sys.platform == "darwin" else "autoclip.ico")
     symbol_path = asset_path("symbol.png")

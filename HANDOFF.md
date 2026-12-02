@@ -2,9 +2,20 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Storage & Cache management
+**Current Phase:** Global Typography & Native Font Rendering Fix
 
 ## Execution Status
+
+### Global Typography & Native Font Rendering Fix
+
+- **Root Cause & Fix ([`autoclip_studio/ui/theme.py`](autoclip_studio/ui/theme.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py), [`autoclip_studio/ui/splash.py`](autoclip_studio/ui/splash.py), [`autoclip_studio/ui/caption_library.py`](autoclip_studio/ui/caption_library.py), [`autoclip_studio/ui/clips_workspace.py`](autoclip_studio/ui/clips_workspace.py)):**
+  - Verified the bundled static TTFs in `autoclip_studio/assets/fonts/poppins/` (`Regular`, `Medium`, `SemiBold`, `Bold`, `OFL.txt`) match official Google Fonts SHA-256 checksums.
+  - Fixed global QSS font inheritance: `build_theme_stylesheet()` previously computed `family` without emitting `* { font-family: ... }`, causing Qt 6 `QStyleSheetStyle` to reset widgets to `.AppleSystemUIFont` on macOS (and OS fallback on Windows). Added explicit `* { font-family: "{family}"; font-size: 13px; font-weight: 400; }` while preserving monospace fonts for `#logView` and transfer metrics.
+  - Initialized `load_bundled_fonts()` and `create_ui_font("body")` right after `QApplication` creation in `gui.py:run()`, added font-loading diagnostics, replaced point-sized splash `QFont` calls with logical-pixel sizing, removed a hardcoded `"Segoe UI"` painter font in `caption_library.py`, and replaced a fractional `13.5px` size in `clips_workspace.py`.
+  - Updated text contrast tokens (`DARK_TOKENS`: `#F5F5F7`, `#B5B8C2`, `#979BA8`; `LIGHT_TOKENS`: `#17181C`, `#525866`, `#667085`) and bumped `#helperText` to `12px`.
+- **Verification (macOS Apple Silicon ARM64, Retina DPR 2.0, PySide6 6.8.3):**
+  - `QFontInfo` confirmed `Poppins` with `exactMatch=True` across `Regular` (400), `Medium` (500), `SemiBold` (600), and `Bold` (700), plus `Menlo` for `#logView`.
+  - Visually compared 1:1 native screenshots across Condition A (`.AppleSystemUIFont`), Condition B (`Poppins` + `PreferDefaultHinting`), and Condition C (`Poppins` + `PreferVerticalHinting`) in Dark and Light modes; retained `PreferDefaultHinting` for native CoreText glyph fidelity. Windows runtime rendering remains to be verified on Windows.
 
 ### Storage & Cache management
 
