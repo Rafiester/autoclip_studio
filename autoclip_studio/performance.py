@@ -1,4 +1,4 @@
-"""Adaptive performance profiles, hardware monitoring, thermal guard, and Gaming Mode."""
+"""Adaptive performance profiles, lifecycle-aware hardware monitoring, and automatic thermal safeguards."""
 from __future__ import annotations
 
 import ctypes
@@ -8,9 +8,10 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Callable
+from typing import Callable, Iterator
 
 from .platform_utils import detect_platform
 
@@ -35,14 +36,37 @@ _BELOW_NORMAL_PRIORITY_CLASS = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS"
 _NORMAL_PRIORITY_CLASS = getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0x00000020)
 
 
+DEFAULT_GPU_TEMP_LIMIT_C = 83
+DEFAULT_GPU_TEMP_RESUME_C = 75
+
+
 @dataclass(frozen=True, slots=True)
 class PerformanceSettings:
     profile: str = "balanced"
     thermal_protection: bool = True
-    gpu_temp_limit_c: int = 83
-    gpu_temp_resume_c: int = 75
-    gaming_mode: bool = False
-    gaming_process: str = "TslGame.exe"
+    gpu_temp_limit_c: int = DEFAULT_GPU_TEMP_LIMIT_C
+    gpu_temp_resume_c: int = DEFAULT_GPU_TEMP_RESUME_C
+
+
+@dataclass(frozen=True, slots=True)
+class HardwareCapabilities:
+    """Static, cached summary of detected hardware and verified acceleration backends."""
+    platform: str
+    device_name: str
+    specs_summary: str
+    transcription_accel: str
+    video_encoding_accel: str
+    has_hardware_accel: bool
+    is_apple_silicon: bool
+    cpu_physical: int
+    cpu_logical: int
+    ram_total_mib: int | None
+    vram_total_mib: int | None
+    cpu_perf_cores: int | None = None
+    cpu_eff_cores: int | None = None
+    gpu_cores: int | None = None
+    accel_backends: tuple[str, ...] = ()
+    encoding_preference: str = "H.264"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +87,6 @@ class HardwareSnapshot:
     gpu_temp_c: int | None = None
     gpu_power_w: float | None = None
     cpu_temp_c: float | None = None
-    gaming_active: bool = False
     unified_memory: bool = False
     gpu_backend: str = "none"
     cpu_perf_cores: int | None = None
@@ -215,6 +238,142 @@ def detect_acceleration_backends() -> tuple[str, ...]:
     return tuple(backends)
 
 
+def _format_memory_gb(mib: int | None) -> str:
+    if not mib or mib <= 0:
+        return ""
+    gb = mib / 1024.0
+    if abs(gb - round(gb)) < 0.15:
+        return f"{int(round(gb))} GB"
+    return f"{gb:.1f} GB"
+
+
+@lru_cache(maxsize=1)
+def _detect_static_hardware_capabilities() -> HardwareCapabilities:
+    """Detect static hardware identity and verified acceleration capabilities once."""
+    pinfo = detect_platform()
+    cpu_physical = os.cpu_count() or 1
+    cpu_logical = os.cpu_count() or 1
+    ram_total_mib: int | None = None
+    if psutil is not None:
+        try:
+            cpu_physical = psutil.cpu_count(logical=False) or cpu_logical
+            cpu_logical = psutil.cpu_count(logical=True) or cpu_physical
+            ram_total_mib = int(psutil.virtual_memory().total // (1024 * 1024))
+        except Exception:
+            pass
+
+    accel = detect_acceleration_backends()
+    accel_lower = [b.lower() for b in accel]
+
+    if pinfo.is_macos:
+        p_cores, e_cores, gpu_cores = _apple_static_hardware()
+        total_cpu_cores = (p_cores + e_cores) if (p_cores and e_cores) else cpu_physical
+        device_name = pinfo.cpu_brand or ("Apple Silicon" if pinfo.is_apple_silicon else "Mac")
+        parts: list[str] = []
+        if total_cpu_cores:
+            parts.append(f"{total_cpu_cores}-core CPU")
+        if gpu_cores:
+            parts.append(f"{gpu_cores}-core GPU")
+        mem_str = _format_memory_gb(ram_total_mib)
+        if mem_str:
+            parts.append(f"{mem_str} Unified Memory" if pinfo.is_apple_silicon else f"{mem_str} RAM")
+
+        has_mlx = any("mlx" in b for b in accel_lower)
+        has_vt = any("videotoolbox" in b for b in accel_lower)
+        transcription_accel = "MLX Metal" if has_mlx else "CPU"
+        video_encoding_accel = "Apple VideoToolbox" if has_vt else "CPU (x264)"
+        return HardwareCapabilities(
+            platform="macos",
+            device_name=device_name,
+            specs_summary=" · ".join(parts) if parts else f"{cpu_physical}-core CPU",
+            transcription_accel=transcription_accel,
+            video_encoding_accel=video_encoding_accel,
+            has_hardware_accel=has_mlx or has_vt,
+            is_apple_silicon=pinfo.is_apple_silicon,
+            cpu_physical=cpu_physical,
+            cpu_logical=cpu_logical,
+            ram_total_mib=ram_total_mib,
+            vram_total_mib=None,
+            cpu_perf_cores=p_cores,
+            cpu_eff_cores=e_cores,
+            gpu_cores=gpu_cores,
+            accel_backends=accel,
+            encoding_preference="H.264",
+        )
+
+    # Windows / Linux: inspect NVIDIA GPU once if NVML is available
+    gpu_name: str | None = None
+    vram_total_mib: int | None = None
+    if pynvml is not None:
+        nvml_inited = False
+        try:
+            pynvml.nvmlInit()
+            nvml_inited = True
+            handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            raw_name = pynvml.nvmlDeviceGetName(handle)
+            gpu_name = raw_name.decode("utf-8", "replace") if isinstance(raw_name, bytes) else str(raw_name)
+            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            vram_total_mib = int(mem.total // (1024 * 1024))
+        except Exception:
+            gpu_name = None
+            vram_total_mib = None
+        finally:
+            if nvml_inited:
+                try:
+                    pynvml.nvmlShutdown()
+                except Exception:
+                    pass
+
+    has_cuda = any("cuda" in b for b in accel_lower)
+    has_nvenc = any("nvenc" in b for b in accel_lower)
+    transcription_accel = "NVIDIA CUDA" if has_cuda else "CPU"
+    video_encoding_accel = "NVIDIA NVENC" if has_nvenc else "CPU (x264)"
+
+    if gpu_name:
+        device_name = gpu_name
+        spec_parts: list[str] = []
+        vram_str = _format_memory_gb(vram_total_mib)
+        if vram_str:
+            spec_parts.append(f"{vram_str} VRAM")
+        mem_str = _format_memory_gb(ram_total_mib)
+        if mem_str:
+            spec_parts.append(f"{mem_str} RAM")
+        specs_summary = " · ".join(spec_parts) if spec_parts else f"{cpu_physical}-core CPU"
+    else:
+        device_name = pinfo.cpu_brand or f"{cpu_physical}-core CPU"
+        mem_str = _format_memory_gb(ram_total_mib)
+        specs_summary = f"{cpu_physical}-core CPU · {mem_str} RAM" if mem_str else f"{cpu_physical}-core CPU"
+
+    return HardwareCapabilities(
+        platform="windows" if pinfo.is_windows else "linux",
+        device_name=device_name,
+        specs_summary=specs_summary,
+        transcription_accel=transcription_accel,
+        video_encoding_accel=video_encoding_accel,
+        has_hardware_accel=has_cuda or has_nvenc,
+        is_apple_silicon=False,
+        cpu_physical=cpu_physical,
+        cpu_logical=cpu_logical,
+        ram_total_mib=ram_total_mib,
+        vram_total_mib=vram_total_mib,
+        accel_backends=accel,
+        encoding_preference="H.264",
+    )
+
+
+def detect_hardware_capabilities(*, force_refresh: bool = False) -> HardwareCapabilities:
+    """Return cached static hardware capabilities; recompute only when explicitly refreshed."""
+    if force_refresh:
+        clear_hardware_capability_cache()
+    return _detect_static_hardware_capabilities()
+
+
+def clear_hardware_capability_cache() -> None:
+    """Invalidate cached static hardware and acceleration probes (e.g., after dependency changes)."""
+    detect_acceleration_backends.cache_clear()
+    _detect_static_hardware_capabilities.cache_clear()
+
+
 @dataclass(frozen=True, slots=True)
 class ProfileLimits:
     profile: str
@@ -364,23 +523,8 @@ def resolve_profile_limits(profile: str, snapshot: HardwareSnapshot) -> ProfileL
     )
 
 
-def is_process_running(process_name: str) -> bool:
-    """Detect a target process by name only; never inspects process memory."""
-    target = process_name.strip().lower()
-    if not target or psutil is None:
-        return False
-    try:
-        for proc in psutil.process_iter(["name"]):
-            name = (proc.info.get("name") or "").strip().lower()
-            if name == target:
-                return True
-    except (psutil.Error, OSError):
-        return False
-    return False
-
-
 class HardwareMonitor:
-    """Lightweight hardware telemetry reader using psutil and NVIDIA NVML."""
+    """Lifecycle-aware hardware monitor for active processing jobs (zero idle polling)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -388,14 +532,41 @@ class HardwareMonitor:
         self._nvml_failed = False
         self._gpu_handle = None
         self._thermal_paused = False
+        self._active_sessions = 0
         self._macos_probe_ts = 0.0
         self._macos_mem_pressure: tuple[str | None, str] = (None, "normal")
         self._macos_power: tuple[str | None, int | None, bool | None] = (None, None, None)
-        if psutil is not None:
-            try:
-                psutil.cpu_percent(interval=None)
-            except Exception:
-                pass
+
+    @property
+    def active_sessions(self) -> int:
+        with self._lock:
+            return self._active_sessions
+
+    def begin_processing_session(self) -> None:
+        """Mark an active processing job so on-demand hardware checks can run."""
+        with self._lock:
+            self._active_sessions += 1
+
+    def end_processing_session(self) -> None:
+        """Release a processing session and clear transient thermal state when idle."""
+        with self._lock:
+            self._active_sessions = max(0, self._active_sessions - 1)
+            if self._active_sessions == 0:
+                self._thermal_paused = False
+                self._macos_probe_ts = 0.0
+
+    @contextmanager
+    def processing_session(self) -> Iterator[None]:
+        """Context manager scoping hardware monitoring strictly to active processing."""
+        self.begin_processing_session()
+        try:
+            yield
+        finally:
+            self.end_processing_session()
+
+    def capabilities(self, *, force_refresh: bool = False) -> HardwareCapabilities:
+        """Return cached static hardware capability overview without triggering live telemetry."""
+        return detect_hardware_capabilities(force_refresh=force_refresh)
 
     def _ensure_nvml(self) -> bool:
         if self._nvml_ready:
@@ -412,7 +583,7 @@ class HardwareMonitor:
             self._gpu_handle = None
             return False
 
-    def snapshot(self, gaming_process: str = "TslGame.exe") -> HardwareSnapshot:
+    def snapshot(self) -> HardwareSnapshot:
         cpu_percent: float | None = None
         cpu_physical = os.cpu_count() or 1
         cpu_logical = os.cpu_count() or 1
@@ -505,7 +676,6 @@ class HardwareMonitor:
                     except Exception:
                         pass
 
-        gaming_active = is_process_running(gaming_process) if (gaming_process and pinfo.is_windows) else False
         return HardwareSnapshot(
             cpu_percent=cpu_percent,
             cpu_physical=cpu_physical,
@@ -523,7 +693,6 @@ class HardwareMonitor:
             gpu_temp_c=gpu_temp_c,
             gpu_power_w=gpu_power_w,
             cpu_temp_c=None,  # Unavailable via standard user-mode APIs without fabricating
-            gaming_active=gaming_active,
             unified_memory=unified_memory,
             gpu_backend=gpu_backend,
             cpu_perf_cores=cpu_perf_cores,
@@ -566,34 +735,37 @@ class HardwareMonitor:
         cancel_event: threading.Event,
         log: Callable[[str], None] | None = None,
         *,
-        poll_seconds: float = 1.0,
+        poll_seconds: float = 2.0,
     ) -> None:
-        """Pause at safe job boundaries for thermal cooldown or active Gaming Mode."""
-        announced_gaming = False
+        """Pause at safe job boundaries under validated thermal or critical memory pressure."""
         announced_thermal = False
         while not cancel_event.is_set():
-            snap = self.snapshot(settings.gaming_process if settings.gaming_mode else "")
-            gaming_pause = settings.gaming_mode and snap.gaming_active
+            snap = self.snapshot()
             thermal_pause = self.should_pause_for_thermal(settings, snap)
-            if not gaming_pause and not thermal_pause:
-                if (announced_gaming or announced_thermal) and log:
-                    log("System constraints cleared; resuming processing")
+            if not thermal_pause:
+                if announced_thermal and log:
+                    log("System thermal and memory conditions normalized; resuming processing")
                 return
-            if gaming_pause and not announced_gaming:
-                announced_gaming = True
-                if log:
-                    log(f"Gaming Mode active ({settings.gaming_process} detected); deferring heavy job until exit")
             if thermal_pause and not announced_thermal:
                 announced_thermal = True
                 if log:
-                    log(
-                        f"Thermal protection active (GPU {snap.gpu_temp_c}°C >= {settings.gpu_temp_limit_c}°C); "
-                        f"cooling down to {settings.gpu_temp_resume_c}°C"
-                    )
+                    if snap.unified_memory:
+                        log(
+                            f"Automatic resource protection active "
+                            f"(thermal={snap.thermal_pressure or 'unknown'}, "
+                            f"memory={snap.memory_pressure_level}); pausing at stage boundary"
+                        )
+                    else:
+                        log(
+                            f"Automatic thermal protection active (GPU {snap.gpu_temp_c}°C >= {settings.gpu_temp_limit_c}°C); "
+                            f"cooling down to {settings.gpu_temp_resume_c}°C"
+                        )
             cancel_event.wait(poll_seconds)
 
     def shutdown(self) -> None:
         with self._lock:
+            self._active_sessions = 0
+            self._thermal_paused = False
             if self._nvml_ready and pynvml is not None:
                 try:
                     pynvml.nvmlShutdown()

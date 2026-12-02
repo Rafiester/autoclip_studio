@@ -4,13 +4,20 @@ import os
 import threading
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.highlights import select_highlights
 from autoclip_studio.models import Segment, Transcript, Word
 from autoclip_studio.performance import (
-    HardwareMonitor, HardwareSnapshot, PerformanceSettings, resolve_profile_limits,
+    DEFAULT_GPU_TEMP_LIMIT_C,
+    DEFAULT_GPU_TEMP_RESUME_C,
+    HardwareCapabilities,
+    HardwareMonitor,
+    HardwareSnapshot,
+    PerformanceSettings,
+    resolve_profile_limits,
 )
 from autoclip_studio.process import ProcessManager
 from autoclip_studio.tracking import track_faces
@@ -54,17 +61,19 @@ def test_profile_limits_scale_appropriately_for_rtx3050_6gb() -> None:
         assert bal.subprocess_priority_flags != eco.subprocess_priority_flags
 
 
-def test_performance_settings_persistence(tmp_path: Path) -> None:
+def test_performance_settings_persistence_and_legacy_migration(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     store = SettingsStore(path)
     assert store.performance().profile == "balanced"
-    assert store.performance().gaming_mode is False
+    assert store.performance().thermal_protection is True
+    original_whisper = store.data["whisper_model"]
 
+    # Legacy settings containing removed Gaming Mode and manual thermal thresholds
     store.data["performance"] = {
         "profile": "turbo",
-        "thermal_protection": True,
-        "gpu_temp_limit_c": 80,
-        "gpu_temp_resume_c": 72,
+        "thermal_protection": False,
+        "gpu_temp_limit_c": 91,
+        "gpu_temp_resume_c": 62,
         "gaming_mode": True,
         "gaming_process": "TslGame.exe",
     }
@@ -72,22 +81,38 @@ def test_performance_settings_persistence(tmp_path: Path) -> None:
 
     reloaded = SettingsStore(path).performance()
     assert reloaded.profile == "turbo"
-    assert reloaded.gpu_temp_limit_c == 80
-    assert reloaded.gpu_temp_resume_c == 72
-    assert reloaded.gaming_mode is True
+    assert reloaded.thermal_protection is True
+    assert reloaded.gpu_temp_limit_c == DEFAULT_GPU_TEMP_LIMIT_C
+    assert reloaded.gpu_temp_resume_c == DEFAULT_GPU_TEMP_RESUME_C
+    assert not hasattr(reloaded, "gaming_mode")
+    assert not hasattr(reloaded, "gaming_process")
+    # Changing performance profile never alters transcription model preference
+    assert SettingsStore(path).data["whisper_model"] == original_whisper
 
 
-def test_thermal_hysteresis_and_gaming_mode_wait_cancellation() -> None:
+def test_thermal_hysteresis_and_lifecycle_session_cleanup() -> None:
     monitor = HardwareMonitor()
-    settings = PerformanceSettings(thermal_protection=True, gpu_temp_limit_c=83, gpu_temp_resume_c=75)
+    settings = PerformanceSettings(profile="balanced")
 
-    assert not monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=80))
-    assert monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=83))
-    # Hysteresis: stays paused at 78°C until <= 75°C
-    assert monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=78))
-    assert not monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=75))
-    # Missing sensor never triggers false pause
-    assert not monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=None))
+    assert monitor.active_sessions == 0
+    with monitor.processing_session():
+        assert monitor.active_sessions == 1
+        assert not monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=80))
+        assert monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=83))
+        # Hysteresis: stays paused at 78°C until <= 75°C
+        assert monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=78))
+        assert not monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=75))
+        # Missing sensor never triggers false pause
+        assert not monitor.should_pause_for_thermal(settings, HardwareSnapshot(gpu_temp_c=None))
+
+        # Mocked Apple Silicon critical thermal & memory pressure pause
+        crit = HardwareSnapshot(unified_memory=True, thermal_pressure="Critical", memory_pressure_level="normal")
+        assert monitor.should_pause_for_thermal(settings, crit) is True
+        fair = HardwareSnapshot(unified_memory=True, thermal_pressure="Fair", memory_pressure_level="normal")
+        assert monitor.should_pause_for_thermal(settings, fair) is False
+
+    # Ending processing session clears transient state cleanly
+    assert monitor.active_sessions == 0
 
     cancel = threading.Event()
     cancel.set()
@@ -139,16 +164,44 @@ def test_tracking_cache_reuses_points(tmp_path: Path, monkeypatch) -> None:
     assert any("Using cached face tracking" in line for line in logs)
 
 
-def test_performance_view_shows_na_for_missing_sensors() -> None:
+def test_performance_view_cards_capabilities_and_zero_polling_timers() -> None:
     _app()
 
     class StubMonitor(HardwareMonitor):
-        def snapshot(self, gaming_process: str = "TslGame.exe") -> HardwareSnapshot:
-            return HardwareSnapshot(cpu_physical=6, cpu_logical=12, cpu_temp_c=None)
+        def capabilities(self, *, force_refresh: bool = False) -> HardwareCapabilities:
+            return HardwareCapabilities(
+                platform="windows",
+                device_name="AMD Ryzen 5 5600X",
+                specs_summary="6-core CPU · 16 GB RAM",
+                transcription_accel="CPU",
+                video_encoding_accel="CPU (x264)",
+                has_hardware_accel=False,
+                is_apple_silicon=False,
+                cpu_physical=6,
+                cpu_logical=12,
+                ram_total_mib=16384,
+                vram_total_mib=None,
+            )
 
     saved: list[PerformanceSettings] = []
-    view = PerformanceView(StubMonitor(), PerformanceSettings(), saved.append)
-    assert view._metric_values["cpu_temp"].text() == "N/A"
-    assert view._metric_values["gpu"].text() == "N/A"
+    view = PerformanceView(StubMonitor(), PerformanceSettings(profile="balanced"), saved.append)
+
+    # Zero QTimers exist inside PerformanceView (no continuous telemetry polling)
+    assert view.findChildren(QTimer) == []
+    assert view.selected_profile() == "balanced"
+    assert view.device_name_label.text() == "AMD Ryzen 5 5600X"
+    assert view.transcription_accel_value.text() == "CPU"
+    assert view.video_encoding_value.text() == "CPU (x264)"
+    assert view.details_panel.isHidden() is True
+
+    # Expanding Technical details computes actual resolved allocation on demand
+    view.details_toggle.click()
+    assert view.details_panel.isHidden() is False
+    assert "CPU" in view._detail_allocation.text()
+
+    # Switching to Eco updates profile and saves cleanly
+    view.profile_buttons["eco"].click()
+    assert view.selected_profile() == "eco"
     view.save_button.click()
     assert len(saved) == 1
+    assert saved[0].profile == "eco"

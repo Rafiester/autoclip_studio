@@ -2,9 +2,22 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Premium Floating Sidebar Refinement
+**Current Phase:** Performance Settings Simplification & Resource Optimization
 
 ## Execution Status
+
+### Performance Settings Simplification & Resource Optimization
+
+- **Lifecycle-Aware Monitoring, Gaming Mode Removal & Safe Migration ([`autoclip_studio/performance.py`](autoclip_studio/performance.py), [`autoclip_studio/config.py`](autoclip_studio/config.py), [`autoclip_studio/pipeline.py`](autoclip_studio/pipeline.py)):**
+  - Removed PUBG-specific Gaming Mode (`gaming_mode`, `gaming_process`, `TslGame.exe`, `is_process_running()`, and game-process polling). Legacy saved `gaming_mode`, `gaming_process`, and manual thermal threshold keys are safely ignored by `SettingsStore.performance()` while preserving saved profiles (`eco`, `balanced`, `turbo`) and keeping Transcription Profile / Whisper model preferences untouched.
+  - Added cached static `HardwareCapabilities` (`detect_hardware_capabilities()` / `clear_hardware_capability_cache()`) reporting actual verified platform hardware (macOS Apple Silicon model, CPU/GPU core counts, unified memory, MLX Metal, Apple VideoToolbox; Windows NVIDIA GPU/VRAM, CUDA, NVENC; accurate CPU-only fallback) without live polling or subprocess loops.
+  - Scoped `HardwareMonitor` to active `Pipeline.run()` jobs via `begin_processing_session()` / `end_processing_session()` while preserving automatic thermal and memory-pressure stage-boundary protection (NVIDIA hysteresis on Windows; `NSProcessInfo.thermalState` and critical memory pressure on Apple Silicon).
+- **Redesigned Performance Settings UI ([`autoclip_studio/ui/performance_view.py`](autoclip_studio/ui/performance_view.py), [`autoclip_studio/ui/icons.py`](autoclip_studio/ui/icons.py), [`autoclip_studio/gui.py`](autoclip_studio/gui.py)):**
+  - Replaced the dropdown, manual thermal/Gaming Mode card, and Live Hardware Telemetry card (and its 1-second `QTimer`) with three clean sections: **Performance profile** (interactive `Eco`, `Balanced` Recommended, and `Turbo` cards with `leaf`, `scale`, `zap` Lucide icons), **Hardware acceleration** (async off-UI-thread cached hardware overview + collapsed-by-default `Technical details` computed on demand), and **Resource management** (`shield-check` + `activity` informational rows).
+- **Idle Resource Measurements (macOS Apple Silicon M1, Python 3.12.16, PySide6 6.8.3):**
+  - *Before:* Performance Settings open (6s) → `cpu=1.50%`, `rss=250.2 MiB`, `active_timers=1 ['PerformanceView(1000ms)']`, `subprocesses=4 (memory_pressure: 2, pmset: 2)`; after closing non-modal dialog (4s) → timer leaked (`active_timers=1`, `subprocesses=4`).
+  - *After:* Performance Settings open (6s) → `cpu=1.10%`, `rss=121.9 MiB`, `active_timers=0`, `subprocesses=0`; after closing dialog (4s) → `cpu=0.90%`, `rss=120.6 MiB`, `active_timers=0`, `subprocesses=0`.
+- **Verification:** `tests/test_performance.py`, `tests/test_apple_silicon_perf.py`, `tests/test_persistent_settings.py`, `tests/test_ui_refinement_and_telemetry.py`, `tests/test_windows_cuda_transcription.py` (**23 passed, 1 Windows-only skipped**); `tests.integration_smoke` passed (`Apple VideoToolbox`, `1,268,899 bytes`, `6.30s`); native Dark & Light screenshots visually verified. Added lifecycle-aware monitoring rule to `AGENTS.md`. Pre-change tag: `checkpoint/performance-simplification-before`. Windows runtime verification remains open.
 
 ### Premium Floating Sidebar Refinement
 

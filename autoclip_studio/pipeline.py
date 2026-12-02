@@ -64,10 +64,11 @@ class Pipeline:
             last_download_state[0] = dl_state
             self.database.update_project(project_id, download_state=dl_state.to_dict())
 
+        self.monitor.begin_processing_session()
         try:
             speech = self.settings.speech()
             perf = self.settings.performance()
-            snap = self.monitor.snapshot(perf.gaming_process if perf.gaming_mode else "")
+            snap = self.monitor.snapshot()
             limits = resolve_profile_limits(perf.profile, snap)
             self.manager.default_creationflags = limits.subprocess_priority_flags
             LOG.info(
@@ -361,6 +362,7 @@ class Pipeline:
             self.database.update_project(project_id, status="failed", error=redact(str(error)))
             raise
         finally:
+            self.monitor.end_processing_session()
             if not keep_job:
                 shutil.rmtree(job_dir, ignore_errors=True)
 

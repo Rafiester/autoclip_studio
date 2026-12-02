@@ -254,9 +254,9 @@ class MainWindow(QMainWindow):
                 (
                     SettingsCategorySpec(
                         "settings.performance", "Performance", "clock",
-                        "Resource profiles, thermal thresholds, and live hardware telemetry",
+                        "Optimize processing for your device",
                         explicit_save=True,
-                        footer_note="Click Save Changes to apply Performance & thermal limits.",
+                        footer_note="Changes apply to new processing jobs.",
                     ),
                     performance_page,
                     self.performance_view._save,
@@ -1175,7 +1175,7 @@ class MainWindow(QMainWindow):
         return protect_from_wheel(widget)
 
     def _performance_page(self) -> QWidget:
-        outer, page = self._page("Performance", "Adaptive resource profiles, thermal protection, and live hardware telemetry")
+        outer, page = self._page("Performance", "Optimize processing for your device.")
         self.performance_view = PerformanceView(
             self.pipeline.monitor,
             self.settings.performance(),
@@ -1183,6 +1183,7 @@ class MainWindow(QMainWindow):
             defer_initial_refresh=True,
         )
         self.performance_view.save_button.hide()
+        self.performance_view.status_label.hide()
         page.addWidget(self.performance_view, 1)
         return outer
 
@@ -1274,15 +1275,9 @@ class MainWindow(QMainWindow):
         }, debounced=True)
 
     def _on_settings_category_activated(self, key: str) -> None:
-        if hasattr(self, "performance_view"):
-            self.performance_view.set_polling(
-                key == "settings.performance"
-                and hasattr(self, "settings_dialog")
-                and self.settings_dialog.isVisible()
-            )
-            if key == "settings.performance":
-                self.performance_view.ensure_loaded()
-        if key == "settings.storage":
+        if key == "settings.performance" and hasattr(self, "performance_view"):
+            self.performance_view.ensure_loaded()
+        elif key == "settings.storage":
             self.storage_view.refresh()
         elif key == "settings.transcription" and hasattr(self, "speech_settings"):
             self.speech_settings.ensure_loaded()
@@ -1299,8 +1294,8 @@ class MainWindow(QMainWindow):
             self.sidebar.last_settings_route if hasattr(self, "sidebar") else "settings.general"
         )
         self.settings_dialog.select_category(target)
-        if hasattr(self, "performance_view"):
-            self.performance_view.set_polling(target == "settings.performance")
+        if target == "settings.performance" and hasattr(self, "performance_view"):
+            self.performance_view.ensure_loaded()
         if hasattr(self, "sidebar"):
             self.sidebar.set_settings_open(True)
         if not modal:
@@ -1309,8 +1304,6 @@ class MainWindow(QMainWindow):
         try:
             self.settings_dialog.exec()
         finally:
-            if hasattr(self, "performance_view"):
-                self.performance_view.set_polling(False)
             if hasattr(self, "sidebar"):
                 self.sidebar.set_settings_open(False)
             self._refresh_project_config_summary()
@@ -3117,8 +3110,6 @@ class MainWindow(QMainWindow):
             else:
                 self.player.stop()
             self.caption_library.stop()
-            if hasattr(self, "performance_view"):
-                self.performance_view.set_polling(False)
             if hasattr(self, "settings_dialog") and self.settings_dialog.isVisible():
                 self.settings_dialog.close()
             if hasattr(self, "thumb_runner"):

@@ -551,10 +551,14 @@ class SettingsStore:
     def performance(self) -> PerformanceSettings:
         with self._lock:
             values = self.data.get("performance", {})
-            defaults = asdict(PerformanceSettings())
+            profile = "balanced"
             if isinstance(values, dict):
-                defaults.update({key: value for key, value in values.items() if key in defaults})
-            return PerformanceSettings(**defaults)
+                raw_profile = str(values.get("profile", "balanced") or "balanced").strip().lower()
+                if raw_profile in {"eco", "balanced", "turbo"}:
+                    profile = raw_profile
+            # Automatically manage thermal protection with validated defaults; ignore obsolete
+            # Gaming Mode and manual thermal threshold overrides from legacy settings files.
+            return PerformanceSettings(profile=profile)
 
     def api_key(self, provider: str) -> str:
         try:

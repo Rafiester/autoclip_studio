@@ -35,6 +35,7 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - The macOS app bundle owns the foreground GUI. Its Apple Silicon executable loads CPython from the project virtual environment on the AppKit main thread. Keep the primary activation policy regular and preserve Finder and Dock reopen. Windows uses the windowless source runtime with the existing launcher Job Object and the OneDir windowed entry point.
 - Acquire the desktop session gate before creating a splash or running setup. The managed GUI adopts the launcher’s ownership. A redundant launch requests activation of the existing session, including when it is busy or minimized. The OS releases ownership after exit or process death.
 - Keep setup validation and media workers separate and owned. Preserve cancellation and settings flush on exit. Keep source edits usable without rebuilding the launcher. When changing startup or identity, exercise the native bundle or executable, activation, shutdown, and splash on the available platforms and document the verification gaps.
+- Keep hardware monitoring lifecycle-aware: cache static hardware capabilities off the UI thread, avoid continuous UI telemetry timers or periodic hardware subprocess polling during idle operation, and scope live thermal/memory checks strictly to active processing sessions.
 
 ## UI/UX design guidelines
 

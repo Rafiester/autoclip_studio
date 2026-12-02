@@ -147,22 +147,27 @@ def test_speech_progress_and_performance_distinguish_system_and_app_vram(monkeyp
     view.deleteLater()
 
     class MockMonitor:
-        def snapshot(self, _proc=""):
-            return perf.HardwareSnapshot(
-                cpu_percent=18.0, cpu_physical=6, cpu_logical=12,
-                ram_total_mib=16384, ram_used_mib=8192, ram_available_mib=8192,
-                gpu_name="NVIDIA GeForce RTX 3050", gpu_util_percent=35,
-                vram_total_mib=6144, vram_used_mib=1024, vram_free_mib=5120,
-                vram_app_mib=640, vram_app_active=True,
-                gpu_temp_c=54, gpu_power_w=21.0,
-                gpu_backend="nvidia", accel_backends=("CUDA (Purfview XXL)", "NVENC H.264"),
+        def capabilities(self, *, force_refresh: bool = False):
+            return perf.HardwareCapabilities(
+                platform="windows",
+                device_name="NVIDIA GeForce RTX 3050",
+                specs_summary="6 GB VRAM · 16 GB RAM",
+                transcription_accel="NVIDIA CUDA",
+                video_encoding_accel="NVIDIA NVENC",
+                has_hardware_accel=True,
+                is_apple_silicon=False,
+                cpu_physical=6,
+                cpu_logical=12,
+                ram_total_mib=16384,
+                vram_total_mib=6144,
+                accel_backends=("CUDA (Purfview XXL)", "NVENC H.264"),
             )
 
     pv = PerformanceView(MockMonitor(), perf.PerformanceSettings(), lambda _s: None)
-    assert "CUDA (Purfview XXL)" in pv._metric_values["accel"].text()
-    if sys.platform != "darwin":
-        assert "System 1,024 / 6,144 MiB" in pv._metric_values["vram"].text()
-        assert "App 640 MiB" in pv._metric_values["vram"].text()
+    assert pv.device_name_label.text() == "NVIDIA GeForce RTX 3050"
+    assert "6 GB VRAM" in pv.device_specs_label.text()
+    assert pv.transcription_accel_value.text() == "NVIDIA CUDA"
+    assert pv.video_encoding_value.text() == "NVIDIA NVENC"
     pv.deleteLater()
     app.processEvents()
 
