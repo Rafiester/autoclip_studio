@@ -2,9 +2,15 @@
 
 **Last Updated:** 2026-12-02
 
-**Current Phase:** Phase 2 — Facebook Publishing Engine Implementation
+**Current Phase:** Transcription profile refinement
 
 ## Execution Status
+
+### Transcription profile refinement
+
+- The Transcription settings use compact, equal-width cards on wide windows and stacked cards on narrow windows. Fast selects Small, Balanced recommends Large V2, and High Quality selects Large V3. Speed, accuracy and memory are qualitative. Save Changes applies the selection, and other supported models such as Large V3 Turbo remain available in Advanced Settings under Custom.
+- Fresh settings and explicit resets use Large V2, Auto engine and device, Auto precision and batch, VAD, and word-level timestamps. Existing saved preferences are preserved. The job snapshot uses the same default. The optional Turbo component keeps its own model lookup and download behavior. The existing Large V2 mappings are `Systran/faster-whisper-large-v2` for CTranslate2 and `mlx-community/whisper-large-v2-mlx` for MLX.
+- Native macOS verification covered wide and narrow Settings in Light and Dark at 2.0× and 2.5× scaling, the System theme, card and keyboard selection, Turbo under Custom, in-place reset, a native process restart and persisted job snapshots. Focused pytest reported **32 passed and 1 Windows-only skip**. Screenshots are in `/tmp/autoclip-transcription-profiles/`. Native Windows UI verification remains open. The pre-change checkpoint is `checkpoint/transcription-profiles-before` at `88d3fb8`.
 
 ### Native application identity and single-instance lifecycle
 

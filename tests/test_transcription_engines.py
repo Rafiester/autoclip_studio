@@ -7,12 +7,36 @@ from autoclip_studio.captions import write_ass
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.database import Database
 from autoclip_studio.gui import MainWindow
-from autoclip_studio.models import Highlight, Segment, Transcript
+from autoclip_studio.models import DEFAULT_TRANSCRIPTION_MODEL, Highlight, ProjectOptions, Segment, Transcript
 from autoclip_studio.process import ProcessManager
 from autoclip_studio.speech_engine import GpuInfo, SpeechSettings, choose_compute, find_executable, find_model, stage_model
 from autoclip_studio.transcription import (
-    SpeechProgress, _batch_size, _validated_transcript, export_transcript, transcribe, transcript_cache_path,
+    MLX_REPOS, SpeechProgress, _batch_size, _validated_transcript, export_transcript, transcribe, transcript_cache_path,
 )
+
+
+def test_default_and_reset_keep_explicit_models_and_use_existing_backends(tmp_path):
+    from faster_whisper.utils import _MODELS as faster_whisper_models
+
+    path = tmp_path / "settings.json"
+    fresh = SettingsStore(path)
+    assert fresh.data["whisper_model"] == ProjectOptions("local.mp4").whisper_model == "large-v2"
+    assert fresh.data["whisper_device"] == "auto"
+    assert fresh.speech() == SpeechSettings()
+    assert faster_whisper_models[DEFAULT_TRANSCRIPTION_MODEL] == "Systran/faster-whisper-large-v2"
+    assert MLX_REPOS[DEFAULT_TRANSCRIPTION_MODEL] == "mlx-community/whisper-large-v2-mlx"
+
+    path.write_text(json.dumps({
+        "schema_version": 1, "whisper_model": "large-v3-turbo", "whisper_device": "cpu",
+        "speech": {"engine": "python", "compute_type": "int8", "vad": False},
+    }), encoding="utf-8")
+    existing = SettingsStore(path)
+    assert existing.data["whisper_model"] == "large-v3-turbo" and existing.data["whisper_device"] == "cpu"
+    assert existing.speech().engine == "python" and not existing.speech().vad
+    existing.reset_to_defaults()
+    restored = SettingsStore(path)
+    assert restored.data["whisper_model"] == "large-v2" and restored.data["whisper_device"] == "auto"
+    assert restored.speech() == SpeechSettings()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Subtitle Edit APPDATA lookup is Windows-only")
@@ -118,7 +142,18 @@ def test_speech_settings_and_progress_ui(monkeypatch, tmp_path):
     window = MainWindow()
     window.show()
     window.show_page(window.PAGE_TRANSCRIPTION)
+    speech = window.speech_settings
+    assert speech.profile_buttons["balanced"].isChecked()
+    assert speech.model.currentText() == "large-v2"
+    for key, model in (("fast", "small"), ("high_quality", "large-v3"), ("balanced", "large-v2")):
+        speech.profile_buttons[key].click()
+        assert speech.model.currentText() == model and speech.profile_buttons[key].isChecked()
+    speech.compute.setCurrentText("int8")
+    assert speech.custom_profile_badge.isVisible()
+    assert not any(card.isChecked() for card in speech.profile_buttons.values())
+    speech.profile_buttons["balanced"].click()
     window.speech_settings.model.setCurrentText("large-v3-turbo")
+    assert speech.custom_profile_badge.isVisible()
     window.speech_settings.language.setText("id")
     window.speech_settings.save()
     assert settings.speech().language == "id"

@@ -1,6 +1,5 @@
 {
   "schema_version": 2,
-  "default_whisper_model": "large-v3-turbo",
   "components": [
     {
       "id": "uv",
@@ -240,6 +239,6 @@
     {"id": "medium", "name": "Whisper Medium", "estimated_bytes": 1530000000},
     {"id": "large-v2", "name": "Whisper Large v2", "estimated_bytes": 3090000000},
     {"id": "large-v3", "name": "Whisper Large v3", "estimated_bytes": 3090000000},
-    {"id": "large-v3-turbo", "name": "Whisper Large v3 Turbo (Recommended)", "estimated_bytes": 1620000000}
+    {"id": "large-v3-turbo", "name": "Whisper Large v3 Turbo", "estimated_bytes": 1620000000}
   ]
 }

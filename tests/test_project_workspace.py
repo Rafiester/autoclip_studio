@@ -111,6 +111,7 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
         saved = json.loads(row["options"])
         assert (saved["clip_count"], saved["min_duration"], saved["max_duration"]) == (7, 12, 24)
         assert (saved["aspect_ratio"], saved["resolution"]) == ("4:5", "1080x1350")
+        assert saved["whisper_model"] == "large-v2" and saved["whisper_device"] == "auto"
         assert (saved["highlight_mode"], saved["ai_weight"]) == ("smart", .73)
         assert (saved["reframe_mode"], saved["reframe_style"], saved["caption_template"]) == ("auto", "stable", "Clean")
         assert saved["srt_path"] == str(srt.resolve()) and saved["srt_offset_seconds"] == .25

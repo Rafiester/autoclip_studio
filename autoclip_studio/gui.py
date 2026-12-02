@@ -30,7 +30,7 @@ from .database import Database
 from .diagnostics import LOG, SUCCESS, log_error, redact
 from .download_state import cleanup_workspace, download_coordinator, format_cooldown
 from .media import DownloadProgress, is_youtube_url, youtube_id, youtube_source_error
-from .models import ProjectOptions
+from .models import DEFAULT_TRANSCRIPTION_MODEL, ProjectOptions
 from .paths import APP_ROOT, CACHE_DIR, LOG_DIR, OUTPUT_DIR, asset_path, ensure_directories
 from .pipeline import Pipeline
 from .project_naming import derive_project_name, resolve_existing_project_output_dir
@@ -1624,7 +1624,7 @@ class MainWindow(QMainWindow):
                 self.generate()
             return
         self.settings.flush()
-        whisper_model = str(self.settings.data.get("whisper_model") or "small")
+        whisper_model = str(self.settings.data.get("whisper_model") or DEFAULT_TRANSCRIPTION_MODEL)
         whisper_device = str(self.settings.data.get("whisper_device") or "auto")
         multimodal_enabled = needs_ai and bool(self.settings.project_defaults().get("multimodal", False)) and provider_name == "gemini"
         caption_sync_mode, caption_offset_ms = self.settings.caption_timing()
@@ -2520,7 +2520,7 @@ class MainWindow(QMainWindow):
         mode = self.highlight_mode_combo.currentData()
         needs_ai = mode in {"ai", "hybrid"}
         self._project_config_status = ("AI provider configured" if self._project_ai_ready else "AI provider required") if needs_ai else "No AI API required"
-        model = str(self.settings.data.get("whisper_model") or "small")
+        model = str(self.settings.data.get("whisper_model") or DEFAULT_TRANSCRIPTION_MODEL)
         speech = model.replace("-", " ").title() if model in MODELS else "Whisper"
         self._project_config_detail = f"{self._project_config_status} · {speech} transcription"
         if hasattr(self, "project_config_shortcut"):
@@ -2906,6 +2906,8 @@ class MainWindow(QMainWindow):
             self.load_provider_form(self.settings_provider.currentText())
             self.output_input.setText(self.settings.data.get("output_dir", ""))
             self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
+            self.speech_settings.reload_settings()
+            self._sync_speech_defaults()
             if hasattr(self, "general_cache_check"):
                 self.general_cache_check.setChecked(bool(self.settings.data.get("cache_enabled", True)))
             if hasattr(self, "sidebar"):

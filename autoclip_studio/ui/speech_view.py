@@ -4,19 +4,20 @@ import os
 import platform
 import re
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QElapsedTimer, QThread, QTimer, Qt, QUrl
+from PySide6.QtCore import QElapsedTimer, QSize, QThread, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy,
     QSpinBox, QVBoxLayout, QWidget,
 )
 
 from ..config import SettingsStore
+from ..models import DEFAULT_TRANSCRIPTION_MODEL
 from ..paths import CACHE_DIR
 from ..performance import detect_acceleration_backends
 from ..speech_engine import (
@@ -31,7 +32,7 @@ from .dropdown import configure_rich_combo, set_combo_item_meta
 from .icons import lucide_icon
 from .motion import AnimatedChevronToggle, AnimatedHoverButton, AnimatedProfileCard, animate_collapsible
 from .style import FlowLayout, configure_form_layout, configure_input
-from .theme import SPACING, theme_manager
+from .theme import RADIUS, SPACING, theme_manager
 
 
 def _clock(seconds: float | None) -> str:
@@ -217,11 +218,181 @@ _MODEL_LABELS = {
     "large-v3-turbo-q4": "Large V3 Turbo Q4",
 }
 
-TRANSCRIPTION_PROFILES: tuple[tuple[str, str, str, str], ...] = (
-    ("fast", "Fast", "Speed first.", "small"),
-    ("balanced", "Balanced", "Recommended.", "large-v3-turbo"),
-    ("high_quality", "High Quality", "Accuracy first.", "large-v3"),
-)
+@dataclass(frozen=True)
+class _TranscriptionProfile:
+    title: str
+    model: str
+    icon: str
+    status: str
+    description: str
+    speed: tuple[str, int]
+    accuracy: tuple[str, int]
+    memory: str
+
+
+TRANSCRIPTION_PROFILES = {
+    "fast": _TranscriptionProfile(
+        "Fast", "small", "zap", "Lightweight",
+        "Quick clips and lightweight processing.", ("Faster", 3), ("General", 2), "Lower",
+    ),
+    "balanced": _TranscriptionProfile(
+        "Balanced", DEFAULT_TRANSCRIPTION_MODEL, "scale", "Recommended",
+        "Everyday clipping and conversations.", ("Slower", 2), ("High", 3), "Higher",
+    ),
+    "high_quality": _TranscriptionProfile(
+        "High Quality", "large-v3", "audio-lines", "Accuracy-focused",
+        "Alternative for challenging audio.", ("Slower", 2), ("High", 3), "Higher",
+    ),
+}
+
+
+class _TranscriptionProfileCard(AnimatedProfileCard):
+    def __init__(self, profile: _TranscriptionProfile) -> None:
+        super().__init__()
+        self.profile = profile
+        model = f"Whisper {_MODEL_LABELS[profile.model]}"
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setAccessibleName(profile.title)
+        self.setAccessibleDescription(
+            f"{profile.status}. {model}. {profile.description} "
+            f"Speed {profile.speed[0]}. Accuracy {profile.accuracy[0]}. Memory {profile.memory}."
+        )
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.body = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self.body.setContentsMargins(*(SPACING["md"],) * 4)
+        self.body.setSpacing(SPACING["ms"])
+        self.body.setAlignment(Qt.AlignmentFlag.AlignTop)
+        content = QVBoxLayout()
+        content.setSpacing(SPACING["sm"])
+        header = QHBoxLayout()
+        header.setSpacing(SPACING["sm"])
+        self.profile_icon = self._icon_label()
+        self.selection_icon = self._icon_label()
+        header.addWidget(self.profile_icon, alignment=Qt.AlignmentFlag.AlignTop)
+        heading = QVBoxLayout()
+        heading.setSpacing(SPACING["xs"])
+        heading.addWidget(QLabel(profile.title, objectName="cardTitle"))
+        heading.addWidget(QLabel(profile.status, objectName="profileStatus"))
+        header.addLayout(heading, 1)
+        header.addWidget(self.selection_icon, alignment=Qt.AlignmentFlag.AlignTop)
+        content.addLayout(header)
+        details = QVBoxLayout()
+        details.setSpacing(SPACING["xs"])
+        details.addWidget(QLabel(model, objectName="profileModel"))
+        self.description = QLabel(profile.description, objectName="muted", wordWrap=True)
+        self.description.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        details.addWidget(self.description)
+        content.addLayout(details)
+        self.body.addLayout(content)
+        metrics = QHBoxLayout()
+        metrics.setSpacing(SPACING["sm"])
+        for name, value, level in (
+            ("Speed", *profile.speed), ("Accuracy", *profile.accuracy), ("Memory", profile.memory, 0),
+        ):
+            metric = QVBoxLayout()
+            metric.setSpacing(SPACING["xs"])
+            metric.setAlignment(Qt.AlignmentFlag.AlignTop)
+            metric.addWidget(QLabel(name, objectName="helperText"))
+            metric.addWidget(QLabel(value, objectName="profileModel"))
+            if level:
+                segments = QHBoxLayout()
+                segments.setSpacing(SPACING["xs"])
+                for index in range(3):
+                    bar = QFrame(objectName="profileSegment")
+                    bar.setProperty("filled", index < level)
+                    bar.setFixedHeight(SPACING["xs"])
+                    bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                    segments.addWidget(bar, 1)
+                metric.addLayout(segments)
+            metrics.addLayout(metric, 1)
+        self.body.addLayout(metrics)
+        for label in self.findChildren(QLabel):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.toggled.connect(self._update_icons)
+        theme_manager().theme_changed.connect(self.apply_theme)
+        self.apply_theme()
+
+    def resizeEvent(self, event) -> None:
+        direction = (QBoxLayout.Direction.LeftToRight if event.size().width() >= 400
+                     else QBoxLayout.Direction.TopToBottom)
+        if direction != self.body.direction():
+            self.body.setDirection(direction)
+            for index in range(self.body.count()):
+                self.body.setStretch(index, int(direction == QBoxLayout.Direction.LeftToRight))
+            self.updateGeometry()
+        super().resizeEvent(event)
+
+    @staticmethod
+    def _icon_label() -> QLabel:
+        label = QLabel()
+        label.setFixedSize(18, 18)
+        return label
+
+    def _update_icons(self) -> None:
+        tokens = theme_manager().tokens
+        active = self.isChecked()
+        for label, icon in ((self.profile_icon, self.profile.icon), (self.selection_icon, "check-circle")):
+            if label is self.selection_icon and not active:
+                label.clear()
+                continue
+            tone = tokens["brand_accent" if active else "text_secondary"]
+            label.setPixmap(lucide_icon(icon, tone, 18).pixmap(QSize(18, 18), label.devicePixelRatioF()))
+
+    def apply_theme(self, _resolved: str = "") -> None:
+        t = theme_manager().tokens
+        self.set_accent_color(t["brand_primary"])
+        status_tone = t["brand_accent"] if self.profile.model == DEFAULT_TRANSCRIPTION_MODEL else t["text_secondary"]
+        self.setStyleSheet(f"""
+            QPushButton#transcriptionProfileCard {{
+                background: {t['bg_elevated']}; border: 2px solid {t['border_subtle']};
+                border-radius: {RADIUS['lg']}px; min-height: 0; padding: 0;
+            }}
+            QPushButton#transcriptionProfileCard:hover {{ background: {t['bg_hover']}; }}
+            QPushButton#transcriptionProfileCard:checked {{
+                background: {t['brand_tint']}; border-color: {t['brand_primary']};
+            }}
+            QPushButton#transcriptionProfileCard:focus {{ border-color: {t['text_supporting']}; }}
+            QPushButton#transcriptionProfileCard:checked:focus {{ border-color: {t['brand_accent']}; }}
+            QLabel#profileStatus {{ color: {status_tone}; font-weight: 500; }}
+            QLabel#profileModel {{ color: {t['text_primary']}; font-weight: 500; }}
+            QFrame#profileSegment {{ background: {t['border_strong']}; border-radius: 2px; }}
+            QFrame#profileSegment[filled="true"] {{ background: {t['text_supporting']}; }}
+        """)
+        self._update_icons()
+
+
+class _TranscriptionProfileRow(QWidget):
+    def __init__(self, cards: list[_TranscriptionProfileCard]) -> None:
+        super().__init__(objectName="transcriptionProfileRow")
+        self.setStyleSheet("QWidget#transcriptionProfileRow { background: transparent; }")
+        self.cards = cards
+        self.row = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(SPACING["ms"])
+        for card in cards:
+            self.row.addWidget(card)
+
+    def resizeEvent(self, event) -> None:
+        count = len(self.cards)
+        available = event.size().width() - SPACING["ms"] * (count - 1)
+        column_width = available // count
+        wide = column_width >= 220
+        self.row.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        description_height = 0
+        if wide:
+            inner_width = column_width - 2 * SPACING["md"]
+            for card in self.cards:
+                label = card.description
+                metrics = label.fontMetrics()
+                height = (metrics.height() if metrics.horizontalAdvance(label.text()) <= inner_width
+                          else label.heightForWidth(inner_width))
+                description_height = max(description_height, height)
+        for index, card in enumerate(self.cards):
+            self.row.setStretch(index, int(wide))
+            card.description.setMinimumHeight(description_height)
+        super().resizeEvent(event)
+
 
 _LANGUAGE_OPTIONS: tuple[tuple[str, str], ...] = (
     ("Auto-detect (Recommended)", ""),
@@ -326,13 +497,6 @@ def _detect_hardware_status(current: SpeechSettings) -> dict[str, object]:
     else:
         status_text, status_tone = "CPU Ready", "muted"
 
-    if is_macos:
-        recommended_profile = "balanced" if mlx_ok else "fast"
-    elif gpu is not None and cuda_ok:
-        recommended_profile = "balanced" if gpu.total_mib >= 3500 else "fast"
-    else:
-        recommended_profile = "fast"
-
     word_ts_supported = True
     if purfview_info is not None and current.engine in {"auto", "purfview"} and purfview_info.flags:
         word_ts_supported = "--word_timestamps" in purfview_info.flags
@@ -347,7 +511,6 @@ def _detect_hardware_status(current: SpeechSettings) -> dict[str, object]:
         "eng_tooltip": eng_tooltip,
         "status_text": status_text,
         "status_tone": status_tone,
-        "recommended_profile": recommended_profile,
         "cuda_ok": cuda_ok,
         "mlx_ok": mlx_ok,
         "executable": executable,
@@ -401,7 +564,6 @@ def _default_deferred_hardware_status() -> dict[str, object]:
         "eng_tooltip": "",
         "status_text": "Checking…",
         "status_tone": "muted",
-        "recommended_profile": "balanced",
         "cuda_ok": sys.platform != "darwin",
         "mlx_ok": sys.platform == "darwin",
         "executable": None,
@@ -474,7 +636,8 @@ class SpeechSettingsView(QWidget):
         prof_title_col = QVBoxLayout()
         prof_title_col.setSpacing(2)
         prof_title_col.addWidget(QLabel("Transcription Profile", objectName="cardTitle"))
-        prof_sub = QLabel("Choose your preferred speed and accuracy.", objectName="muted")
+        prof_sub = QLabel("Speed, accuracy and memory are qualitative. Results depend on your setup and audio.",
+                          objectName="muted")
         prof_sub.setWordWrap(True)
         prof_title_col.addWidget(prof_sub)
         prof_header.addLayout(prof_title_col, 1)
@@ -484,26 +647,14 @@ class SpeechSettingsView(QWidget):
         prof_header.addWidget(self.custom_profile_badge, 0, Qt.AlignmentFlag.AlignTop)
         prof_lay.addLayout(prof_header)
 
-        prof_row = QHBoxLayout()
-        prof_row.setSpacing(10)
         self._profile_group = QButtonGroup(self)
-        self._profile_group.setExclusive(False)
-        self.profile_buttons: dict[str, QPushButton] = {}
-        recommended_key = str(hw["recommended_profile"])
-        for key, title, desc, model_id in TRANSCRIPTION_PROFILES:
-            effective_desc = "Recommended." if key == recommended_key else desc
-            card_btn = self._build_profile_card(
-                key=key,
-                title=title,
-                description=effective_desc,
-                model_label=_MODEL_LABELS.get(model_id, model_id),
-                recommended=(key == recommended_key),
-            )
-            card_btn.clicked.connect(lambda _c=False, k=key: self._apply_profile(k))
-            self._profile_group.addButton(card_btn)
-            self.profile_buttons[key] = card_btn
-            prof_row.addWidget(card_btn, 1)
-        prof_lay.addLayout(prof_row)
+        self.profile_buttons: dict[str, _TranscriptionProfileCard] = {}
+        for key, profile in TRANSCRIPTION_PROFILES.items():
+            card = _TranscriptionProfileCard(profile)
+            card.clicked.connect(lambda _checked=False, k=key: self._apply_profile(k))
+            self._profile_group.addButton(card)
+            self.profile_buttons[key] = card
+        prof_lay.addWidget(_TranscriptionProfileRow(list(self.profile_buttons.values())))
         root.addWidget(prof_card)
 
         # 3. Default Creator Preferences (Language, Export, Built-in Speech Optimization)
@@ -566,15 +717,15 @@ class SpeechSettingsView(QWidget):
             "small": ("zap", "Fast · Good balance for clean audio"),
             "small-q4": ("zap", "Quantized Small · Minimal memory"),
             "medium": ("scale", "Balanced mid-size model"),
-            "large-v2": ("audio-lines", "High accuracy · Older Large release"),
-            "large-v3": ("audio-lines", "Highest accuracy · More VRAM/RAM"),
-            "large-v3-turbo": ("scale", "Fast + High accuracy (Recommended)"),
+            "large-v2": ("audio-lines", "Balanced profile · Conversations and everyday audio"),
+            "large-v3": ("audio-lines", "Alternative for challenging audio · Higher memory use"),
+            "large-v3-turbo": ("scale", "Faster alternative in the Large family"),
             "large-v3-turbo-q4": ("scale", "Quantized Turbo · Compact memory"),
         }
         for idx_m, m_name in enumerate(MODELS):
             ico_m, desc_m = _model_descs.get(m_name, ("audio-lines", ""))
-            set_combo_item_meta(self.model, idx_m, description=desc_m, recommended=(m_name == "large-v3-turbo"), icon_name=ico_m)
-        self.model.setToolTip("Whisper model size. Larger models improve accuracy but require more memory and time.")
+            set_combo_item_meta(self.model, idx_m, description=desc_m, icon_name=ico_m)
+        self.model.setToolTip("Whisper model. Speed, accuracy and memory use depend on the source and processing setup.")
 
         devices = ("auto", "cpu") if sys.platform == "darwin" else ("auto", "cuda", "cpu")
         cur_dev = settings.data["whisper_device"]
@@ -832,48 +983,6 @@ class SpeechSettingsView(QWidget):
         h.addLayout(col, 1)
         return row, ico, t_lbl, s_lbl
 
-    @staticmethod
-    def _build_profile_card(*, key: str, title: str, description: str, model_label: str, recommended: bool) -> QPushButton:
-        t = theme_manager().tokens
-        icon_map = {"fast": "zap", "balanced": "scale", "high_quality": "audio-lines"}
-        icon_name = icon_map.get(key, "zap")
-
-        btn = AnimatedProfileCard(accent_color=t["brand_primary"])
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setProperty("profileKey", key)
-        btn.setProperty("profileIconName", icon_name)
-        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        lay = QVBoxLayout(btn)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(4)
-
-        head_row = QHBoxLayout()
-        head_row.setContentsMargins(0, 0, 0, 0)
-        head_row.setSpacing(6)
-        ico_lbl = QLabel()
-        ico_lbl.setObjectName("profileCardIcon")
-        ico_lbl.setPixmap(lucide_icon(icon_name, t["text_secondary"], 16).pixmap(16, 16))
-        head_row.addWidget(ico_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
-        t_lbl = QLabel(title, objectName="cardTitle")
-        t_lbl.setWordWrap(True)
-        t_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        head_row.addWidget(t_lbl, 1)
-        if recommended:
-            rec = QLabel("Recommended", objectName="muted")
-            rec.setStyleSheet(f"color: {t['brand_accent']}; font-size: 11px; font-weight: 600;")
-            head_row.addWidget(rec, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addLayout(head_row)
-
-        d_lbl = QLabel(description, objectName="muted")
-        d_lbl.setWordWrap(True)
-        d_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        lay.addWidget(d_lbl)
-
-        m_lbl = QLabel(model_label, objectName="speechBadgeMuted")
-        m_lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        lay.addWidget(m_lbl)
-        return btn
-
     def _build_collapsible(self, title: str, *, expanded: bool = False) -> tuple[QPushButton, QFrame, QWidget]:
         t = theme_manager().tokens
         toggle = AnimatedChevronToggle(title, chevron_color=t["text_secondary"])
@@ -898,32 +1007,38 @@ class SpeechSettingsView(QWidget):
         return toggle, body, content
 
     def _apply_profile(self, profile_key: str) -> None:
-        mapping = {k: m for k, _t, _d, m in TRANSCRIPTION_PROFILES}
-        model_id = mapping.get(profile_key)
-        if not model_id:
-            return
+        profile = TRANSCRIPTION_PROFILES[profile_key]
         self._hydrating = True
         try:
-            self.model.setCurrentText(model_id)
-            idx_eng = self.engine.findData("auto")
-            if idx_eng >= 0:
-                self.engine.setCurrentIndex(idx_eng)
-            self.device.setCurrentText("auto")
-            self.compute.setCurrentText("auto")
-            self.batch.setValue(0)
-            self.vad.setChecked(True)
-            self.words.setChecked(True)
-            self.fallback.setChecked(True)
+            self._set_profile_controls(profile.model, "auto", SpeechSettings())
         finally:
             self._hydrating = False
-        self._sync_profile_selection()
-        self._sync_dynamic_visibility()
-        self._refresh_storage_summary()
-        label = _MODEL_LABELS.get(model_id, model_id)
-        self.status.setText(
-            f"Selected {profile_key.replace('_', ' ').title()} profile ({label} · Auto engine & device). "
-            "Click Save Changes to apply."
-        )
+        self._on_manual_control_changed()
+        self.status.setText(f"Selected {profile.title}. Click Save Changes to apply.")
+
+    def _set_profile_controls(self, model: str, device: str, settings: SpeechSettings) -> None:
+        self.model.setCurrentText(model)
+        self.engine.setCurrentIndex(max(0, self.engine.findData(settings.engine)))
+        self.device.setCurrentText(device)
+        self.compute.setCurrentText(settings.compute_type)
+        self.batch.setValue(settings.batch_size)
+        self.vad.setChecked(settings.vad)
+        self.words.setChecked(settings.word_timestamps)
+        self.fallback.setChecked(settings.cpu_fallback)
+
+    def reload_settings(self) -> None:
+        settings = self.settings.speech()
+        self._hydrating = True
+        try:
+            self._set_profile_controls(self.settings.data["whisper_model"], self.settings.data["whisper_device"], settings)
+            self.language.setText(settings.language)
+            self.srt.setChecked(settings.export_srt)
+            self.model_path.setText(settings.model_directory)
+            self.exe_path.setText(settings.executable)
+        finally:
+            self._hydrating = False
+        self._on_manual_control_changed()
+        self.status.setText("Transcription settings restored.")
 
     def _detect_active_profile(self) -> str:
         is_preset_defaults = (
@@ -938,23 +1053,17 @@ class SpeechSettingsView(QWidget):
         if not is_preset_defaults:
             return "custom"
         cur_model = self.model.currentText()
-        for key, _t, _d, model_id in TRANSCRIPTION_PROFILES:
-            if cur_model == model_id:
+        for key, profile in TRANSCRIPTION_PROFILES.items():
+            if cur_model == profile.model:
                 return key
         return "custom"
 
     def _sync_profile_selection(self) -> None:
         active = self._detect_active_profile()
-        t = theme_manager().tokens
-        for key, btn in self.profile_buttons.items():
-            is_active = key == active
-            btn.setChecked(is_active)
-            ico_lbl = btn.findChild(QLabel, "profileCardIcon")
-            icon_name = str(btn.property("profileIconName") or "zap")
-            if ico_lbl is not None:
-                ico_lbl.setPixmap(
-                    lucide_icon(icon_name, t["brand_primary"] if is_active else t["text_secondary"], 16).pixmap(16, 16)
-                )
+        self._profile_group.setExclusive(False)
+        for key, card in self.profile_buttons.items():
+            card.setChecked(key == active)
+        self._profile_group.setExclusive(True)
         self.custom_profile_badge.setVisible(active == "custom")
         if active == "custom":
             self.custom_profile_badge.setText(f"Custom · {_MODEL_LABELS.get(self.model.currentText(), self.model.currentText())}")

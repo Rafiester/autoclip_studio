@@ -22,7 +22,7 @@ def _app() -> QApplication:
 
 def test_manifest_contains_core_components_and_default_model() -> None:
     specs, models, default_model = deps.load_manifest()
-    assert default_model == "large-v3-turbo"
+    assert default_model == "large-v2"
     ids = {s.id for s in specs}
     assert {
         "uv", "python_runtime", "python_venv", "pyside6", "python_packages",

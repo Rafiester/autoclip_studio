@@ -21,6 +21,7 @@ from .captions import TEMPLATES, _installed_fonts
 from .diagnostics import redact
 from .paths import APP_ROOT, DATA_ROOT, LOG_DIR, MODEL_CACHE, bundled_binary
 from .platform_utils import detect_platform, marker_matches, subprocess_creation_flags, uv_executable_path, venv_python_path
+from .models import DEFAULT_TRANSCRIPTION_MODEL
 from .speech_engine import (
     MODELS, SpeechSettings, complete_model, cuda_libraries, download_speech_model,
     find_executable, find_model, gpu_info, mlx_whisper_available, model_cache_root,
@@ -313,7 +314,7 @@ def load_manifest(path: Path = MANIFEST_PATH) -> tuple[list[DependencySpec], lis
         )
         for item in payload.get("components", [])
     ]
-    return specs, list(payload.get("whisper_models", [])), str(payload.get("default_whisper_model", "large-v3-turbo"))
+    return specs, list(payload.get("whisper_models", [])), str(payload.get("default_whisper_model", DEFAULT_TRANSCRIPTION_MODEL))
 
 
 def check_disk_space(required_bytes: int, target: Path = APP_ROOT) -> tuple[bool, int]:
@@ -636,7 +637,7 @@ def inspect_all_dependencies(
     available_versions: dict[str, str] | None = None,
 ) -> list[DependencyStatus]:
     """Inspect all components in the manifest for the current platform, reusing existing installations safely."""
-    specs, _, default_model = load_manifest(manifest_path)
+    specs, _, _ = load_manifest(manifest_path)
     pinfo = detect_platform()
     active_system = target_system or pinfo.system
     speech_settings = speech_settings or SpeechSettings()
@@ -976,11 +977,11 @@ def inspect_all_dependencies(
                 ))
 
         elif spec.id == "whisper_model_large_v3_turbo":
-            model_path = find_model(default_model, speech_settings, find_executable(speech_settings.executable))
+            model_path = find_model(spec.version, speech_settings, find_executable(speech_settings.executable))
             if model_path and complete_model(model_path):
                 is_external = not model_path.resolve().is_relative_to(MODEL_CACHE.resolve()) if MODEL_CACHE.exists() else True
                 statuses.append(DependencyStatus(
-                    spec, "Reused existing" if is_external else "Ready", default_model,
+                    spec, "Reused existing" if is_external else "Ready", spec.version,
                     str(model_path), directory_size(model_path), False,
                     "Reused external Whisper cache" if is_external else "Cached locally", is_external,
                     compatibility="Compatible",
@@ -993,7 +994,7 @@ def inspect_all_dependencies(
             else:
                 statuses.append(DependencyStatus(
                     spec, "Optional", "Not downloaded", str(MODEL_CACHE), 0, False,
-                    "Recommended default model; download below when using local STT",
+                    "Optional alternate model for local transcription",
                     compatibility="Optional", can_install=True,
                 ))
 

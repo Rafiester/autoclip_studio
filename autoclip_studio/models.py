@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Any
 
 
+DEFAULT_TRANSCRIPTION_MODEL = "large-v2"
+
+
 @dataclass(slots=True)
 class Word:
     start: float
@@ -103,7 +106,7 @@ class ProjectOptions:
     model: str = "gemini-2.5-flash"
     multimodal: bool = False
     cache_enabled: bool = True
-    whisper_model: str = "small"
+    whisper_model: str = DEFAULT_TRANSCRIPTION_MODEL
     whisper_device: str = "auto"
     language: str | None = None
     output_dir: str = "output"

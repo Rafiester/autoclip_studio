@@ -15,6 +15,7 @@ import keyring
 
 from .captions import TEMPLATE_DEFAULT
 from .diagnostics import LOG
+from .models import DEFAULT_TRANSCRIPTION_MODEL
 from .paths import SETTINGS_PATH, ensure_directories
 from .performance import PerformanceSettings
 from .speech_engine import SpeechSettings
@@ -90,7 +91,7 @@ DEFAULTS: dict[str, Any] = {
     "caption_show_safe_area": True,
     "caption_safe_area_platform": "all",
     "output_dir": "",
-    "whisper_model": "small",
+    "whisper_model": DEFAULT_TRANSCRIPTION_MODEL,
     "whisper_device": "auto",
     "speech": asdict(SpeechSettings()),
     "performance": asdict(PerformanceSettings()),
