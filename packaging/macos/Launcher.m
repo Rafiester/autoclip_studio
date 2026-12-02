@@ -1,6 +1,9 @@
 #import <Cocoa/Cocoa.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <CoreText/CoreText.h>
+#import <Security/AuthSession.h>
+#include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -28,7 +31,7 @@
 @property (strong) NSView *summaryCard;
 @property (strong) NSTextField *summaryLabel;
 @property (strong) NSButton *detailsToggleButton;
-@property (strong) NSButton *copyLogsButton;
+@property (strong) NSButton *diagnosticCopyButton;
 @property (strong) NSButton *openLogButton;
 @property (strong) NSButton *retryButton;
 @property (strong) NSButton *cancelButton;
@@ -49,6 +52,14 @@
 @property (strong) NSWindow *splashWindow;
 @property (strong) NSTextField *splashStatusLabel;
 @property (strong) NSProgressIndicator *splashBar;
+@property (copy) NSString *pythonExecutable;
+@property (copy) NSString *mainScript;
+@property (strong) NSTimer *activationTimer;
+@property (strong) NSTimer *splashTimer;
+@property (copy) NSString *splashStatusPath;
+@property (copy) NSString *splashReadyPath;
+@property (assign) BOOL splashAcknowledged;
+- (int)runEmbeddedApplication;
 @end
 
 @implementation SetupWizardDelegate
@@ -109,9 +120,41 @@ static NSString *ResolveCheckoutRoot(void) {
     return [[NSFileManager defaultManager] currentDirectoryPath];
 }
 
+static NSString *InstanceDirectory(void) {
+    char temp[PATH_MAX];
+    size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, temp, sizeof(temp));
+    if (!length || length > sizeof(temp)) return nil;
+    SecuritySessionId session = 0;
+    if (SessionGetInfo(callerSecuritySession, &session, NULL) != errAuthorizationSuccess) session = 0;
+    NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:temp length:strlen(temp)];
+    return [path stringByAppendingPathComponent:[NSString stringWithFormat:@"com.autoclip.studio.%u", session]];
+}
+
+static NSString *ActivationPath(void) {
+    return [InstanceDirectory() stringByAppendingPathComponent:@"activate"];
+}
+
+static void RequestActivation(void) {
+    int fd = open(ActivationPath().fileSystemRepresentation, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) close(fd);
+}
+
+static int AcquireInstance(BOOL *alreadyRunning) {
+    NSString *directory = InstanceDirectory();
+    if (!directory || (mkdir(directory.fileSystemRepresentation, 0700) != 0 && errno != EEXIST)) return -1;
+    NSString *lock = [directory stringByAppendingPathComponent:@"instance.lock"];
+    int fd = open(lock.fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+    *alreadyRunning = errno == EWOULDBLOCK;
+    close(fd);
+    return -1;
+}
+
 static NSString *AppSupportDir(void) {
     NSString *configured = [[[NSProcessInfo processInfo] environment] objectForKey:@"AUTOCLIP_DATA_DIR"];
     if (configured.length > 0) {
+        if (!configured.isAbsolutePath) configured = [ResolveCheckoutRoot() stringByAppendingPathComponent:configured];
         [[NSFileManager defaultManager] createDirectoryAtPath:configured withIntermediateDirectories:YES attributes:nil error:nil];
         return configured;
     }
@@ -228,7 +271,7 @@ static uint64_t SysctlUInt64(const char *key) {
     return 0;
 }
 
-static int RunCheckWithTimeout(NSString *exe, NSArray<NSString *> *args, NSString *cwd, NSTimeInterval timeoutSec, NSString **capturedOut) {
+static int RunCheckWithTimeout(SetupWizardDelegate *owner, NSString *exe, NSArray<NSString *> *args, NSString *cwd, NSTimeInterval timeoutSec, NSString **capturedOut) {
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:exe];
     task.arguments = args;
@@ -239,9 +282,13 @@ static int RunCheckWithTimeout(NSString *exe, NSArray<NSString *> *args, NSStrin
     task.standardError = pipe;
 
     NSError *err = nil;
-    if (![task launchAndReturnError:&err]) {
-        if (capturedOut) *capturedOut = err.localizedDescription ?: @"Could not start validation process.";
-        return -1;
+    @synchronized (owner) {
+        if (owner.cancelled) return -1;
+        if (![task launchAndReturnError:&err]) {
+            if (capturedOut) *capturedOut = err.localizedDescription ?: @"Could not start validation process.";
+            return -1;
+        }
+        owner.activeTask = task;
     }
 
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -259,9 +306,11 @@ static int RunCheckWithTimeout(NSString *exe, NSArray<NSString *> *args, NSStrin
             usleep(200000);
             if (task.isRunning) kill(task.processIdentifier, SIGKILL);
         }
+        owner.activeTask = nil;
         if (capturedOut) *capturedOut = @"Startup environment check timed out after 20 seconds.";
         return -2;
     }
+    owner.activeTask = nil;
     NSString *text = outData ? [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding] : @"";
     if (capturedOut) *capturedOut = text ?: @"";
     return task.terminationStatus;
@@ -302,6 +351,9 @@ static NSString *Sha256File(NSString *path) {
     self.checkoutRoot = ResolveCheckoutRoot();
     RegisterBundledPoppinsFonts(self.checkoutRoot);
     self.isDarkMode = DetectDarkAppearance();
+    self.activationTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+        if (unlink(ActivationPath().fileSystemRepresentation) == 0) [self activateBootstrapWindow];
+    }];
 
     NSString *venvPy = [self.checkoutRoot stringByAppendingPathComponent:@".venv/bin/python3"];
     NSString *setupPy = [self.checkoutRoot stringByAppendingPathComponent:@"scripts/setup.py"];
@@ -310,60 +362,14 @@ static NSString *Sha256File(NSString *path) {
 
     if (!forceSetup && [[NSFileManager defaultManager] fileExistsAtPath:venvPy]) {
         [self showImmediateSplash];
-        NSString *splashDir = [AppSupportDir() stringByAppendingPathComponent:@"logs"];
-        [[NSFileManager defaultManager] createDirectoryAtPath:splashDir withIntermediateDirectories:YES attributes:nil error:nil];
-        NSString *token = [[NSUUID UUID] UUIDString];
-        NSString *statusPath = [splashDir stringByAppendingPathComponent:[NSString stringWithFormat:@"splash-status-%@.txt", token]];
-        NSString *readyPath = [splashDir stringByAppendingPathComponent:[NSString stringWithFormat:@"splash-ready-%@.flag", token]];
-
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSString *checkOut = nil;
-            int rc = RunCheckWithTimeout(venvPy, @[setupPy, @"--check"], self.checkoutRoot, 20.0, &checkOut);
+            int rc = RunCheckWithTimeout(self, venvPy, @[setupPy, @"--check"], self.checkoutRoot, 20.0, &checkOut);
             if (rc == 0) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    self.splashStatusLabel.stringValue = @"Starting AutoClip Studio…";
+                    [self launchMainApp:venvPy mainScript:mainPy];
                 });
-                NSTask *appTask = [[NSTask alloc] init];
-                appTask.executableURL = [NSURL fileURLWithPath:venvPy];
-                appTask.arguments = @[mainPy];
-                appTask.currentDirectoryURL = [NSURL fileURLWithPath:self.checkoutRoot];
-                appTask.environment = MergedEnvironment(@{
-                    @"AUTOCLIP_MANAGED_LAUNCH": @"1",
-                    @"AUTOCLIP_SPLASH_STATUS": statusPath,
-                    @"AUTOCLIP_SPLASH_READY_FILE": readyPath,
-                });
-                if ([appTask launchAndReturnError:nil]) {
-                    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25.0];
-                    while (appTask.isRunning && [deadline timeIntervalSinceNow] > 0) {
-                        if ([[NSFileManager defaultManager] fileExistsAtPath:readyPath]) {
-                            break;
-                        }
-                        NSString *raw = [NSString stringWithContentsOfFile:statusPath encoding:NSUTF8StringEncoding error:nil];
-                        if (raw.length > 0) {
-                            NSArray<NSString *> *parts = [raw componentsSeparatedByString:@"|"];
-                            NSString *msg = (parts.count > 1 ? parts[1] : parts[0]);
-                            NSString *pctStr = (parts.count > 1 ? parts[0] : @"");
-                            if (msg.length > 0) {
-                                dispatch_async(dispatch_get_main_queue(), ^{
-                                    self.splashStatusLabel.stringValue = msg;
-                                    if (pctStr.length > 0) {
-                                        double pct = [pctStr doubleValue];
-                                        if (pct <= 1.0) pct *= 100.0;
-                                        self.splashBar.indeterminate = NO;
-                                        self.splashBar.doubleValue = MIN(100.0, MAX(0.0, pct));
-                                    }
-                                });
-                            }
-                        }
-                        [NSThread sleepForTimeInterval:0.05];
-                    }
-                    [[NSFileManager defaultManager] removeItemAtPath:statusPath error:nil];
-                    [[NSFileManager defaultManager] removeItemAtPath:readyPath error:nil];
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [self closeImmediateSplashAndTerminate];
-                    });
-                    return;
-                }
+                return;
             }
             AppendLogFile(LauncherLogPath(), [NSString stringWithFormat:@"[launcher] startup validation exited %d:\n%@", rc, checkOut ?: @""]);
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -388,6 +394,7 @@ static NSString *Sha256File(NSString *path) {
                                               styleMask:NSWindowStyleMaskBorderless
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
+    w.releasedWhenClosed = NO;
     [w center];
     w.level = NSFloatingWindowLevel;
     w.backgroundColor = [NSColor clearColor];
@@ -449,19 +456,27 @@ static NSString *Sha256File(NSString *path) {
     self.splashWindow = w;
 }
 
-- (void)closeImmediateSplashAndTerminate {
-    if (self.splashWindow) {
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-            ctx.duration = 0.17;
-            self.splashWindow.animator.alphaValue = 0.0;
-        } completionHandler:^{
-            [self.splashWindow close];
-            self.splashWindow = nil;
-            [NSApp terminate:nil];
-        }];
-    } else {
-        [NSApp terminate:nil];
-    }
+- (void)activateBootstrapWindow {
+    NSWindow *window = self.splashWindow ?: self.window;
+    if (!window) return;
+    [[NSRunningApplication currentApplication] activateWithOptions:0];
+    if (window.isMiniaturized) [window deminiaturize:nil];
+    [window makeKeyAndOrderFront:nil];
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)visible {
+    if (self.pythonExecutable) RequestActivation();
+    else [self activateBootstrapWindow];
+    return NO;
+}
+
+- (void)closeImmediateSplash {
+    [self.splashTimer invalidate];
+    self.splashTimer = nil;
+    [self.splashWindow close];
+    self.splashWindow = nil;
+    if (self.splashStatusPath) [[NSFileManager defaultManager] removeItemAtPath:self.splashStatusPath error:nil];
+    if (self.splashReadyPath) [[NSFileManager defaultManager] removeItemAtPath:self.splashReadyPath error:nil];
 }
 
 - (void)continueSetupFlow:(NSString *)venvPy setupScript:(NSString *)setupPy mainScript:(NSString *)mainPy forceSetup:(BOOL)forceSetup {
@@ -481,6 +496,7 @@ static NSString *Sha256File(NSString *path) {
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
+    @synchronized (self) { self.cancelled = YES; }
     [self terminateActiveTask];
     [self releaseSetupLock];
 }
@@ -522,6 +538,7 @@ static NSString *Sha256File(NSString *path) {
                                               styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
+    self.window.releasedWhenClosed = NO;
     self.window.title = @"AutoClip Studio Setup";
     self.window.minSize = NSMakeSize(780, 580);
     self.window.backgroundColor = ColCanvas(self.isDarkMode);
@@ -690,11 +707,11 @@ static NSString *Sha256File(NSString *path) {
     self.detailsToggleButton.autoresizingMask = NSViewMaxYMargin;
     [content addSubview:self.detailsToggleButton];
 
-    self.copyLogsButton = [NSButton buttonWithTitle:@"Copy Diagnostics" target:self action:@selector(copyLogsClicked:)];
-    self.copyLogsButton.frame = NSMakeRect(138, 20, 138, 32);
-    self.copyLogsButton.bezelStyle = NSBezelStyleRounded;
-    self.copyLogsButton.autoresizingMask = NSViewMaxYMargin;
-    [content addSubview:self.copyLogsButton];
+    self.diagnosticCopyButton = [NSButton buttonWithTitle:@"Copy Diagnostics" target:self action:@selector(copyLogsClicked:)];
+    self.diagnosticCopyButton.frame = NSMakeRect(138, 20, 138, 32);
+    self.diagnosticCopyButton.bezelStyle = NSBezelStyleRounded;
+    self.diagnosticCopyButton.autoresizingMask = NSViewMaxYMargin;
+    [content addSubview:self.diagnosticCopyButton];
 
     self.openLogButton = [NSButton buttonWithTitle:@"Open Log" target:self action:@selector(openLogClicked:)];
     self.openLogButton.frame = NSMakeRect(282, 20, 96, 32);
@@ -878,7 +895,6 @@ static NSString *Sha256File(NSString *path) {
     NSString *mainPy = [self.checkoutRoot stringByAppendingPathComponent:@"main.py"];
     [self releaseSetupLock];
     [self launchMainApp:venvPy mainScript:mainPy];
-    [NSApp terminate:nil];
 }
 
 - (void)handleProgressLine:(NSString *)line {
@@ -987,7 +1003,7 @@ static NSString *Sha256File(NSString *path) {
                             @"• Newly Installed Components: %@\n"
                             @"• Reused Existing Installations: %@\n"
                             @"• Skipped Optional Components: %@\n"
-                            @"• Total Duration: %@s%@"\n\n"
+                            @"• Total Duration: %@s%@\n\n"
                             @"Click Launch Application to start AutoClip Studio.",
                             obj[@"required_validated"] ?: @0,
                             obj[@"installed_count"] ?: @0,
@@ -1116,23 +1132,141 @@ static NSString *Sha256File(NSString *path) {
 }
 
 - (void)launchMainApp:(NSString *)pythonExe mainScript:(NSString *)mainPy {
-    NSTask *appTask = [[NSTask alloc] init];
-    appTask.executableURL = [NSURL fileURLWithPath:pythonExe];
-    appTask.arguments = @[mainPy];
-    appTask.currentDirectoryURL = [NSURL fileURLWithPath:self.checkoutRoot];
-    appTask.environment = MergedEnvironment(@{@"AUTOCLIP_MANAGED_LAUNCH": @"1"});
-    [appTask launchAndReturnError:nil];
+    self.pythonExecutable = pythonExe;
+    self.mainScript = mainPy;
+    [self.activationTimer invalidate];
+    self.activationTimer = nil;
+    [self.window orderOut:nil];
+    if (!self.splashWindow) [self showImmediateSplash];
+    // End the bootstrap loop so Qt can own the AppKit event loop on this thread.
+    [NSApp stop:nil];
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                                     modifierFlags:0 timestamp:0 windowNumber:0 context:nil
+                                           subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+static void *OpenPythonRuntime(NSString *python) {
+    NSString *resolved = python.stringByResolvingSymlinksInPath;
+    NSString *fallback = [resolved.stringByDeletingLastPathComponent stringByDeletingLastPathComponent];
+    NSString *configPath = [[python.stringByDeletingLastPathComponent stringByDeletingLastPathComponent]
+        stringByAppendingPathComponent:@"pyvenv.cfg"];
+    NSString *configuration = [NSString stringWithContentsOfFile:configPath encoding:NSUTF8StringEncoding error:nil];
+    NSString *home = nil;
+    NSString *version = [resolved.lastPathComponent stringByReplacingOccurrencesOfString:@"python" withString:@""];
+    for (NSString *line in [configuration componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSRange separator = [line rangeOfString:@"="];
+        if (separator.location == NSNotFound) continue;
+        NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+        NSString *key = [[line substringToIndex:separator.location] stringByTrimmingCharactersInSet:spaces];
+        NSString *value = [[line substringFromIndex:separator.location + 1] stringByTrimmingCharactersInSet:spaces];
+        if ([key isEqualToString:@"home"]) home = value;
+        if ([key isEqualToString:@"version"] || [key isEqualToString:@"version_info"]) {
+            NSArray *parts = [value componentsSeparatedByString:@"."];
+            if (parts.count >= 2) version = [NSString stringWithFormat:@"%@.%@", parts[0], parts[1]];
+        }
+    }
+    for (NSString *base in @[(home.length ? home.stringByDeletingLastPathComponent : fallback), fallback]) {
+        NSString *library = [base stringByAppendingPathComponent:[NSString stringWithFormat:@"lib/libpython%@.dylib", version]];
+        void *runtime = dlopen(library.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+        if (runtime) return runtime;
+        // A system/framework-based virtual environment may expose Python instead.
+        NSString *framework = [base stringByAppendingPathComponent:@"Python"];
+        runtime = dlopen(framework.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+        if (runtime) return runtime;
+    }
+    return NULL;
+}
+
+- (int)runEmbeddedApplication {
+    void *runtime = OpenPythonRuntime(self.pythonExecutable);
+    int (*entry)(int, char **) = runtime ? dlsym(runtime, "Py_BytesMain") : NULL;
+    if (!entry || chdir(self.checkoutRoot.fileSystemRepresentation) != 0) {
+        const char *detail = !entry ? dlerror() : strerror(errno);
+        NSString *message = detail ? [NSString stringWithUTF8String:detail] : @"Python could not be initialized.";
+        AppendLogFile(LauncherLogPath(), message);
+        [self closeImmediateSplash];
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"AutoClip Studio could not start";
+        alert.informativeText = [NSString stringWithFormat:@"Repair the project’s Apple Silicon Python environment with First-Time Setup.\n\n%@\n\nLauncher log: %@", message, LauncherLogPath()];
+        [alert runModal];
+        return 1;
+    }
+
+    NSMutableDictionary *environment = MergedEnvironment(nil);
+    setenv("AUTOCLIP_MANAGED_LAUNCH", "1", 1);
+    for (NSString *key in @[@"PATH", @"PYTHONIOENCODING"]) {
+        setenv(key.UTF8String, [environment[key] UTF8String], 1);
+    }
+    setenv("PYTHONEXECUTABLE", self.pythonExecutable.fileSystemRepresentation, 1);
+    if (self.splashWindow) {
+        NSString *token = NSUUID.UUID.UUIDString;
+        NSString *dir = LauncherLogPath().stringByDeletingLastPathComponent;
+        self.splashStatusPath = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"splash-status-%@.txt", token]];
+        self.splashReadyPath = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"splash-ready-%@.flag", token]];
+        self.splashStatusLabel.stringValue = @"Starting AutoClip Studio…";
+        setenv("AUTOCLIP_SPLASH_STATUS", self.splashStatusPath.fileSystemRepresentation, 1);
+        setenv("AUTOCLIP_SPLASH_READY_FILE", self.splashReadyPath.fileSystemRepresentation, 1);
+        self.splashTimer = [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+            if ([[NSFileManager defaultManager] fileExistsAtPath:self.splashReadyPath]) {
+                self.splashAcknowledged = YES;
+                [self closeImmediateSplash];
+                return;
+            }
+            NSString *raw = [NSString stringWithContentsOfFile:self.splashStatusPath encoding:NSUTF8StringEncoding error:nil];
+            NSArray *parts = [raw componentsSeparatedByString:@"|"];
+            if (parts.count > 1 && [parts[1] length]) {
+                self.splashStatusLabel.stringValue = parts[1];
+                double percent = [parts[0] doubleValue];
+                self.splashBar.indeterminate = NO;
+                self.splashBar.doubleValue = MIN(100.0, MAX(0.0, percent <= 1.0 ? 100.0 * percent : percent));
+            }
+        }];
+    }
+    char *args[] = {strdup(self.pythonExecutable.fileSystemRepresentation), strdup(self.mainScript.fileSystemRepresentation), NULL};
+    int result = entry(2, args);
+    free(args[0]);
+    free(args[1]);
+    BOOL reported = self.splashAcknowledged || [[NSFileManager defaultManager] fileExistsAtPath:self.splashReadyPath];
+    [self closeImmediateSplash];
+    if (result && !reported) {
+        NSString *message = [NSString stringWithFormat:@"The embedded Python runtime exited with code %d.\n\nApplication log: %@",
+                             result, [AppSupportDir() stringByAppendingPathComponent:@"logs/autoclip.log"]];
+        AppendLogFile(LauncherLogPath(), message);
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"AutoClip Studio could not start";
+        alert.informativeText = message;
+        [alert runModal];
+    }
+    return result;
 }
 
 @end
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        BOOL alreadyRunning = NO;
+        int fd = AcquireInstance(&alreadyRunning);
+        if (alreadyRunning) {
+            RequestActivation();
+            return 0;
+        }
+        if (fd < 0) {
+            [NSApplication sharedApplication];
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"AutoClip Studio could not start";
+            alert.informativeText = @"The app could not open its session lock. Check that your macOS temporary folder is writable.";
+            [alert runModal];
+            return 1;
+        }
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         SetupWizardDelegate *delegate = [[SetupWizardDelegate alloc] init];
         app.delegate = delegate;
         [app run];
+        if (!delegate.pythonExecutable) return 0;
+        char inherited[32];
+        snprintf(inherited, sizeof(inherited), "%d", fd);
+        setenv("AUTOCLIP_MACOS_INSTANCE_FD", inherited, 1);
+        return [delegate runEmbeddedApplication];
     }
-    return 0;
 }

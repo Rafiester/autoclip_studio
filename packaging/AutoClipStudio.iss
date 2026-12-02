@@ -1,6 +1,7 @@
 #define AppName "AutoClip Studio"
 #define AppVersion "1.0.0"
 #define AppExe "AutoClipStudio.exe"
+#define AppUserModelId "AutoClip.Studio"
 
 [Setup]
 AppId={{16022052-DEA3-4321-B240-28D17423C827}
@@ -27,8 +28,8 @@ Source: "..\dist\AutoClipStudio\*"; DestDir: "{app}"; Flags: ignoreversion recur
 Name: desktopicon; Description: "Create a desktop shortcut"
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelId}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; AppUserModelID: "{#AppUserModelId}"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch AutoClip Studio"; Flags: nowait postinstall skipifsilent

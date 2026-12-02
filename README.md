@@ -124,7 +124,7 @@ python3.12 -m venv .venv
 .venv/bin/python main.py
 ```
 
-You can also launch `dist/AutoClipStudio.app` after building it locally. The bundle launches the source checkout with its prepared Python environment.
+You can also launch `dist/AutoClip Studio.app` after building it locally. The bundle launches the source checkout with its prepared Python environment.
 
 ## Quick start
 

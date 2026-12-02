@@ -1,4 +1,4 @@
-"""Build the native macOS AutoClipStudio.app launcher and optional DMG image."""
+"""Build the native macOS AutoClip Studio.app launcher and optional DMG image."""
 from __future__ import annotations
 
 import argparse
@@ -15,12 +15,12 @@ sys.path.insert(0, str(PACKAGING))
 
 
 def _ensure_icns(icns_path: Path) -> Path:
+    if icns_path.is_file():
+        return icns_path
     try:
         from make_icns import build_icns
         return build_icns(icns_path)
     except ImportError:
-        if icns_path.is_file():
-            return icns_path
         raise RuntimeError(
             f"{icns_path} is missing and PySide6 is not available in {sys.executable} to generate it."
         )
@@ -43,7 +43,10 @@ INFO_PLIST = {
 
 
 def build_app_bundle(output_dir: Path, *, compile_binary: bool | None = None) -> Path:
-    app_bundle = output_dir / "AutoClipStudio.app"
+    app_bundle = output_dir / "AutoClip Studio.app"
+    legacy_bundle = output_dir / "AutoClipStudio.app"
+    if legacy_bundle.is_dir() and not app_bundle.exists():
+        legacy_bundle.rename(app_bundle)
     contents = app_bundle / "Contents"
     macos_dir = contents / "MacOS"
     resources_dir = contents / "Resources"
@@ -69,12 +72,14 @@ def build_app_bundle(output_dir: Path, *, compile_binary: bool | None = None) ->
         subprocess.run(
             [
                 "clang", "-fobjc-arc", "-O2", "-arch", "arm64",
-                "-framework", "Cocoa", "-framework", "CoreText",
+                f"-mmacosx-version-min={INFO_PLIST['LSMinimumSystemVersion']}",
+                "-framework", "Cocoa", "-framework", "CoreText", "-framework", "Security",
                 str(launcher_src), "-o", str(binary),
             ],
             check=True,
         )
         os.chmod(binary, 0o755)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app_bundle)], check=True)
         print(f"Compiled native Apple Silicon app launcher: {app_bundle}", flush=True)
     else:
         print(

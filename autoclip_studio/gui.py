@@ -12,11 +12,11 @@ from typing import Callable
 if sys.platform == "darwin":
     os.environ.setdefault("QT_MEDIA_BACKEND", "darwin")
 
-from PySide6.QtCore import QFileInfo, QLockFile, QPoint, QSignalBlocker, QSize, QThread, QTimer, Qt, QUrl, Slot
+from PySide6.QtCore import QLockFile, QPoint, QSignalBlocker, QSize, QThread, QTimer, Qt, QUrl, Slot
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGridLayout,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QSplitter, QStackedWidget, QVBoxLayout, QWidget,
@@ -2976,34 +2976,24 @@ def run(
     app: QApplication | None = None,
     splash: object | None = None,
     stage_cb: Callable[[str, float], None] | None = None,
+    on_window_ready: Callable[[MainWindow], None] | None = None,
 ) -> int:
     from .ui.splash import StartupSplashScreen, notify_native_launcher_status, signal_native_launcher_ready
 
     if app is None:
+        from .app_identity import configure_qt_identity, set_windows_app_id
+
+        set_windows_app_id()
         app = QApplication(sys.argv)
-    app.setApplicationName("AutoClip Studio")
-    app.setApplicationDisplayName("AutoClip Studio")
-    app.setOrganizationName("AutoClip")
+        configure_qt_identity(app)
     from .ui.theme import create_ui_font, load_bundled_fonts
 
     app.setFont(create_ui_font("body", family=load_bundled_fonts()))
     install_global_wheel_protection(app)
-    icon_path = asset_path("autoclip.icns" if sys.platform == "darwin" else "autoclip.ico")
-    symbol_path = asset_path("symbol.png")
-    launcher = APP_ROOT / "AutoClipStudio.exe"
-    if icon_path.is_file():
-        app.setWindowIcon(QIcon(str(icon_path)))
-    elif symbol_path.is_file():
-        app.setWindowIcon(QIcon(str(symbol_path)))
-    elif launcher.is_file():
-        app.setWindowIcon(QFileIconProvider().icon(QFileInfo(str(launcher))))
-
-    owns_splash = False
     has_native_splash = bool(os.environ.get("AUTOCLIP_SPLASH_EVENT") or os.environ.get("AUTOCLIP_SPLASH_READY_FILE"))
     if splash is None and not has_native_splash:
         splash = StartupSplashScreen()
         splash.show()
-        owns_splash = True
         app.processEvents()
 
     def _report(status: str, pct: float) -> None:
@@ -3014,9 +3004,13 @@ def run(
             app.processEvents()
         if has_native_splash:
             notify_native_launcher_status(status, pct)
+            if sys.platform == "darwin":
+                app.processEvents()
 
     try:
         window = MainWindow(on_startup_stage=_report)
+        if on_window_ready is not None:
+            on_window_ready(window)
         _report("Ready to create.", 1.0)
         window.show()
         app.processEvents()

@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -19,6 +21,10 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     private const string Title = "AutoClip Studio";
+    private const string AppUserModelId = "AutoClip.Studio";
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     private static readonly string Root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
     private static readonly string Python = Path.Combine(Root, ".venv", "Scripts", "python.exe");
     private static readonly string Pythonw = Path.ChangeExtension(Python, null) + "w.exe";
@@ -28,6 +34,7 @@ internal static class Launcher
     [STAThread]
     private static int Main(string[] arguments)
     {
+        SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         string option = arguments.Length == 0 ? "" : arguments[0];
@@ -38,24 +45,41 @@ internal static class Launcher
             if (arguments.Length > 1 || (option != "" && option != "--check" && option != "--setup" && option != "--stop"))
                 throw new ArgumentException("Supported options are --check, --setup, and --stop.");
             if (option == "--stop") return Stop(instance);
-            using (var mutex = new Mutex(false, instance))
+            if (option == "--check")
             {
-                if (!WaitMutex(mutex, 0))
+                Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+                using (var job = new WindowsJob()) return IsReady(job) ? 0 : 1;
+            }
+            string session;
+            using (var user = WindowsIdentity.GetCurrent())
+                session = @"Local\" + AppUserModelId + "." + user.User.Value;
+            using (var activation = new EventWaitHandle(false, EventResetMode.AutoReset, session + ".Activate"))
+            using (var primary = new Mutex(false, session + ".Instance"))
+            {
+                if (!WaitMutex(primary, 0))
                 {
-                    if (option != "--check")
-                        MessageBox.Show("AutoClip Studio is already running from this checkout.", Title);
-                    return 1;
+                    activation.Set();
+                    return 0;
                 }
                 try
                 {
-                    using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, instance + "-stop"))
-                    using (var job = new WindowsJob())
+                    // Preserve checkout-scoped --stop ownership independently of the session gate.
+                    using (var checkout = new Mutex(false, instance))
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
-                        return Launch(job, stop, option);
+                        if (!WaitMutex(checkout, 0)) return 1;
+                        try
+                        {
+                            using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, instance + "-stop"))
+                            using (var job = new WindowsJob())
+                            {
+                                Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+                                return Launch(job, stop, activation, option);
+                            }
+                        }
+                        finally { checkout.ReleaseMutex(); }
                     }
                 }
-                finally { mutex.ReleaseMutex(); }
+                finally { primary.ReleaseMutex(); }
             }
         }
         catch (Exception error)
@@ -68,7 +92,7 @@ internal static class Launcher
         }
     }
 
-    private static int Launch(WindowsJob job, EventWaitHandle stop, string option)
+    private static int Launch(WindowsJob job, EventWaitHandle stop, EventWaitHandle activation, string option)
     {
         string entry = Path.Combine(Root, "main.py");
         if (!File.Exists(entry) || !File.Exists(SetupScript))
@@ -94,16 +118,16 @@ internal static class Launcher
 
             Log("Checking the checkout runtime");
             bool ready = IsReady(job);
-            if (option == "--check") return ready ? 0 : 1;
             if (stop.WaitOne(0)) return 0;
             if (option == "--setup" || !ready)
             {
                 if (splash != null) splash.DismissImmediate();
-                if (!RunSetupDialog(job, stop)) return 1;
+                if (!RunSetupDialog(job, stop, activation)) return 1;
                 if (stop.WaitOne(0)) return 0;
             }
 
             Environment.SetEnvironmentVariable("AUTOCLIP_MANAGED_LAUNCH", "1");
+            Environment.SetEnvironmentVariable("AUTOCLIP_WINDOWS_INSTANCE_OWNER", "1");
             if (splash != null)
             {
                 Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_EVENT", splashEventName);
@@ -161,10 +185,19 @@ internal static class Launcher
         }
     }
 
-    private static bool RunSetupDialog(WindowsJob job, EventWaitHandle stop)
+    private static bool RunSetupDialog(WindowsJob job, EventWaitHandle stop, EventWaitHandle activation)
     {
         using (var wizard = new SetupWizardForm(Root, Python, SetupScript, job, stop, Log))
+        using (var focus = new System.Windows.Forms.Timer { Interval = 120 })
         {
+            focus.Tick += delegate
+            {
+                if (!activation.WaitOne(0)) return;
+                if (wizard.WindowState == FormWindowState.Minimized)
+                    wizard.WindowState = FormWindowState.Normal;
+                wizard.Activate();
+            };
+            focus.Start();
             return wizard.ShowDialog() == DialogResult.OK;
         }
     }

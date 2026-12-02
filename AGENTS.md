@@ -29,6 +29,13 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - For optimization work, present a prioritized plan before editing application source. Use comparable inputs, record cold and warm state, and measure the affected stages. For hardware work, distinguish advertised support from a successful runtime test and check the CPU path.
 - Use `.\.venv\Scripts\python.exe -m pytest` for the unit suite and `.\.venv\Scripts\python.exe -m tests.integration_smoke` for media changes. Check the relevant native window or packaged entry point when changing UI, startup, shutdown, or dependencies.
 
+## Native application identity
+
+- Use **AutoClip Studio** and the official icon in the bundle, launchers, splash, and Qt windows. Keep the macOS bundle ID `com.autoclip.studio` and Windows AppUserModelID `AutoClip.Studio` stable. Set the Windows ID before creating windows and use it on installer shortcuts.
+- The macOS app bundle owns the foreground GUI. Its Apple Silicon executable loads CPython from the project virtual environment on the AppKit main thread. Keep the primary activation policy regular and preserve Finder and Dock reopen. Windows uses the windowless source runtime with the existing launcher Job Object and the OneDir windowed entry point.
+- Acquire the desktop session gate before creating a splash or running setup. The managed GUI adopts the launcher’s ownership. A redundant launch requests activation of the existing session, including when it is busy or minimized. The OS releases ownership after exit or process death.
+- Keep setup validation and media workers separate and owned. Preserve cancellation and settings flush on exit. Keep source edits usable without rebuilding the launcher. When changing startup or identity, exercise the native bundle or executable, activation, shutdown, and splash on the available platforms and document the verification gaps.
+
 ## UI/UX design guidelines
 
 - Simple by default, powerful when needed.
