@@ -1298,20 +1298,30 @@ def detect_system_theme() -> ResolvedTheme:
 class SectionCard(QFrame):
     """Modern card container with clean internal title header, replacing awkward QGroupBox borders."""
 
-    def __init__(self, title: str = "", subtitle: str = "", parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        title: str = "",
+        subtitle: str = "",
+        parent: QWidget | None = None,
+        *,
+        vector_text: bool = False,
+    ) -> None:
         super().__init__(parent, objectName="card")
         self.root_layout = QVBoxLayout(self)
         self.root_layout.setContentsMargins(*(SPACING["md"],) * 4)
         self.root_layout.setSpacing(SPACING["ms"])
         if title:
+            from .vector_text import VectorLabel
+
+            label_cls = VectorLabel if vector_text else QLabel
             header = QVBoxLayout()
             header.setContentsMargins(0, 0, 0, 0)
             header.setSpacing(SPACING["xs"])
-            self.title_label = QLabel(title, objectName="cardTitle")
+            self.title_label = label_cls(title, objectName="cardTitle")
             self.title_label.setWordWrap(True)
             header.addWidget(self.title_label)
             if subtitle:
-                self.subtitle_label = QLabel(subtitle, objectName="muted")
+                self.subtitle_label = label_cls(subtitle, objectName="muted")
                 self.subtitle_label.setWordWrap(True)
                 header.addWidget(self.subtitle_label)
             else:
@@ -1373,8 +1383,10 @@ class ThemeManager(QObject):
         app = QApplication.instance()
         if app is not None:
             from .style import install_global_wheel_protection
+            from .vector_text import install_vector_text_style
 
             install_global_wheel_protection(app)
+            install_vector_text_style(app)
             app.setFont(create_ui_font(*TYPOGRAPHY["body"]))
             app.setPalette(build_palette(resolved))
             app.setStyleSheet(build_theme_stylesheet(resolved))

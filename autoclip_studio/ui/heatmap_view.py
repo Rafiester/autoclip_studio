@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolTip, QVBoxLayout
 from ..heatmap import HeatmapPoint, HighlightRegion, format_clock, parse_heatmap, summarize_heatmap
 from .icons import lucide_icon
 from .theme import SPACING, theme_manager
+from .vector_text import VectorLabel, draw_vector_text
 
 
 class _HeatmapGraph(QWidget):
@@ -157,8 +158,7 @@ class _HeatmapGraph(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(tokens["bg_elevated"]))
                 painter.drawRoundedRect(pill, 6, 6)
-                painter.setPen(text)
-                painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, self._placeholder)
+                draw_vector_text(painter, pill, Qt.AlignmentFlag.AlignCenter, self._placeholder, color=text)
             return
         painter.setPen(QColor(tokens["border_subtle"]))
         for level in (0, .5, 1):
@@ -197,8 +197,13 @@ class _HeatmapGraph(QWidget):
         painter.setFont(font)
         for fraction in (0., .25, .5, .75, 1.) if rect.width() >= 420 else (0., .5, 1.):
             x = self._position(self._duration * fraction, 0).x()
-            painter.drawText(QRectF(x - 32, rect.bottom() + 4, 64, 18),
-                             Qt.AlignmentFlag.AlignCenter, format_clock(self._duration * fraction))
+            draw_vector_text(
+                painter,
+                QRectF(x - 32, rect.bottom() + 4, 64, 18),
+                Qt.AlignmentFlag.AlignCenter,
+                format_clock(self._duration * fraction),
+                color=text,
+            )
 
 
 class AudienceHeatmapWidget(QFrame):
@@ -213,7 +218,7 @@ class AudienceHeatmapWidget(QFrame):
         header.setSpacing(SPACING["sm"])
         self._icon_label = QLabel()
         self._icon_label.setFixedSize(16, 16)
-        self.title_label = QLabel("Audience Replay", objectName="cardTitle")
+        self.title_label = VectorLabel("Audience Replay", objectName="cardTitle")
         header.addWidget(self._icon_label)
         header.addWidget(self.title_label)
         header.addStretch(1)
@@ -221,10 +226,10 @@ class AudienceHeatmapWidget(QFrame):
         self.graph = _HeatmapGraph()
         self.graph.peak_selected.connect(self._show_selection)
         layout.addWidget(self.graph)
-        self.peaks_label = QLabel(wordWrap=True, objectName="muted")
+        self.peaks_label = VectorLabel(wordWrap=True, objectName="muted")
         self.peaks_label.setMinimumWidth(0)
         layout.addWidget(self.peaks_label)
-        self.selection_label = QLabel(objectName="muted", wordWrap=True)
+        self.selection_label = VectorLabel(objectName="muted", wordWrap=True)
         layout.addWidget(self.selection_label)
         theme_manager().theme_changed.connect(self.apply_theme)
         self.apply_theme()

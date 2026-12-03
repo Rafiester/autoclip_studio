@@ -79,9 +79,61 @@ internal sealed class SetupWizardForm : Form
         public ulong ullAvailExtendedVirtual;
     }
 
+    private const int WmDpiChanged = 0x02E0;
+    private const uint FrPrivate = 0x10;
+
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int AddFontResourceEx(string lpszFilename, uint fl, IntPtr pdv);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool RemoveFontResourceEx(string lpFileName, uint fl, IntPtr pdv);
+
+    private sealed class AntiAliasLabel : Label
+    {
+        public AntiAliasLabel()
+        {
+            UseCompatibleTextRendering = true;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            base.OnPaint(e);
+        }
+    }
+
+    private sealed class AntiAliasButton : Button
+    {
+        public AntiAliasButton()
+        {
+            UseCompatibleTextRendering = true;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            base.OnPaint(e);
+        }
+    }
+
+    private sealed class BufferedPanel : Panel
+    {
+        public BufferedPanel()
+        {
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+        }
+    }
 
     private static readonly Regex SecretRegex = new Regex(
         @"(?i)(?:AIza[\w-]{35}|sk-[A-Za-z0-9_-]{20,}|((?:authorization|cookie|api[-_ ]?key|access_token|refresh_token|password)\s*[:=]\s*)[^\s,;""'<>]+)",
@@ -96,7 +148,10 @@ internal sealed class SetupWizardForm : Form
     private readonly string _setupLogPath;
     private readonly Palette _pal;
     private readonly PrivateFontCollection _fonts = new PrivateFontCollection();
+    private readonly List<string> _privateFontFiles = new List<string>();
+    private readonly List<Font> _activeFonts = new List<Font>();
     private FontFamily _fontFamily;
+    private float _deviceScale = 1f;
 
     private readonly List<StageRow> _stages = new List<StageRow>();
     private readonly Dictionary<string, StageRow> _stageMap = new Dictionary<string, StageRow>();
@@ -115,6 +170,19 @@ internal sealed class SetupWizardForm : Form
     private string _overallMode = "Estimated";
     private int _currentStageIndex = 1;
     private int _totalStages = 8;
+
+    private TableLayoutPanel _rootLayout;
+    private Panel _headerPanel;
+    private PictureBox _logoPic;
+    private Label _titleLbl;
+    private Label _archPill;
+    private Panel _sysCard;
+    private Label _cloudOnlyText;
+    private Panel _progCard;
+    private TableLayoutPanel _bodySplit;
+    private Panel _stageCard;
+    private Label _stageTitle;
+    private Panel _footerPanel;
 
     private Label _stepSubtitleLabel;
     private Label _sysInfoLabel;
@@ -158,7 +226,7 @@ internal sealed class SetupWizardForm : Form
         MinimumSize = new Size(800, 620);
         ClientSize = new Size(920, 690);
         StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
 
         BuildLayout();
@@ -182,6 +250,59 @@ internal sealed class SetupWizardForm : Form
             CancelActiveWork();
             stopTimer.Stop();
         };
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        uint dpi = 96;
+        try { dpi = GetDpiForWindow(Handle); } catch { }
+        Rectangle workingArea = Screen.FromHandle(Handle).WorkingArea;
+        ApplyDpi(dpi, true, workingArea);
+        Location = new Point(
+            workingArea.Left + Math.Max(0, (workingArea.Width - Width) / 2),
+            workingArea.Top + Math.Max(0, (workingArea.Height - Height) / 2));
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == WmDpiChanged)
+        {
+            var bounds = (NativeRect)Marshal.PtrToStructure(message.LParam, typeof(NativeRect));
+            uint newDpi = (uint)(message.WParam.ToInt64() & 0xffff);
+            Rectangle workingArea = Screen.FromHandle(Handle).WorkingArea;
+            ApplyDpi(newDpi, false, workingArea);
+            Bounds = new Rectangle(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+            return;
+        }
+        base.WndProc(ref message);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            foreach (Font f in _activeFonts)
+                f.Dispose();
+            _activeFonts.Clear();
+            if (_logoPic != null && _logoPic.Image != null)
+            {
+                _logoPic.Image.Dispose();
+                _logoPic.Image = null;
+            }
+            _fonts.Dispose();
+            foreach (string ttf in _privateFontFiles)
+            {
+                try { RemoveFontResourceEx(ttf, FrPrivate, IntPtr.Zero); } catch { }
+            }
+            _privateFontFiles.Clear();
+        }
+        base.Dispose(disposing);
+    }
+
+    private int S(float logicalPx)
+    {
+        return (int)Math.Round(logicalPx * _deviceScale);
     }
 
     private static Palette DetectPalette()
@@ -245,24 +366,51 @@ internal sealed class SetupWizardForm : Form
             if (Directory.Exists(fontsDir))
             {
                 foreach (string ttf in Directory.GetFiles(fontsDir, "*.ttf"))
+                {
                     _fonts.AddFontFile(ttf);
-                if (_fonts.Families.Length > 0)
+                    try
+                    {
+                        if (AddFontResourceEx(ttf, FrPrivate, IntPtr.Zero) > 0)
+                            _privateFontFiles.Add(ttf);
+                    }
+                    catch { }
+                }
+                foreach (FontFamily fam in _fonts.Families)
+                {
+                    if (string.Equals(fam.Name, "Poppins", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _fontFamily = fam;
+                        break;
+                    }
+                }
+                if (_fontFamily == null && _fonts.Families.Length > 0)
                     _fontFamily = _fonts.Families[0];
             }
         }
         catch { }
     }
 
-    private Font MakeFont(float size, FontStyle style)
+    private Font MakeFont(float ptSize, FontStyle style)
     {
-        if (_fontFamily != null && _fontFamily.IsStyleAvailable(style))
-            return new Font(_fontFamily, size, style);
-        return new Font("Segoe UI", size, style);
+        float px = ptSize * (96f / 72f) * _deviceScale;
+        Font font = (_fontFamily != null && _fontFamily.IsStyleAvailable(style))
+            ? new Font(_fontFamily, px, style, GraphicsUnit.Pixel)
+            : new Font("Segoe UI", px, style, GraphicsUnit.Pixel);
+        _activeFonts.Add(font);
+        return font;
+    }
+
+    private Font MakeMonoFont(float ptSize)
+    {
+        float px = ptSize * (96f / 72f) * _deviceScale;
+        var font = new Font("Consolas", px, FontStyle.Regular, GraphicsUnit.Pixel);
+        _activeFonts.Add(font);
+        return font;
     }
 
     private void BuildLayout()
     {
-        var rootLayout = new TableLayoutPanel
+        _rootLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(20, 16, 20, 16),
@@ -270,70 +418,75 @@ internal sealed class SetupWizardForm : Form
             RowCount = 6,
             BackColor = _pal.Canvas
         };
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));  // 0: Header
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));  // 1: System card
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));  // 2: Overall progress
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 3: Stages + Checklist
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));   // 4: Expandable logs
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));  // 5: Footer buttons
+        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));  // 0: Header
+        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 94));  // 1: System card
+        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));  // 2: Overall progress
+        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 3: Stages + Checklist
+        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));   // 4: Expandable logs
+        _rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));  // 5: Footer buttons
 
         // 0: Header
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = _pal.Canvas };
+        _headerPanel = new BufferedPanel { Dock = DockStyle.Fill, BackColor = _pal.Canvas };
         string logoPath = ResolveLogoPath();
         int textLeft = 0;
         if (logoPath != null)
         {
             try
             {
-                var pic = new PictureBox
+                Image logoImg;
+                using (var fs = new FileStream(logoPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var ms = new MemoryStream())
+                {
+                    fs.CopyTo(ms);
+                    ms.Position = 0;
+                    logoImg = Image.FromStream(ms);
+                }
+                _logoPic = new PictureBox
                 {
                     Left = 0, Top = 4, Width = 136, Height = 44,
                     SizeMode = PictureBoxSizeMode.Zoom, BackColor = _pal.Canvas,
-                    Image = Image.FromFile(logoPath)
+                    Image = logoImg
                 };
-                header.Controls.Add(pic);
+                _headerPanel.Controls.Add(_logoPic);
                 textLeft = 148;
             }
             catch { }
         }
-        var titleLbl = new Label
+        _titleLbl = new AntiAliasLabel
         {
-            Left = textLeft, Top = 4, Width = 480, Height = 26, UseMnemonic = false,
+            Left = textLeft, Top = 2, Width = 480, Height = 30, UseMnemonic = false,
             Text = "AutoClip Studio Setup",
             Font = MakeFont(14f, FontStyle.Bold), ForeColor = _pal.TextPrimary
         };
-        _stepSubtitleLabel = new Label
+        _stepSubtitleLabel = new AntiAliasLabel
         {
-            Left = textLeft, Top = 30, Width = 520, Height = 20, UseMnemonic = false,
+            Left = textLeft, Top = 32, Width = 520, Height = 22, UseMnemonic = false,
             Text = "Step 1 of 8  •  Initializing bootstrap environment",
             Font = MakeFont(9.5f, FontStyle.Regular), ForeColor = _pal.TextMuted
         };
-        var archPill = new Label
+        _archPill = new AntiAliasLabel
         {
             Text = Environment.Is64BitOperatingSystem ? "Windows x86-64" : "Windows x86",
             Width = 128, Height = 26, Top = 12, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
             TextAlign = ContentAlignment.MiddleCenter,
             Font = MakeFont(8.5f, FontStyle.Bold),
             BackColor = _pal.Card, ForeColor = _pal.TextMuted
         };
-        archPill.Paint += DrawRoundedBorder;
-        header.Resize += delegate { archPill.Left = header.Width - archPill.Width; };
-        header.Controls.AddRange(new Control[] { titleLbl, _stepSubtitleLabel, archPill });
-        rootLayout.Controls.Add(header, 0, 0);
+        _archPill.Paint += DrawRoundedBorder;
+        _headerPanel.Layout += delegate { LayoutHeader(); };
+        _headerPanel.Controls.AddRange(new Control[] { _titleLbl, _stepSubtitleLabel, _archPill });
+        _rootLayout.Controls.Add(_headerPanel, 0, 0);
 
         // 1: System Compatibility Card
-        var sysCard = MakeCardPanel(8);
-        _sysInfoLabel = new Label
+        _sysCard = MakeCardPanel(8);
+        _sysInfoLabel = new AntiAliasLabel
         {
-            Left = 14, Top = 10, Width = 840, Height = 20, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = 14, Top = 10, Width = 840, Height = 22, UseMnemonic = false,
             Font = MakeFont(9.5f, FontStyle.Bold), ForeColor = _pal.TextPrimary
         };
-        _spaceInfoLabel = new Label
+        _spaceInfoLabel = new AntiAliasLabel
         {
-            Left = 14, Top = 32, Width = 840, Height = 19, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = 14, Top = 32, Width = 840, Height = 21, UseMnemonic = false,
             Font = MakeFont(8.8f, FontStyle.Regular), ForeColor = _pal.TextMuted
         };
         _cloudOnlyCheck = new CheckBox
@@ -341,82 +494,75 @@ internal sealed class SetupWizardForm : Form
             Left = 14, Top = 57, Width = 20, Height = 20,
             Checked = false, BackColor = _pal.Card
         };
-        var cloudOnlyText = new Label
+        _cloudOnlyText = new AntiAliasLabel
         {
-            Left = 36, Top = 57, Width = 660, Height = 20, UseMnemonic = false,
+            Left = 38, Top = 56, Width = 660, Height = 22, UseMnemonic = false,
             ForeColor = _pal.TextPrimary, BackColor = _pal.Card,
             Font = MakeFont(9f, FontStyle.Regular), Cursor = Cursors.Hand,
             Text = "Cloud-only transcription (skip local Whisper Large v3 Turbo model downloads)"
         };
-        cloudOnlyText.Click += delegate { if (_cloudOnlyCheck.Enabled) _cloudOnlyCheck.Checked = !_cloudOnlyCheck.Checked; };
-        sysCard.Controls.AddRange(new Control[] { _sysInfoLabel, _spaceInfoLabel, _cloudOnlyCheck, cloudOnlyText });
-        rootLayout.Controls.Add(sysCard, 0, 1);
+        _cloudOnlyText.Click += delegate { if (_cloudOnlyCheck.Enabled) _cloudOnlyCheck.Checked = !_cloudOnlyCheck.Checked; };
+        _sysCard.Layout += delegate { LayoutSysCard(); };
+        _sysCard.Controls.AddRange(new Control[] { _sysInfoLabel, _spaceInfoLabel, _cloudOnlyCheck, _cloudOnlyText });
+        _rootLayout.Controls.Add(_sysCard, 0, 1);
 
         // 2: Overall Progress Card
-        var progCard = MakeCardPanel(8);
-        _overallPctLabel = new Label
+        _progCard = MakeCardPanel(8);
+        _overallPctLabel = new AntiAliasLabel
         {
-            Width = 210, Height = 22, Top = 10, Left = progCard.ClientSize.Width - 224,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Width = 210, Height = 24, Top = 10, Left = _progCard.ClientSize.Width - 224,
             UseMnemonic = false, Text = "0%  •  Estimated",
             TextAlign = ContentAlignment.MiddleRight,
             Font = MakeFont(9f, FontStyle.Bold), ForeColor = _pal.RedPrimary
         };
-        _activityLabel = new Label
+        _activityLabel = new AntiAliasLabel
         {
-            Left = 14, Top = 10, Width = 600, Height = 22, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = 14, Top = 10, Width = 600, Height = 24, UseMnemonic = false,
             Text = "Preparing system validation...",
             Font = MakeFont(10f, FontStyle.Bold), ForeColor = _pal.TextPrimary
         };
-        progCard.Layout += delegate
+        _overallBar = new BufferedPanel
         {
-            _overallPctLabel.Left = Math.Max(220, progCard.ClientSize.Width - _overallPctLabel.Width - 14);
-            _activityLabel.Width = Math.Max(200, _overallPctLabel.Left - 22);
-        };
-        _overallBar = new Panel
-        {
-            Left = 14, Top = 38, Width = progCard.Width - 28, Height = 12,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = 14, Top = 38, Width = _progCard.Width - 28, Height = 12,
             BackColor = _pal.Elevated
         };
         _overallBar.Paint += PaintOverallProgressBar;
-        _metricsLabel = new Label
+        _metricsLabel = new AntiAliasLabel
         {
-            Left = 14, Top = 58, Width = 840, Height = 20, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = 14, Top = 58, Width = 840, Height = 22, UseMnemonic = false,
             Text = "Stage telemetry initializing...",
             Font = MakeFont(8.8f, FontStyle.Regular), ForeColor = _pal.TextMuted
         };
-        progCard.Controls.AddRange(new Control[] { _activityLabel, _overallPctLabel, _overallBar, _metricsLabel });
-        rootLayout.Controls.Add(progCard, 0, 2);
+        _progCard.Layout += delegate { LayoutProgCard(); };
+        _progCard.Controls.AddRange(new Control[] { _activityLabel, _overallPctLabel, _overallBar, _metricsLabel });
+        _rootLayout.Controls.Add(_progCard, 0, 2);
 
         // 3: Two-Pane Body (Left: 8-stage stepper, Right: checklist / summary)
-        var bodySplit = new TableLayoutPanel
+        _bodySplit = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
             Margin = new Padding(0, 8, 0, 8), BackColor = _pal.Canvas
         };
-        bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
-        bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 254));
+        _bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var stageCard = MakeCardPanel(0);
-        stageCard.Margin = new Padding(0, 0, 10, 0);
-        var stageTitle = new Label
+        _stageCard = MakeCardPanel(0);
+        _stageCard.Margin = new Padding(0, 0, 10, 0);
+        _stageTitle = new AntiAliasLabel
         {
             Dock = DockStyle.Top, Height = 28, Text = "Setup Stages",
-            Padding = new Padding(12, 8, 12, 0),
+            Padding = new Padding(12, 6, 12, 0),
             Font = MakeFont(9.5f, FontStyle.Bold), ForeColor = _pal.TextPrimary
         };
         _stageListPanel = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, AutoScroll = true, Padding = new Padding(8, 6, 8, 8),
+            WrapContents = false, AutoScroll = true, Padding = new Padding(8, 4, 8, 4),
             BackColor = _pal.Card
         };
-        stageCard.Controls.Add(_stageListPanel);
-        stageCard.Controls.Add(stageTitle);
-        bodySplit.Controls.Add(stageCard, 0, 0);
+        _stageCard.Controls.Add(_stageListPanel);
+        _stageCard.Controls.Add(_stageTitle);
+        _bodySplit.Controls.Add(_stageCard, 0, 0);
 
         _rightContainer = new Panel { Dock = DockStyle.Fill, BackColor = _pal.Canvas };
         _compListPanel = new FlowLayoutPanel
@@ -425,25 +571,20 @@ internal sealed class SetupWizardForm : Form
             WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 4, 0),
             BackColor = _pal.Canvas
         };
-        _compListPanel.Resize += delegate
-        {
-            int w = Math.Max(320, _compListPanel.ClientSize.Width - 22);
-            foreach (var r in _rows)
-                if (r.Card != null) r.Card.Width = w;
-        };
+        _compListPanel.Resize += delegate { LayoutComponentCards(); };
 
         _summaryPanel = MakeCardPanel(0);
         _summaryPanel.Visible = false;
-        _summaryBodyLabel = new Label
+        _summaryBodyLabel = new AntiAliasLabel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(18),
+            Dock = DockStyle.Fill, Padding = new Padding(18), UseMnemonic = false,
             Font = MakeFont(10f, FontStyle.Regular), ForeColor = _pal.TextPrimary
         };
         _summaryPanel.Controls.Add(_summaryBodyLabel);
         _rightContainer.Controls.Add(_compListPanel);
         _rightContainer.Controls.Add(_summaryPanel);
-        bodySplit.Controls.Add(_rightContainer, 1, 0);
-        rootLayout.Controls.Add(bodySplit, 0, 3);
+        _bodySplit.Controls.Add(_rightContainer, 1, 0);
+        _rootLayout.Controls.Add(_bodySplit, 0, 3);
 
         // 4: Collapsible Logs Drawer
         _logsDrawer = MakeCardPanel(0);
@@ -453,15 +594,15 @@ internal sealed class SetupWizardForm : Form
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
             ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
             BackColor = _pal.LogBg, ForeColor = _pal.TextPrimary,
-            Font = new Font("Consolas", 8.5f)
+            Font = MakeMonoFont(8.5f)
         };
         _logsDrawer.Controls.Add(_logTextBox);
-        rootLayout.Controls.Add(_logsDrawer, 0, 4);
+        _rootLayout.Controls.Add(_logsDrawer, 0, 4);
 
         // 5: Footer Buttons
-        var footer = new Panel { Dock = DockStyle.Fill, BackColor = _pal.Canvas, Padding = new Padding(0, 8, 0, 0) };
+        _footerPanel = new Panel { Dock = DockStyle.Fill, BackColor = _pal.Canvas, Padding = new Padding(0, 8, 0, 0) };
         _logsToggleBtn = MakeButton("Show Logs", 0, 8, 108, false);
-        _logsToggleBtn.Click += delegate { ToggleLogsDrawer(rootLayout); };
+        _logsToggleBtn.Click += delegate { ToggleLogsDrawer(_rootLayout); };
         _copyLogsBtn = MakeButton("Copy Diagnostics", 116, 8, 134, false);
         _copyLogsBtn.Click += CopyLogs;
         _openLogBtn = MakeButton("Open Log", 258, 8, 96, false);
@@ -469,35 +610,201 @@ internal sealed class SetupWizardForm : Form
 
         _launchBtn = MakeButton("Launch Application", 710, 8, 166, true);
         _launchBtn.Enabled = false;
-        _launchBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _launchBtn.Click += delegate { DialogResult = DialogResult.OK; };
 
         _cancelBtn = MakeButton("Cancel Setup", 594, 8, 108, false);
-        _cancelBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _cancelBtn.Click += OnCancelClicked;
 
         _retryBtn = MakeButton("Retry Failed", 478, 8, 108, false);
-        _retryBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _retryBtn.Enabled = false;
         _retryBtn.Click += delegate { BeginInstall(true); };
 
-        footer.Resize += delegate
+        _footerPanel.Layout += delegate { LayoutFooter(); };
+        _footerPanel.Controls.AddRange(new Control[] { _logsToggleBtn, _copyLogsBtn, _openLogBtn, _retryBtn, _cancelBtn, _launchBtn });
+        _rootLayout.Controls.Add(_footerPanel, 0, 5);
+        Controls.Add(_rootLayout);
+    }
+
+    private void ApplyDpi(uint dpi, bool resizeClient, Rectangle workingArea)
+    {
+        _deviceScale = dpi > 0 ? dpi / 96f : 1f;
+        SuspendLayout();
+        var oldFonts = new List<Font>(_activeFonts);
+        _activeFonts.Clear();
+        try
         {
-            _launchBtn.Left = footer.Width - _launchBtn.Width;
-            _cancelBtn.Left = _launchBtn.Left - _cancelBtn.Width - 8;
-            _retryBtn.Left = _cancelBtn.Left - _retryBtn.Width - 8;
-        };
-        footer.Controls.AddRange(new Control[] { _logsToggleBtn, _copyLogsBtn, _openLogBtn, _retryBtn, _cancelBtn, _launchBtn });
-        rootLayout.Controls.Add(footer, 0, 5);
-        Controls.Add(rootLayout);
+            int minW = Math.Min(S(800), Math.Max(320, workingArea.Width));
+            int minH = Math.Min(S(620), Math.Max(320, workingArea.Height));
+            MinimumSize = new Size(minW, minH);
+            if (resizeClient)
+            {
+                int targetW = Math.Min(S(920), Math.Max(minW, workingArea.Width - S(16)));
+                int targetH = Math.Min(S(690), Math.Max(minH, workingArea.Height - S(40)));
+                ClientSize = new Size(targetW, targetH);
+            }
+
+            Font = MakeFont(9.5f, FontStyle.Regular);
+            _rootLayout.Padding = new Padding(S(20), S(16), S(20), S(16));
+            _rootLayout.RowStyles[0].Height = S(58);
+            _rootLayout.RowStyles[1].Height = S(94);
+            _rootLayout.RowStyles[2].Height = S(96);
+            _rootLayout.RowStyles[4].Height = _logsExpanded ? S(150) : 0;
+            _rootLayout.RowStyles[5].Height = S(48);
+
+            _titleLbl.Font = MakeFont(14f, FontStyle.Bold);
+            _stepSubtitleLabel.Font = MakeFont(9.5f, FontStyle.Regular);
+            _archPill.Font = MakeFont(8.5f, FontStyle.Bold);
+            LayoutHeader();
+
+            _sysCard.Margin = new Padding(0, S(6), 0, S(8));
+            _sysInfoLabel.Font = MakeFont(9.5f, FontStyle.Bold);
+            _spaceInfoLabel.Font = MakeFont(8.8f, FontStyle.Regular);
+            _cloudOnlyText.Font = MakeFont(9f, FontStyle.Regular);
+            LayoutSysCard();
+
+            _progCard.Margin = new Padding(0, S(6), 0, S(8));
+            _overallPctLabel.Font = MakeFont(9f, FontStyle.Bold);
+            _activityLabel.Font = MakeFont(10f, FontStyle.Bold);
+            _metricsLabel.Font = MakeFont(8.8f, FontStyle.Regular);
+            LayoutProgCard();
+
+            _bodySplit.Margin = new Padding(0, S(8), 0, S(8));
+            _bodySplit.ColumnStyles[0].Width = S(254);
+            _stageCard.Margin = new Padding(0, 0, S(10), 0);
+            _stageTitle.Height = S(28);
+            _stageTitle.Padding = new Padding(S(12), S(6), S(12), 0);
+            _stageTitle.Font = MakeFont(9.5f, FontStyle.Bold);
+            _stageListPanel.Padding = new Padding(S(8), S(4), S(8), S(4));
+
+            foreach (StageRow st in _stages)
+            {
+                st.Container.Size = new Size(S(224), S(36));
+                st.Container.Margin = new Padding(0, 0, 0, S(2));
+                st.StepBadge.SetBounds(S(4), S(7), S(22), S(22));
+                st.StepBadge.Font = MakeFont(8.5f, FontStyle.Bold);
+                st.NameLabel.SetBounds(S(32), S(1), S(188), S(18));
+                st.NameLabel.Font = MakeFont(8.8f, FontStyle.Bold);
+                st.StateLabel.SetBounds(S(32), S(19), S(188), S(16));
+                st.StateLabel.Font = MakeFont(7.8f, FontStyle.Regular);
+            }
+
+            _compListPanel.Padding = new Padding(0, 0, S(4), 0);
+            foreach (ComponentRow row in _rows)
+            {
+                row.TitleLabel.Font = MakeFont(9f, FontStyle.Bold);
+                row.StateLabel.Font = MakeFont(8.5f, FontStyle.Bold);
+                row.DetailLabel.Font = MakeFont(8.2f, FontStyle.Regular);
+                row.Card.Margin = new Padding(0, 0, 0, S(6));
+            }
+            LayoutComponentCards();
+
+            _summaryBodyLabel.Padding = new Padding(S(18));
+            _summaryBodyLabel.Font = MakeFont(10f, FontStyle.Regular);
+            _logTextBox.Font = MakeMonoFont(8.5f);
+
+            _footerPanel.Padding = new Padding(0, S(8), 0, 0);
+            _logsToggleBtn.Font = MakeFont(9.2f, FontStyle.Regular);
+            _copyLogsBtn.Font = MakeFont(9.2f, FontStyle.Regular);
+            _openLogBtn.Font = MakeFont(9.2f, FontStyle.Regular);
+            _retryBtn.Font = MakeFont(9.2f, FontStyle.Regular);
+            _cancelBtn.Font = MakeFont(9.2f, FontStyle.Regular);
+            _launchBtn.Font = MakeFont(9.2f, FontStyle.Bold);
+            LayoutFooter();
+        }
+        finally
+        {
+            ResumeLayout(true);
+            foreach (Font oldFont in oldFonts)
+                oldFont.Dispose();
+        }
+        Invalidate(true);
+    }
+
+    private void LayoutHeader()
+    {
+        if (_headerPanel == null) return;
+        int textLeft = 0;
+        if (_logoPic != null)
+        {
+            _logoPic.SetBounds(0, S(4), S(136), S(44));
+            textLeft = S(148);
+        }
+        _archPill.SetBounds(_headerPanel.ClientSize.Width - S(128), S(12), S(128), S(26));
+        int textW = Math.Max(S(200), _archPill.Left - textLeft - S(12));
+        _titleLbl.SetBounds(textLeft, S(2), textW, S(30));
+        _stepSubtitleLabel.SetBounds(textLeft, S(32), textW, S(22));
+    }
+
+    private void LayoutSysCard()
+    {
+        if (_sysCard == null) return;
+        int w = Math.Max(S(200), _sysCard.ClientSize.Width - S(28));
+        _sysInfoLabel.SetBounds(S(14), S(10), w, S(22));
+        _spaceInfoLabel.SetBounds(S(14), S(32), w, S(21));
+        _cloudOnlyCheck.SetBounds(S(14), S(57), S(20), S(20));
+        _cloudOnlyText.SetBounds(S(38), S(56), Math.Max(S(200), _sysCard.ClientSize.Width - S(52)), S(22));
+    }
+
+    private void LayoutProgCard()
+    {
+        if (_progCard == null) return;
+        int cw = _progCard.ClientSize.Width;
+        int pctW = S(210);
+        int pctLeft = Math.Max(S(220), cw - pctW - S(14));
+        _overallPctLabel.SetBounds(pctLeft, S(10), pctW, S(24));
+        _activityLabel.SetBounds(S(14), S(10), Math.Max(S(200), pctLeft - S(22)), S(24));
+        _overallBar.SetBounds(S(14), S(38), Math.Max(S(120), cw - S(28)), S(12));
+        _metricsLabel.SetBounds(S(14), S(58), Math.Max(S(200), cw - S(28)), S(22));
+    }
+
+    private void LayoutComponentCard(ComponentRow row, int cardWidth)
+    {
+        row.Card.Size = new Size(cardWidth, S(58));
+        row.TitleLabel.SetBounds(S(12), S(7), Math.Max(S(120), cardWidth - S(236)), S(21));
+        row.StateLabel.SetBounds(cardWidth - S(224), S(7), S(212), S(21));
+        row.BarPanel.SetBounds(S(12), S(35), S(220), S(8));
+        row.DetailLabel.SetBounds(S(244), S(31), Math.Max(S(100), cardWidth - S(256)), S(20));
+    }
+
+    private void LayoutComponentCards()
+    {
+        if (_compListPanel == null) return;
+        int w = Math.Max(S(320), _compListPanel.ClientSize.Width - S(22));
+        _compListPanel.SuspendLayout();
+        foreach (ComponentRow r in _rows)
+        {
+            if (r.Card != null)
+                LayoutComponentCard(r, w);
+        }
+        _compListPanel.ResumeLayout(true);
+    }
+
+    private void LayoutFooter()
+    {
+        if (_footerPanel == null) return;
+        int top = S(8);
+        int h = S(34);
+        int gap = S(8);
+        _logsToggleBtn.SetBounds(0, top, S(108), h);
+        _copyLogsBtn.SetBounds(S(116), top, S(134), h);
+        _openLogBtn.SetBounds(S(258), top, S(96), h);
+
+        int launchW = S(166);
+        int btnW = S(108);
+        int launchLeft = _footerPanel.ClientSize.Width - launchW;
+        int cancelLeft = launchLeft - btnW - gap;
+        int retryLeft = cancelLeft - btnW - gap;
+        _launchBtn.SetBounds(launchLeft, top, launchW, h);
+        _cancelBtn.SetBounds(cancelLeft, top, btnW, h);
+        _retryBtn.SetBounds(retryLeft, top, btnW, h);
     }
 
     private Panel MakeCardPanel(int bottomMargin)
     {
-        var panel = new Panel
+        var panel = new BufferedPanel
         {
             Dock = DockStyle.Fill, BackColor = _pal.Card,
-            Margin = new Padding(0, 6, 0, bottomMargin)
+            Margin = new Padding(0, S(6), 0, S(bottomMargin))
         };
         panel.Paint += DrawRoundedBorder;
         return panel;
@@ -505,9 +812,9 @@ internal sealed class SetupWizardForm : Form
 
     private Button MakeButton(string text, int left, int top, int width, bool primary)
     {
-        var btn = new Button
+        var btn = new AntiAliasButton
         {
-            Left = left, Top = top, Width = width, Height = 34, Text = text,
+            Left = S(left), Top = S(top), Width = S(width), Height = S(34), Text = text,
             FlatStyle = FlatStyle.Flat, BackColor = primary ? _pal.RedPrimary : _pal.Elevated,
             ForeColor = primary ? Color.White : _pal.TextPrimary,
             Font = MakeFont(9.2f, primary ? FontStyle.Bold : FontStyle.Regular),
@@ -534,8 +841,9 @@ internal sealed class SetupWizardForm : Form
     private void DrawRoundedBorder(object sender, PaintEventArgs e)
     {
         var c = (Control)sender;
+        if (c.Width < 4 || c.Height < 4) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var path = RoundedRect(new Rectangle(0, 0, c.Width - 1, c.Height - 1), 10))
+        using (var path = RoundedRect(new Rectangle(0, 0, c.Width - 1, c.Height - 1), Math.Max(2, S(10))))
         using (var pen = new Pen(_pal.Border, 1))
             e.Graphics.DrawPath(pen, path);
     }
@@ -543,22 +851,24 @@ internal sealed class SetupWizardForm : Form
     private void PaintOverallProgressBar(object sender, PaintEventArgs e)
     {
         var bar = (Control)sender;
+        if (bar.Width < 4 || bar.Height < 4) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        int radius = Math.Max(2, S(6));
         using (var bg = new SolidBrush(_pal.Elevated))
-        using (var bgPath = RoundedRect(new Rectangle(0, 0, bar.Width, bar.Height), 6))
+        using (var bgPath = RoundedRect(new Rectangle(0, 0, bar.Width, bar.Height), radius))
             e.Graphics.FillPath(bg, bgPath);
         int fillW = (int)Math.Round(bar.Width * Math.Max(0, Math.Min(100, _overallPercent)) / 100.0);
         if (fillW > 2)
         {
             using (var fg = new SolidBrush(_completedOk ? _pal.GreenOk : _pal.RedPrimary))
-            using (var fgPath = RoundedRect(new Rectangle(0, 0, fillW, bar.Height), 6))
+            using (var fgPath = RoundedRect(new Rectangle(0, 0, fillW, bar.Height), radius))
                 e.Graphics.FillPath(fg, fgPath);
         }
     }
 
     private static GraphicsPath RoundedRect(Rectangle bounds, int radius)
     {
-        int d = radius * 2;
+        int d = Math.Max(1, Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height)));
         var path = new GraphicsPath();
         path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
         path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
@@ -572,7 +882,7 @@ internal sealed class SetupWizardForm : Form
     {
         _logsExpanded = !_logsExpanded;
         _logsDrawer.Visible = _logsExpanded;
-        rootLayout.RowStyles[4].Height = _logsExpanded ? 150 : 0;
+        rootLayout.RowStyles[4].Height = _logsExpanded ? S(150) : 0;
         _logsToggleBtn.Text = _logsExpanded ? "Hide Logs" : "Show Logs";
     }
 
@@ -647,21 +957,21 @@ internal sealed class SetupWizardForm : Form
 
     private void AddStageItem(string id, int index, string name)
     {
-        var panel = new Panel { Width = 224, Height = 36, BackColor = _pal.Card, Margin = new Padding(0, 0, 0, 4) };
-        var badge = new Label
+        var panel = new BufferedPanel { Width = S(224), Height = S(36), BackColor = _pal.Card, Margin = new Padding(0, 0, 0, S(2)) };
+        var badge = new AntiAliasLabel
         {
-            Left = 4, Top = 7, Width = 22, Height = 22, Text = index.ToString(),
+            Left = S(4), Top = S(7), Width = S(22), Height = S(22), Text = index.ToString(),
             TextAlign = ContentAlignment.MiddleCenter, BackColor = _pal.Elevated, ForeColor = _pal.TextMuted,
             Font = MakeFont(8.5f, FontStyle.Bold)
         };
-        var nameLbl = new Label
+        var nameLbl = new AntiAliasLabel
         {
-            Left = 32, Top = 2, Width = 188, Height = 17, Text = name, UseMnemonic = false,
+            Left = S(32), Top = S(1), Width = S(188), Height = S(18), Text = name, UseMnemonic = false,
             Font = MakeFont(8.8f, FontStyle.Bold), ForeColor = _pal.TextPrimary
         };
-        var stateLbl = new Label
+        var stateLbl = new AntiAliasLabel
         {
-            Left = 32, Top = 19, Width = 188, Height = 14, Text = "Pending", UseMnemonic = false,
+            Left = S(32), Top = S(19), Width = S(188), Height = S(16), Text = "Pending", UseMnemonic = false,
             Font = MakeFont(7.8f, FontStyle.Regular), ForeColor = _pal.TextMuted
         };
         panel.Controls.AddRange(new Control[] { badge, nameLbl, stateLbl });
@@ -673,26 +983,24 @@ internal sealed class SetupWizardForm : Form
 
     private void AddComponentCard(string id, string name, string stageId, bool mandatory, long? dlBytes, long estBytes)
     {
-        int cardWidth = Math.Max(460, _compListPanel.ClientSize.Width - 24);
-        var card = new Panel { Width = cardWidth, Height = 56, BackColor = _pal.Card, Margin = new Padding(0, 0, 0, 6) };
+        int cardWidth = Math.Max(S(320), _compListPanel.ClientSize.Width - S(22));
+        var card = new BufferedPanel { Width = cardWidth, Height = S(58), BackColor = _pal.Card, Margin = new Padding(0, 0, 0, S(6)) };
         card.Paint += DrawRoundedBorder;
-        var title = new Label
+        var title = new AntiAliasLabel
         {
-            Left = 12, Top = 7, Width = cardWidth - 236, Height = 19, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = S(12), Top = S(7), Width = Math.Max(S(120), cardWidth - S(236)), Height = S(21), UseMnemonic = false,
             Text = name + (mandatory ? "  •  Required" : "  •  Optional"),
             Font = MakeFont(9f, FontStyle.Bold), ForeColor = _pal.TextPrimary
         };
-        var state = new Label
+        var state = new AntiAliasLabel
         {
-            Left = cardWidth - 224, Top = 7, Width = 212, Height = 19, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Left = cardWidth - S(224), Top = S(7), Width = S(212), Height = S(21), UseMnemonic = false,
             Text = "Pending", TextAlign = ContentAlignment.MiddleRight,
             Font = MakeFont(8.5f, FontStyle.Bold), ForeColor = _pal.TextMuted
         };
-        var bar = new Panel
+        var bar = new BufferedPanel
         {
-            Left = 12, Top = 33, Width = 220, Height = 8,
+            Left = S(12), Top = S(35), Width = S(220), Height = S(8),
             BackColor = _pal.Elevated
         };
         var row = new ComponentRow
@@ -703,9 +1011,11 @@ internal sealed class SetupWizardForm : Form
         };
         bar.Paint += delegate(object s, PaintEventArgs pe)
         {
+            if (bar.Width < 4 || bar.Height < 4) return;
             pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            int radius = Math.Max(2, S(4));
             using (var bg = new SolidBrush(_pal.Elevated))
-            using (var bgP = RoundedRect(new Rectangle(0, 0, bar.Width, bar.Height), 4))
+            using (var bgP = RoundedRect(new Rectangle(0, 0, bar.Width, bar.Height), radius))
                 pe.Graphics.FillPath(bg, bgP);
             int pct = row.Indeterminate ? 40 : Math.Max(0, Math.Min(100, row.Percent));
             int w = (int)Math.Round(bar.Width * pct / 100.0);
@@ -713,14 +1023,13 @@ internal sealed class SetupWizardForm : Form
             {
                 Color c = row.State == "Failed" ? _pal.RoseError : (row.State == "Ready" || row.State == "Reused Existing Installation") ? _pal.GreenOk : _pal.RedPrimary;
                 using (var fg = new SolidBrush(c))
-                using (var fgP = RoundedRect(new Rectangle(0, 0, w, bar.Height), 4))
+                using (var fgP = RoundedRect(new Rectangle(0, 0, w, bar.Height), radius))
                     pe.Graphics.FillPath(fg, fgP);
             }
         };
-        var detail = new Label
+        var detail = new AntiAliasLabel
         {
-            Left = 244, Top = 30, Width = cardWidth - 256, Height = 18, UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Left = S(244), Top = S(31), Width = Math.Max(S(100), cardWidth - S(256)), Height = S(20), UseMnemonic = false,
             Text = dlBytes.HasValue && dlBytes.Value > 0 ? FormatBytes(dlBytes.Value) : "Auto-detect",
             TextAlign = ContentAlignment.MiddleRight, Font = MakeFont(8.2f, FontStyle.Regular), ForeColor = _pal.TextMuted
         };

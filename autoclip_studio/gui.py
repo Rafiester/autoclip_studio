@@ -75,6 +75,7 @@ from .ui.style import (
     install_global_wheel_protection, protect_from_wheel, theme_manager,
 )
 from .ui.theme import SPACING
+from .ui.vector_text import VectorLabel
 from .ui.youtube_preview import YouTubePreview
 from .worker import FunctionThread, PipelineWorker
 from .youtube_metadata import YouTubeMetadata
@@ -373,12 +374,19 @@ class MainWindow(QMainWindow):
         scroll.setWidget(content)
         return scroll
 
+    @staticmethod
+    def _project_wrapping_label(text: str, *, object_name: str = "") -> QLabel:
+        label = VectorLabel(text, objectName=object_name, wordWrap=True)
+        label.setMinimumWidth(0)
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        return label
+
     def _project_page(self) -> QWidget:
         outer = QWidget()
         page = QVBoxLayout(outer)
         page.setContentsMargins(SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["lg"])
         page.setSpacing(0)
-        page.addWidget(self._wrapping_label("Project", object_name="pageTitle"))
+        page.addWidget(self._project_wrapping_label("Project", object_name="pageTitle"))
         page.addSpacing(SPACING["ms"])
         scroll = QScrollArea()
         self.project_scroll = scroll
@@ -393,7 +401,7 @@ class MainWindow(QMainWindow):
         form = QVBoxLayout(content)
         form.setContentsMargins(0, 0, 0, SPACING["xl"])
         form.setSpacing(SPACING["md"])
-        source_group = SectionCard("Source video")
+        source_group = SectionCard("Source video", vector_text=True)
         source_layout = source_group.body_layout()
         source_layout.setSpacing(SPACING["md"])
 
@@ -405,10 +413,10 @@ class MainWindow(QMainWindow):
         meta_block = QVBoxLayout()
         meta_block.setContentsMargins(0, 0, 0, 0)
         meta_block.setSpacing(3)
-        self.source_meta_title = self._wrapping_label("No video selected", object_name="cardTitle")
-        self.source_meta_channel = self._wrapping_label("", object_name="muted")
+        self.source_meta_title = self._project_wrapping_label("No video selected", object_name="cardTitle")
+        self.source_meta_channel = self._project_wrapping_label("", object_name="muted")
         self.source_meta_channel.hide()
-        self.source_meta_stats = self._wrapping_label(
+        self.source_meta_stats = self._project_wrapping_label(
             "Video title, duration, and resolution will appear here.", object_name="helperText",
         )
         meta_block.addWidget(self.source_meta_title)
@@ -552,14 +560,13 @@ class MainWindow(QMainWindow):
         self.srt_offset.valueChanged.connect(self._validate_srt_inputs)
         srt_row.addWidget(self.srt_input, 1)
         srt_row.addWidget(srt_browse)
-        offset_label = QLabel("Offset")
+        offset_label = VectorLabel("Offset")
         offset_label.setBuddy(self.srt_offset)
         self.srt_offset.setAccessibleName("Subtitle offset")
         srt_row.addWidget(offset_label)
         srt_row.addWidget(self.srt_offset)
         srt_layout.addLayout(srt_row)
-        self.srt_status = QLabel("Select an .srt file to validate cues and language.", objectName="muted")
-        self.srt_status.setWordWrap(True)
+        self.srt_status = VectorLabel("Select an .srt file to validate cues and language.", objectName="muted", wordWrap=True)
         srt_layout.addWidget(self.srt_status)
         self._srt_result: SrtValidationResult | None = None
         self._srt_error: str = ""
@@ -568,7 +575,7 @@ class MainWindow(QMainWindow):
         self.set_source_tab(0)
         form.addWidget(source_group)
         proj_defaults = self.settings.project_defaults()
-        settings_group = SectionCard("Clip settings")
+        settings_group = SectionCard("Clip settings", vector_text=True)
         settings_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         settings_layout = settings_group.body_layout()
         self.clip_count = configure_input(self._spin(1, 10, int(proj_defaults.get("clip_count", 3))))
@@ -609,7 +616,7 @@ class MainWindow(QMainWindow):
             presets[count] = button
             counts.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         counts.addSpacing(SPACING["xs"])
-        custom_label = QLabel("Custom", objectName="muted")
+        custom_label = VectorLabel("Custom", objectName="muted")
         custom_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         custom_label.setBuddy(self.clip_count)
         counts.addWidget(custom_label, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -626,7 +633,7 @@ class MainWindow(QMainWindow):
         sync_count(self.clip_count.value())
         count_fields = QVBoxLayout()
         count_fields.setSpacing(SPACING["xs"])
-        count_fields.addWidget(QLabel("Number of clips"))
+        count_fields.addWidget(VectorLabel("Number of clips"))
         count_fields.addLayout(counts)
         settings_layout.addLayout(count_fields)
         duration_row = QHBoxLayout()
@@ -636,7 +643,7 @@ class MainWindow(QMainWindow):
         ):
             field = QVBoxLayout()
             field.setSpacing(SPACING["xs"])
-            heading = QLabel(label)
+            heading = VectorLabel(label)
             heading.setBuddy(widget)
             field.addWidget(heading)
             widget.setAccessibleName(label)
@@ -645,7 +652,7 @@ class MainWindow(QMainWindow):
         settings_layout.addLayout(duration_row)
         format_fields = QVBoxLayout()
         format_fields.setSpacing(SPACING["sm"])
-        format_fields.addWidget(QLabel("Output format"))
+        format_fields.addWidget(VectorLabel("Output format"))
         choices = [(value, title.split(" (", 1)[0],
                     f"{value.replace('x', ' × ')} px · {ratio}\n{description}", ratio)
                    for value, ratio, title, description, _recommended in self._OUTPUT_FORMATS]
@@ -653,18 +660,18 @@ class MainWindow(QMainWindow):
         format_fields.addWidget(self.project_formats)
         settings_layout.addLayout(format_fields)
         settings_layout.addStretch(1)
-        self.project_output_panel = SectionCard("Output preview")
+        self.project_output_panel = SectionCard("Output preview", vector_text=True)
         self.project_output_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         preview_layout = self.project_output_panel.body_layout()
         preview_layout.setSpacing(SPACING["sm"])
-        self.project_output_spec = QLabel(objectName="muted")
+        self.project_output_spec = VectorLabel(objectName="muted")
         preview_layout.addWidget(self.project_output_spec)
         self.project_composition = OutputComposition()
         preview_layout.addWidget(self.project_composition, 1)
-        self.project_output_note = self._wrapping_label("Composition guide", object_name="helperText")
+        self.project_output_note = self._project_wrapping_label("Composition guide", object_name="helperText")
         self.project_output_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview_layout.addWidget(self.project_output_note)
-        automation = SectionCard("Framing and captions")
+        automation = SectionCard("Framing and captions", vector_text=True)
         creative_panes = []
         for name in ("projectFramingFields", "projectCaptionFields"):
             pane = QWidget(objectName=name)
@@ -733,13 +740,20 @@ class MainWindow(QMainWindow):
         self.template_combo.addItems(TEMPLATES.keys())
         self.template_combo.setCurrentText(self.default_template())
         self.template_combo.currentTextChanged.connect(self._on_project_template_changed)
-        self._project_framing_form.addRow("Smart reframing", self.reframe_combo)
-        self._project_framing_form.addRow("Reframing style", self.reframe_style_combo)
-        self._project_caption_form.addRow("Caption template", self.template_combo)
-        self._project_caption_form.addRow("Caption animation", self._caption_anim_box)
+        reframe_lbl = VectorLabel("Smart reframing")
+        reframe_lbl.setBuddy(self.reframe_combo)
+        reframe_style_lbl = VectorLabel("Reframing style")
+        reframe_style_lbl.setBuddy(self.reframe_style_combo)
+        template_lbl = VectorLabel("Caption template")
+        template_lbl.setBuddy(self.template_combo)
+        anim_lbl = VectorLabel("Caption animation")
+        self._project_framing_form.addRow(reframe_lbl, self.reframe_combo)
+        self._project_framing_form.addRow(reframe_style_lbl, self.reframe_style_combo)
+        self._project_caption_form.addRow(template_lbl, self.template_combo)
+        self._project_caption_form.addRow(anim_lbl, self._caption_anim_box)
 
         automation.body_layout().addWidget(QFrame(objectName="divider"))
-        self.caption_status_note = self._wrapping_label("", object_name="helperText")
+        self.caption_status_note = self._project_wrapping_label("", object_name="helperText")
         automation.body_layout().addWidget(self.caption_status_note)
         self._sync_caption_controls_state(self.captions.isChecked())
 
@@ -748,7 +762,7 @@ class MainWindow(QMainWindow):
         )
         form.addWidget(self.project_settings_pair)
         form.addWidget(automation)
-        hl_group = SectionCard("Highlight Detection")
+        hl_group = SectionCard("Highlight Detection", vector_text=True)
         self._highlight_form = configure_form_layout(QFormLayout(), vertical_spacing=SPACING["sm"])
         self.highlight_mode_combo = configure_input(QComboBox(hl_group))
         self.highlight_mode_combo.hide()
@@ -770,7 +784,7 @@ class MainWindow(QMainWindow):
         self.project_modes = ProjectChoices(self.highlight_mode_combo, modes, lucide_icon)
         hl_group.body_layout().addWidget(self.project_modes)
         hl_group.body_layout().addLayout(self._highlight_form)
-        self.highlight_mode_note = self._wrapping_label("", object_name="muted")
+        self.highlight_mode_note = self._project_wrapping_label("", object_name="muted")
         self.highlight_recovery = QWidget(objectName="projectReplayActions")
         self.highlight_recovery.setStyleSheet("QWidget#projectReplayActions { background: transparent; }")
         recovery_actions = QHBoxLayout(self.highlight_recovery)
@@ -790,7 +804,7 @@ class MainWindow(QMainWindow):
         weights = QHBoxLayout(self.hybrid_weight_row)
         weights.setContentsMargins(0, 0, 0, 0)
         weights.setSpacing(SPACING["sm"])
-        self.hybrid_replay_weight = QLabel(f"{100 - saved_ai_weight}% replay", objectName="helperText")
+        self.hybrid_replay_weight = VectorLabel(f"{100 - saved_ai_weight}% replay", objectName="helperText")
         weights.addWidget(self.hybrid_weight_spin)
         weights.addWidget(self.hybrid_replay_weight)
         weights.addStretch()
@@ -799,7 +813,7 @@ class MainWindow(QMainWindow):
         self.hybrid_weight_spin.valueChanged.connect(self._on_hybrid_weight_changed)
         self._highlight_form.addRow(self.highlight_mode_note)
         self._highlight_form.addRow(self.highlight_recovery)
-        weighting_label = QLabel("Hybrid weighting")
+        weighting_label = VectorLabel("Hybrid weighting")
         weighting_label.setBuddy(self.hybrid_weight_spin)
         self._highlight_form.addRow(weighting_label, self.hybrid_weight_row)
         self._on_highlight_mode_changed()
@@ -810,8 +824,8 @@ class MainWindow(QMainWindow):
         self.project_config_shortcut.setAccessibleName("Project settings shortcut")
         self.project_config_shortcut.clicked.connect(self._open_project_settings)
 
-        self.project_job_summary = self._wrapping_label("", object_name="cardTitle")
-        self.project_readiness = self._wrapping_label("", object_name="muted")
+        self.project_job_summary = self._project_wrapping_label("", object_name="cardTitle")
+        self.project_readiness = self._project_wrapping_label("", object_name="muted")
         self.generate_button = QPushButton("Generate Shorts", objectName="primary")
         self.generate_button.clicked.connect(self.generate)
         self.project_footer = ProjectActionBar(

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..captions import TEMPLATES, template_font
 from .icons import lucide_icon
 from .theme import RADIUS, SPACING, TYPOGRAPHY, theme_manager
+from .vector_text import VectorLabel, draw_vector_text
 
 
 class SourceHeroPreview(QWidget):
@@ -68,22 +69,24 @@ class SourceHeroPreview(QWidget):
             title_font.setPixelSize(14)
             title_font.setWeight(QFont.Weight.Medium)
             painter.setFont(title_font)
-            painter.setPen(QColor(t["text_secondary"]))
-            painter.drawText(
+            draw_vector_text(
+                painter,
                 QRectF(bounds.left() + 16, cy + 2, bounds.width() - 32, 22),
                 Qt.AlignmentFlag.AlignCenter,
                 "Video preview",
+                color=QColor(t["text_secondary"]),
             )
 
             sub_font = QFont(self.font())
             sub_font.setPixelSize(12)
             sub_font.setWeight(QFont.Weight.Normal)
             painter.setFont(sub_font)
-            painter.setPen(QColor(t["text_supporting"]))
-            painter.drawText(
+            draw_vector_text(
+                painter,
                 QRectF(bounds.left() + 16, cy + 24, bounds.width() - 32, 20),
                 Qt.AlignmentFlag.AlignCenter,
                 self.status_text or "Load a video to preview",
+                color=QColor(t["text_supporting"]),
             )
 
         painter.restore()
@@ -267,7 +270,7 @@ class ProjectChoices(QWidget):
 
     @staticmethod
     def _label(text: str, name: str, *, wrap: bool = True) -> QLabel:
-        label = QLabel(text, objectName=name, wordWrap=wrap)
+        label = VectorLabel(text, objectName=name, wordWrap=wrap)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         return label

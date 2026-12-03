@@ -22,7 +22,7 @@
 | Area | Windows | macOS |
 | --- | --- | --- |
 | Launch and identity | Windowless source launcher and Job Object, plus PyInstaller OneDir. AppUserModelID is AutoClip.Studio. | Apple Silicon app bundle hosts CPython from the project venv on the AppKit main thread. Bundle ID is com.autoclip.studio. Finder and Dock reopen activate the GUI. |
-| Display and typography | Qt uses its native display and font defaults. The Windows launcher splash honors per-monitor DPI. | Qt uses its native display and font defaults. |
+| Display and typography | Qt uses native display scaling with vector text for supported non-editable controls. The Windows launcher splash and setup wizard honor per-monitor DPI. | Qt uses its native display and font rendering. |
 | Playback | Qt Multimedia preview uses Windows-managed graphics by default. A per-app Windows Graphics preference targets the managed pythonw.exe for source launches or the packaged GUI executable for OneDir. | Qt Multimedia selects the native AVFoundation backend. |
 | Media acceleration | Supported paths include Purfview CUDA transcription and FFmpeg NVENC export, with CPU alternatives. | Supported paths include MLX Whisper on Metal and FFmpeg VideoToolbox export, with CPU alternatives. |
 
@@ -32,30 +32,29 @@
 
 ## Windows typography
 
-**OPEN — Owner visual acceptance pending.**
+**RESOLVED — Owner visual approval received.**
 
 - A shared registration path loads the original bundled Poppins Regular, Medium, SemiBold, and Bold on Windows and macOS. The QApplication font and shared QSS supply the existing semantic roles. Monospace and video caption fonts remain separate.
-- Both entry paths use standard QApplication initialization. Qt selects its native font backend, hinting, antialiasing, and display scaling. The Windows launcher splash retains its independent WinForms rendering.
-- Earlier typography experiments are historical. Visual acceptance requires owner review.
+- The [Windows renderer](autoclip_studio/ui/vector_text.py) shapes text with `QTextLayout` and paints antialiased glyph outlines through a proxy style and custom controls. Editable inputs and monospace widgets use native text rendering. macOS keeps the native Qt text path.
+- The [WinForms setup wizard](packaging/launcher/SetupWizard.cs) scales its layout and fonts on DPI changes. It uses antialiased labels and buttons and loads bundled Poppins privately with a Segoe UI fallback. The launcher splash retains its separate WinForms rendering.
 
 ## Other open items
 
+- The Windows setup wizard disposes the logo’s backing stream while the image is still in use. The runtime effect is unverified. [System.Drawing image documentation](https://learn.microsoft.com/en-us/dotnet/api/system.drawing.image.fromstream#system-drawing-image-fromstream(system-io-stream))
 - Live Facebook Page upload and scheduling still need an authorized account. The Phase 2 report also leaves native Windows publishing verification pending. [Facebook verification checklist](docs/guides/FACEBOOK_PUBLISHING.md#manual-live-end-to-end-verification-checklist)
 - Earlier Windows runs reported a YouTube preview debounce assertion against a legacy status widget and a close-during-dependency-scan failure reproduced before and after the optimization change. Current reproducibility is unverified. The deferred speech-probe shutdown crash was addressed separately. [Historical handoff](docs/archive/HANDOFF_HISTORY.md)
 - Public macOS distribution remains dependent on Developer ID signing and notarization. Local app bundle and DMG validation is recorded in the historical handoff.
 
 ## Verification status
 
-- **Native Poppins verification** — The existing Windows launcher opened the main window with isolated data. The native Qt check at 125% matched all four resolved faces to their bundled TTFs and confirmed default font hinting and style strategy. macOS runtime verification was unavailable.
+- **Approved Windows typography transfer** — The owner visually approved the transferred Windows rendering. This review covered source, Git diffs, dependency and packaging references, and launcher metadata. The executable’s exact build provenance and current runtime behavior were outside static verification.
 - **Windows desktop and media** — Earlier native checks covered source and OneDir launch, redundant-launch activation, shutdown, preview playback, CUDA and CPU transcription, and NVENC export. These results are scoped to their recorded revisions.
 - **macOS** — Prior Apple Silicon verification covered the native app and DMG, playback, MLX and VideoToolbox media paths, and the performance UI. These results are scoped to their recorded revisions.
-- **Documentation cleanup** — Verification covered the documentation diff, archival fidelity, and a static review of the two typography test files.
 
 ## Next development priorities
 
-1. Review the recovered Windows Project view with the owner and record visual acceptance when given.
-2. Complete authorized Facebook publishing verification and the pending native Windows publishing check.
-3. Revisit the recorded Windows preview and dependency-scan issues when new evidence or work on those paths warrants it.
+1. Complete authorized Facebook publishing verification and the pending native Windows publishing check.
+2. Revisit the recorded Windows preview and dependency-scan issues when new evidence or work on those paths warrants it.
 
 ## References
 

@@ -29,6 +29,7 @@ from ..diagnostics import log_error
 from ..process import CancelledError, ProcessManager
 from .components import EmptyState, ResponsivePanes
 from .style import FlowLayout, protect_from_wheel
+from .vector_text import draw_vector_text
 
 
 CATEGORIES = ("All", "Minimal", "Viral", "Animated", "Cinematic")
@@ -303,7 +304,13 @@ class _PositionPreview(QWidget):
         face_font.setPixelSize(10)
         face_font.setWeight(QFont.Weight.Medium)
         painter.setFont(face_font)
-        painter.drawText(face_rect.adjusted(2, -13, 0, 0), Qt.AlignmentFlag.AlignLeft, "Face Zone")
+        draw_vector_text(
+            painter,
+            QRectF(face_rect.left() + 2, face_rect.top() - 15, max(60.0, face_rect.width()), 14.0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            "Face Zone",
+            color=face_pen.color(),
+        )
 
         # Conservative Platform Safe-Area UI Guides (never exported)
         if self.show_safe_area:
@@ -327,11 +334,25 @@ class _PositionPreview(QWidget):
             painter.setPen(danger_pen)
             painter.drawRect(safe_box)
 
-            guide_font = QFont("Segoe UI", 7)
+            guide_font = QFont(self.font())
+            guide_font.setPixelSize(10)
+            guide_font.setWeight(QFont.Weight.Medium)
             painter.setFont(guide_font)
-            painter.setPen(QColor("#FFB4AE"))
-            painter.drawText(QRectF(6, 2, w - 12, top_h - 2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{safe.label} · Top UI")
-            painter.drawText(QRectF(6, bot_top + 3, w - 12, 16), Qt.AlignmentFlag.AlignLeft, "Platform UI Zone")
+            guide_color = QColor("#FFB4AE")
+            draw_vector_text(
+                painter,
+                QRectF(6, 2, w - 12, top_h - 2),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                f"{safe.label} · Top UI",
+                color=guide_color,
+            )
+            draw_vector_text(
+                painter,
+                QRectF(6, bot_top + 3, w - 12, 16),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                "Platform UI Zone",
+                color=guide_color,
+            )
 
         # User requested Y hairline
         pref_py = h * self.y_ratio

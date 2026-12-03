@@ -111,6 +111,8 @@ Open `AutoClipStudio.exe` at the checkout root and follow first-run setup if pro
 .\AutoClipStudio.exe --setup
 ```
 
+The setup wizard scales to the monitor’s DPI. The desktop app uses the bundled Poppins fonts and vector outlines for supported non-editable controls on Windows. Editable inputs use native Qt text rendering.
+
 Once the environment is ready, you can also run `.\.venv\Scripts\python.exe main.py`. For a locally built OneDir distribution, launch `dist\AutoClipStudio\AutoClipStudio.exe` alongside its `_internal` folder. The optional installer build writes `release\AutoClipStudio-Setup-x64.exe`.
 
 ### macOS

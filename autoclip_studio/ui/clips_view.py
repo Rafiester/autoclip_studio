@@ -17,6 +17,7 @@ from ..thumbnails import (
     generate_clip_thumbnail, max_thumbnail_workers,
 )
 from .style import protect_from_wheel
+from .vector_text import draw_vector_text
 
 
 def _format_duration(seconds: float) -> str:
@@ -67,9 +68,15 @@ class ClipThumbnailPreview(QWidget):
             )
             painter.drawImage(target, self._image)
         else:
-            painter.setPen(QColor("#A3A8B5"))
             label = "Generating thumbnail…" if self._loading else (self._status or "Select a clip")
-            painter.drawText(bounds.adjusted(8, 8, -8, -8), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, label)
+            draw_vector_text(
+                painter,
+                bounds.adjusted(8, 8, -8, -8),
+                Qt.AlignmentFlag.AlignCenter,
+                label,
+                color=QColor("#A3A8B5"),
+                word_wrap=True,
+            )
 
         if self._duration_text:
             import sys

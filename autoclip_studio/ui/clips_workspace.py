@@ -22,6 +22,7 @@ from .components import EmptyState
 from .icons import lucide_icon
 from .style import protect_from_wheel
 from .theme import theme_manager
+from .vector_text import draw_vector_text, unhinted_font_metrics
 
 
 _PROBE_CACHE: dict[tuple[str, int], tuple[int, int, int]] = {}
@@ -108,12 +109,18 @@ class _CroppedThumb(QWidget):
         painter.fillRect(bounds, QColor(bg_hex))
 
         if self._missing:
-            painter.setPen(QColor(t["semantic_danger_fg"]))
             font = painter.font()
             font.setPixelSize(10 if bounds.width() < 90 else 12)
             font.setBold(True)
             painter.setFont(font)
-            painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, "Missing\nfile")
+            draw_vector_text(
+                painter,
+                bounds,
+                Qt.AlignmentFlag.AlignCenter,
+                "Missing\nfile",
+                color=QColor(t["semantic_danger_fg"]),
+                word_wrap=True,
+            )
         elif not self._image.isNull():
             scale = max(bounds.width() / self._image.width(), bounds.height() / self._image.height())
             fitted = QRectF(0, 0, self._image.width() * scale, self._image.height() * scale)
@@ -131,13 +138,12 @@ class _CroppedThumb(QWidget):
             font.setPixelSize(10)
             font.setBold(True)
             painter.setFont(font)
-            tw = painter.fontMetrics().horizontalAdvance(self._duration) + 8
+            tw = int(round(unhinted_font_metrics(font).horizontalAdvance(self._duration))) + 8
             badge = QRectF(bounds.width() - tw - 4, bounds.height() - 20, tw, 16)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(16, 17, 22, 220))
             painter.drawRoundedRect(badge, 4, 4)
-            painter.setPen(QColor("#F5F5F7"))
-            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, self._duration)
+            draw_vector_text(painter, badge, Qt.AlignmentFlag.AlignCenter, self._duration, color=QColor("#F5F5F7"))
 
 
 class ClipLibraryCard(QFrame):

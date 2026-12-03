@@ -185,20 +185,45 @@ internal static class Launcher
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
     private static bool RunSetupDialog(WindowsJob job, EventWaitHandle stop, EventWaitHandle activation)
     {
-        using (var wizard = new SetupWizardForm(Root, Python, SetupScript, job, stop, Log))
-        using (var focus = new System.Windows.Forms.Timer { Interval = 120 })
+        IntPtr previousDpiContext = IntPtr.Zero;
+        bool switchedDpi = false;
+        try
         {
-            focus.Tick += delegate
+            // Match SplashController's Per-Monitor v2 context before creating the setup window.
+            previousDpiContext = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            switchedDpi = previousDpiContext != IntPtr.Zero;
+        }
+        catch (EntryPointNotFoundException) { }
+        catch (MissingMethodException) { }
+        try
+        {
+            using (var wizard = new SetupWizardForm(Root, Python, SetupScript, job, stop, Log))
+            using (var focus = new System.Windows.Forms.Timer { Interval = 120 })
             {
-                if (!activation.WaitOne(0)) return;
-                if (wizard.WindowState == FormWindowState.Minimized)
-                    wizard.WindowState = FormWindowState.Normal;
-                wizard.Activate();
-            };
-            focus.Start();
-            return wizard.ShowDialog() == DialogResult.OK;
+                focus.Tick += delegate
+                {
+                    if (!activation.WaitOne(0)) return;
+                    if (wizard.WindowState == FormWindowState.Minimized)
+                        wizard.WindowState = FormWindowState.Normal;
+                    wizard.Activate();
+                };
+                focus.Start();
+                return wizard.ShowDialog() == DialogResult.OK;
+            }
+        }
+        finally
+        {
+            if (switchedDpi)
+            {
+                try { SetThreadDpiAwarenessContext(previousDpiContext); }
+                catch (EntryPointNotFoundException) { }
+                catch (MissingMethodException) { }
+            }
         }
     }
 

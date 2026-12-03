@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionViewItem, QStyledIt
 
 from .icons import lucide_icon
 from .theme import theme_manager
+from .vector_text import draw_vector_text, elided_vector_text, unhinted_font_metrics
 
 DESCRIPTION_ROLE = Qt.ItemDataRole.UserRole + 101
 RECOMMENDED_ROLE = Qt.ItemDataRole.UserRole + 102
@@ -170,16 +171,21 @@ class RichComboDelegate(QStyledItemDelegate):
             pill_font = QFont(option.font)
             pill_font.setPixelSize(10)
             pill_font.setWeight(QFont.Weight.DemiBold)
-            fm_pill = QFontMetrics(pill_font)
+            fm_pill = unhinted_font_metrics(pill_font)
             pill_txt = "Recommended"
-            rec_w = fm_pill.horizontalAdvance(pill_txt) + 14
+            rec_w = int(round(fm_pill.horizontalAdvance(pill_txt))) + 14
             pill_rect = QRect(x_right - rec_w, rect.top() + 7, rec_w, 18)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(t["brand_tint"]))
             painter.drawRoundedRect(pill_rect, 5, 5)
             painter.setFont(pill_font)
-            painter.setPen(QColor(t["brand_accent"] if is_enabled else t["text_disabled"]))
-            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_txt)
+            draw_vector_text(
+                painter,
+                pill_rect,
+                Qt.AlignmentFlag.AlignCenter,
+                pill_txt,
+                color=QColor(t["brand_accent"] if is_enabled else t["text_disabled"]),
+            )
             x_right -= rec_w + 8
 
         title = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
@@ -190,25 +196,42 @@ class RichComboDelegate(QStyledItemDelegate):
         title_font = QFont(option.font)
         title_font.setWeight(QFont.Weight.DemiBold if is_current else QFont.Weight.Medium)
         painter.setFont(title_font)
-        painter.setPen(QColor(t["text_primary"] if is_enabled else t["text_disabled"]))
+        title_color = QColor(t["text_primary"] if is_enabled else t["text_disabled"])
 
         avail_w = max(40, x_right - x_left)
         if desc:
             title_rect = QRect(x_left, rect.top() + 5, avail_w, 20)
-            elided_title = QFontMetrics(title_font).elidedText(title, Qt.TextElideMode.ElideRight, avail_w)
-            painter.drawText(title_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided_title)
+            elided_title = elided_vector_text(title_font, title, Qt.TextElideMode.ElideRight, avail_w)
+            draw_vector_text(
+                painter,
+                title_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                elided_title,
+                color=title_color,
+            )
 
             desc_font = QFont(option.font)
             desc_font.setPixelSize(11)
             painter.setFont(desc_font)
-            painter.setPen(QColor(t["text_secondary"] if is_enabled else t["text_disabled"]))
             desc_rect = QRect(x_left, rect.top() + 25, avail_w, 18)
-            elided_desc = QFontMetrics(desc_font).elidedText(desc, Qt.TextElideMode.ElideRight, avail_w)
-            painter.drawText(desc_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided_desc)
+            elided_desc = elided_vector_text(desc_font, desc, Qt.TextElideMode.ElideRight, avail_w)
+            draw_vector_text(
+                painter,
+                desc_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                elided_desc,
+                color=QColor(t["text_secondary"] if is_enabled else t["text_disabled"]),
+            )
         else:
             title_rect = QRect(x_left, rect.top(), avail_w, rect.height())
-            elided_title = QFontMetrics(title_font).elidedText(title, Qt.TextElideMode.ElideRight, avail_w)
-            painter.drawText(title_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided_title)
+            elided_title = elided_vector_text(title_font, title, Qt.TextElideMode.ElideRight, avail_w)
+            draw_vector_text(
+                painter,
+                title_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                elided_title,
+                color=title_color,
+            )
 
         painter.restore()
 

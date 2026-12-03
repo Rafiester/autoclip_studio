@@ -24,6 +24,7 @@ from .icons import lucide_icon
 from .motion import AnimatedHoverButton
 from .style import protect_from_wheel
 from .theme import SPACING, theme_manager
+from .vector_text import VECTOR_TEXT_ACTIVE, VectorItemDelegate
 
 ALIGN_TOP = Qt.AlignmentFlag.AlignTop
 USER_ROLE = Qt.ItemDataRole.UserRole
@@ -215,6 +216,8 @@ class PublishingList(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.setMinimumHeight(height)
+        if VECTOR_TEXT_ACTIVE:
+            self.setItemDelegate(VectorItemDelegate(self))
         theme_manager().theme_changed.connect(self.apply_theme)
         self.apply_theme()
 

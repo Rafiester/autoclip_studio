@@ -9,7 +9,6 @@
 
 | Task | Skill |
 | --- | --- |
-| Review or improve desktop interaction, accessibility, layout, or usability | [ui-ux-pro-max](.agents/skills/ui-ux-pro-max/SKILL.md). Use targeted UX guidance that applies to Qt Widgets. |
 | Establish shared design tokens or component specifications | [design-system](.agents/skills/design-system/SKILL.md). Apply the relevant guidance to the existing Qt theme and stylesheets. |
 | Profile Python latency, CPU, memory, I/O, or pipeline orchestration | [python-performance-optimization](.agents/skills/python-performance-optimization/SKILL.md). |
 | Improve agent context selection, retrieval, or token use | [context-optimization](.agents/skills/context-optimization/SKILL.md). |
@@ -40,14 +39,14 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 ## Native Typography Policy
 
 - Use the original bundled Poppins Regular, Medium, SemiBold, and Bold for ordinary Windows and macOS UI text. Register the faces with QFontDatabase and apply the shared QApplication font and QSS typography roles.
-- Use direct native Qt widget rendering with Qt's default font backend, hinting, antialiasing, and display scaling. Preserve the visual differences between platforms.
+- Preserve the approved Windows vector text path for supported non-editable controls. Editable text and monospace widgets use native Qt rendering. Preserve macOS native Qt text rendering and platform display scaling.
 - Preserve system-wide font smoothing settings.
 - Verify appearance in a representative native comparison, including fractional display scaling where relevant. Automated tests alone cannot establish visual acceptance.
-- Windows typography is **OPEN — Owner visual acceptance pending.** See [the current rendering configuration](HANDOFF.md#windows-typography) for status.
+- Windows typography is **RESOLVED — Owner visual approval received.** See [the current rendering configuration](HANDOFF.md#windows-typography).
 
 ## Windows graphics initialization
 
-- Honor native display scaling through the Qt backing store. Refresh device-dependent image caches on `DevicePixelRatioChange`. The source launcher splash opts into per-monitor v2 on its own WinForms thread and draws its existing logical layout at the window's DPI. Keep application-wide scale and preview graphics backend overrides out of production startup.
+- Honor native display scaling through the Qt backing store. Refresh device-dependent image caches on `DevicePixelRatioChange`. The source launcher uses per-monitor v2 DPI awareness for the splash and setup wizard in their respective WinForms thread contexts. Keep application-wide scale and preview graphics backend overrides out of production startup.
 - Keep QWidget text CPU-rasterized and let Windows manage the GPU for the Qt Multimedia preview by default. Verify adapter selection against the process that owns the preview graphics context. A source launch goes through the virtual-environment redirector to the checkout's managed `pythonw.exe`; a OneDir launch hosts the GUI in the packaged executable. Use Windows Graphics settings for an owner-selected per-app override. Keep CUDA, NVENC, and CPU fallback independent of desktop graphics preference.
 
 ## UI/UX design guidelines

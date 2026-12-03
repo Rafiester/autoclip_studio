@@ -25,6 +25,7 @@ from .icons import lucide_icon
 from .motion import AnimatedHoverButton
 from .style import install_global_wheel_protection
 from .theme import theme_manager
+from .vector_text import draw_vector_text, elided_vector_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,12 +99,13 @@ class _SettingsCategoryButton(QPushButton):
         font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Medium)
         painter.setFont(font)
         text_color = t["text_primary"] if (active or hovered) else t["text_secondary"]
-        painter.setPen(QColor(text_color))
-        elided = painter.fontMetrics().elidedText(self.spec.label, Qt.TextElideMode.ElideRight, text_w)
-        painter.drawText(
-            QRect(text_x, 0, text_w, self.height()),
+        elided = elided_vector_text(font, self.spec.label, Qt.TextElideMode.ElideRight, text_w)
+        draw_vector_text(
+            painter,
+            QRectF(text_x, 0, text_w, self.height()),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             elided,
+            color=QColor(text_color),
         )
         painter.end()
 
