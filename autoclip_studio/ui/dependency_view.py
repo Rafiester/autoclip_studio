@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -21,7 +21,40 @@ from ..dependencies import (
 from ..paths import APP_ROOT, LOG_DIR
 from ..speech_engine import SpeechSettings
 from ..worker import FunctionThread
+from .motion import prefers_reduced_motion
 from .style import FlowLayout, configure_input
+from .theme import SPACING, theme_manager
+
+
+class _DependencySpinner(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(16, 16)
+        self._angle = 0
+        self._timer = QTimer(self, interval=40)
+        self._timer.timeout.connect(self._advance)
+
+    def _advance(self) -> None:
+        self._angle = (self._angle - 18) % 360
+        self.update()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not prefers_reduced_motion():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor(theme_manager().tokens["brand_accent"]), 2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawArc(QRectF(self.rect()).adjusted(2, 2, -2, -2), self._angle * 16, 265 * 16)
+        painter.end()
 
 
 class _LogViewerDialog(QDialog):
@@ -56,13 +89,14 @@ class _LogViewerDialog(QDialog):
 class DependencyManagerView(QWidget):
     """In-app Dependency Manager, yt-dlp Updater & Whisper Model Manager page."""
 
+    idle = Signal()
+
     def __init__(
         self,
         get_speech_settings: Callable[[], SpeechSettings],
         parent: QWidget | None = None,
         *,
         is_job_active: Callable[[], bool] | None = None,
-        defer_initial_scan: bool = False,
     ) -> None:
         super().__init__(parent)
         self._get_speech = get_speech_settings
@@ -72,7 +106,7 @@ class DependencyManagerView(QWidget):
         self._model_rows: list[dict] = []
         self._available_versions: dict[str, str] = {}
         self._action_buttons: list[QPushButton] = []
-        self._loaded_once = not defer_initial_scan
+        self._scanned_for: tuple[bool, str, str] | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -130,6 +164,17 @@ class DependencyManagerView(QWidget):
         bar_layout.addLayout(meta_row)
         root.addWidget(bar)
 
+        self._loading = QWidget()
+        loading_layout = QHBoxLayout(self._loading)
+        loading_layout.setContentsMargins(0, 0, 0, 0)
+        loading_layout.setSpacing(SPACING["sm"])
+        self._spinner = _DependencySpinner()
+        loading_layout.addWidget(self._spinner)
+        loading_layout.addWidget(QLabel("Checking dependencies...", objectName="muted"))
+        loading_layout.addStretch()
+        root.addWidget(self._loading)
+        self._loading.hide()
+
         # Render component cards directly in the page layout so Settings' outer QScrollArea scrolls cleanly
         self._list_host = QWidget()
         self._list_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -182,49 +227,50 @@ class DependencyManagerView(QWidget):
         root.addWidget(models_card)
         root.addStretch(1)
 
-        if not defer_initial_scan:
-            self.refresh_sync()
-        else:
-            self.status_label.setText("Click Check Dependencies or open this tab to inspect.")
+    @property
+    def busy(self) -> bool:
+        return bool(self._threads)
 
     def ensure_loaded(self) -> None:
-        if not self._loaded_once:
-            self._loaded_once = True
-            self.refresh_async()
+        speech = self._get_speech()
+        if not self.busy and self._scanned_for != self._scan_key(speech):
+            self._start_scan(speech)
 
     def _is_cloud_only(self, speech: SpeechSettings) -> bool:
         engine = str(getattr(speech, "engine", "") or "").lower()
         return engine in {"cloud", "openai", "gemini", "none"}
 
-    def refresh_sync(self) -> None:
-        speech: SpeechSettings = self._get_speech()
-        pm = detect_package_manager()
-        self.pm_badge.setText(f"Package manager: {pm.summary}")
-        self._statuses = inspect_all_dependencies(
-            speech_settings=speech,
-            cloud_only=self._is_cloud_only(speech),
-            available_versions=self._available_versions,
-        )
-        self._model_rows = inspect_whisper_models(speech)
-        self._render_components()
-        self._render_models()
+    def _scan_key(self, speech: SpeechSettings) -> tuple[bool, str, str]:
+        return self._is_cloud_only(speech), speech.executable, speech.model_directory
 
     def refresh_async(self) -> None:
-        self._set_busy(True, "Checking dependencies…")
-        speech: SpeechSettings = self._get_speech()
-        cloud_only = self._is_cloud_only(speech)
+        if not self.busy:
+            self._start_scan(self._get_speech())
+
+    def _start_scan(self, speech: SpeechSettings, completion_message: str = "") -> None:
+        scan_key = self._scan_key(speech)
+        available_versions = self._available_versions.copy()
+        self._scanned_for = None
+        self._list_host.hide()
+        self._loading.show()
+        self._set_busy(True, "")
 
         def work() -> tuple[list[DependencyStatus], list[dict], str]:
             pm = detect_package_manager()
             statuses = inspect_all_dependencies(
                 speech_settings=speech,
-                cloud_only=cloud_only,
-                available_versions=self._available_versions,
+                cloud_only=scan_key[0],
+                available_versions=available_versions,
             )
             return statuses, inspect_whisper_models(speech), pm.summary
 
         def done(result: object) -> None:
             statuses, models, pm_summary = result  # type: ignore[misc]
+            current_speech = self._get_speech()
+            if self.isVisible() and scan_key != self._scan_key(current_speech):
+                self._start_scan(current_speech, completion_message)
+                return
+            self._scanned_for = scan_key
             self.pm_badge.setText(f"Package manager: {pm_summary}")
             self._statuses = statuses
             self._model_rows = models
@@ -233,9 +279,11 @@ class DependencyManagerView(QWidget):
             missing = sum(1 for s in statuses if s.spec.mandatory and s.state in {"Missing", "Corrupted"})
             self._set_busy(
                 False,
-                "All required dependencies verified."
-                if missing == 0
-                else f"{missing} required component(s) need repair.",
+                completion_message or (
+                    "All required dependencies verified."
+                    if missing == 0
+                    else f"{missing} required component(s) need repair."
+                ),
             )
 
         self._run_bg(work, done, "Dependency check")
@@ -254,14 +302,11 @@ class DependencyManagerView(QWidget):
             latest = str(info.get("latest") or "")
             if latest:
                 self._available_versions["yt_dlp"] = latest
-            self.refresh_sync()
             if info.get("update_available"):
-                self._set_busy(
-                    False,
-                    f"yt-dlp update available: {info['installed']} → {latest}. Click 'Update yt-dlp' on the YouTube Downloader card.",
-                )
+                message = f"yt-dlp update available: {info['installed']} → {latest}. Click 'Update yt-dlp' on the YouTube Downloader card."
             else:
-                self._set_busy(False, f"yt-dlp {info['installed']} is already up to date (latest stable: {latest}).")
+                message = f"yt-dlp {info['installed']} is already up to date (latest stable: {latest})."
+            self._start_scan(self._get_speech(), message)
 
         self._run_bg(work, done, "Check yt-dlp updates")
 
@@ -281,12 +326,12 @@ class DependencyManagerView(QWidget):
             info = result  # type: ignore[assignment]
             new_ver = info["installed_version"]
             self._available_versions["yt_dlp"] = new_ver
-            self.refresh_sync()
             prev = info.get("previous_version")
             if prev and prev != new_ver:
-                self._set_busy(False, f"Updated yt-dlp {prev} → {new_ver}. Version persisted across restarts.")
+                message = f"Updated yt-dlp {prev} → {new_ver}. Version persisted across restarts."
             else:
-                self._set_busy(False, f"yt-dlp {new_ver} is installed and verified.")
+                message = f"yt-dlp {new_ver} is installed and verified."
+            self._start_scan(self._get_speech(), message)
 
         self._run_bg(work, done, "yt-dlp update")
 
@@ -311,8 +356,7 @@ class DependencyManagerView(QWidget):
             return repair_component(comp_id, is_job_active=self._is_job_active, cloud_only=cloud_only)
 
         def done(msg: object) -> None:
-            self.refresh_sync()
-            self._set_busy(False, str(msg))
+            self._start_scan(self._get_speech(), str(msg))
 
         self._run_bg(work, done, label)
 
@@ -338,8 +382,7 @@ class DependencyManagerView(QWidget):
             return "Required dependencies verified and repaired."
 
         def done(msg: object) -> None:
-            self.refresh_sync()
-            self._set_busy(False, str(msg))
+            self._start_scan(self._get_speech(), str(msg))
 
         self._run_bg(work, done, "Dependency repair")
 
@@ -356,8 +399,7 @@ class DependencyManagerView(QWidget):
             return f"Whisper model '{model_id}' ready at {path}"
 
         def done(msg: object) -> None:
-            self.refresh_sync()
-            self._set_busy(False, str(msg))
+            self._start_scan(self._get_speech(), str(msg))
 
         self._run_bg(work, done, f"Download {model_id}")
 
@@ -379,8 +421,8 @@ class DependencyManagerView(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         removed = remove_owned_whisper_model(row["id"])
-        self.refresh_sync()
-        self.status_label.setText(f"Removed model '{row['id']}'." if removed else "Model files already absent.")
+        message = f"Removed model '{row['id']}'." if removed else "Model files already absent."
+        self._start_scan(self._get_speech(), message)
 
     def _render_components(self) -> None:
         self._action_buttons.clear()
@@ -499,6 +541,10 @@ class DependencyManagerView(QWidget):
 
     def refresh_theme(self) -> None:
         self._render_components()
+        self._spinner.update()
+        if self.busy:
+            for button in self._action_buttons:
+                button.setEnabled(False)
 
     def _render_models(self) -> None:
         current = self.model_combo.currentData()
@@ -528,15 +574,35 @@ class DependencyManagerView(QWidget):
 
     def _set_busy(self, busy: bool, message: str) -> None:
         self.status_label.setText(message)
+        self.status_label.setVisible(bool(message))
+        self.model_combo.setEnabled(not busy)
         for btn in (self.check_btn, self.repair_btn, self.update_btn, self.download_model_btn, self.remove_model_btn, *self._action_buttons):
             btn.setEnabled(not busy)
         if not busy:
+            self._loading.hide()
+            self._list_host.show()
             self._update_model_buttons()
 
     def _run_bg(self, fn: Callable[[], object], on_ok: Callable[[object], None], operation: str) -> None:
         thread = FunctionThread(fn, self, operation=operation)
         self._threads.append(thread)
-        thread.succeeded.connect(on_ok)
-        thread.failed.connect(lambda err: self._set_busy(False, f"{operation} failed: {err}"))
-        thread.finished.connect(lambda t=thread: self._threads.remove(t) if t in self._threads else None)
+        thread.succeeded.connect(on_ok, Qt.ConnectionType.QueuedConnection)
+        thread.failed.connect(self._operation_failed)
+        thread.finished.connect(self._operation_finished)
         thread.start()
+
+    @Slot(str)
+    def _operation_failed(self, error: str) -> None:
+        self._scanned_for = None
+        self._set_busy(False, f"{self.sender().operation} failed: {error}")
+
+    @Slot()
+    def _operation_finished(self) -> None:
+        thread = self.sender()
+        self._threads.remove(thread)
+        thread.deleteLater()
+        if not self.busy:
+            if not self.check_btn.isEnabledTo(self):
+                self._scanned_for = None
+                self._set_busy(False, "Dependency operation canceled.")
+            self.idle.emit()

@@ -147,29 +147,96 @@ def test_whisper_model_external_protection_and_owned_removal(tmp_path: Path, mon
     assert not own_tiny.exists()
 
 
-def test_dependency_manager_ui_renders_in_main_window(tmp_path: Path, monkeypatch) -> None:
+def test_dependency_manager_loads_on_demand_without_blocking_settings(tmp_path: Path, monkeypatch) -> None:
     app = _app()
+    from autoclip_studio.config import SettingsStore
     from autoclip_studio.database import Database
     from autoclip_studio.gui import MainWindow
 
     monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "deps.db"))
-    # Exercise the modal and model rows without scanning the host cache and packages.
-    monkeypatch.setattr("autoclip_studio.ui.dependency_view.inspect_all_dependencies", lambda **_kwargs: [])
+    settings = SettingsStore(tmp_path / "settings.json")
+    monkeypatch.setattr(settings, "api_key", lambda *_args: "")
+    monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: settings)
+    manager = deps.PackageManagerInfo("none", "", "", False, False, "Test package manager")
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.detect_package_manager", lambda: manager)
     monkeypatch.setattr(deps, "find_model", lambda *_args: None)
+    spec = deps.load_manifest()[0][0]
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def scan(**kwargs):
+        calls.append((threading.get_ident(), kwargs["speech_settings"].executable))
+        started.set()
+        if not release.wait(timeout=30):
+            raise RuntimeError("Test did not release the scan")
+        return [deps.DependencyStatus(spec, "Ready", spec.version, "", 0, False, "Verified")]
+
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.inspect_all_dependencies", scan)
+
+    def wait_for(condition):
+        for _ in range(200):
+            if condition():
+                return
+            QTest.qWait(10)
+        assert condition()
+
     window = MainWindow()
+    view = window.dependency_view
     try:
-        dialog = window.open_settings("settings.dependencies", modal=False)
-        app.processEvents()
-        assert dialog.active_category == "settings.dependencies"
-        assert dialog.detail_stack.currentWidget().widget().isAncestorOf(window.dependency_view)
+        window.show()
+        dialog = window.open_settings(modal=False)
         assert dialog.isVisible()
-        for _ in range(150):
-            if window.dependency_view.check_btn.isEnabled():
-                break
-            QTest.qWait(100)
-        assert window.dependency_view.model_combo.count() >= 7
-        assert window.dependency_view.check_btn.isEnabled()
-        assert window.dependency_view.repair_btn.isEnabled()
+        assert dialog.active_category == "settings.general"
+        assert not view.busy and not calls
+
+        dialog.select_category("settings.dependencies")
+        wait_for(started.is_set)
+        assert len(calls) == 1 and calls[0][1] == ""
+        assert calls[0][0] != threading.get_ident()
+        assert dialog.detail_stack.currentWidget().widget().isAncestorOf(view)
+        assert view._loading.isVisible() and not view._list_host.isVisible()
+        assert not view.check_btn.isEnabled()
+
+        for mode in ("light", "dark"):
+            dialog._buttons_by_key["settings.appearance"].click()
+            assert dialog.active_category == "settings.appearance"
+            assert not view._loading.isVisible()
+            window.appearance_buttons[mode].click()
+            dialog._buttons_by_key["settings.dependencies"].click()
+            assert view._loading.isVisible()
+            assert window._theme.resolved == mode
+        assert len(calls) == 1
+
+        dialog.reject()
+        assert view.busy and not dialog.isVisible()
+        dialog = window.open_settings(modal=False)
+        assert dialog.active_category == "settings.general"
+        dialog.select_category("settings.dependencies")
+        assert view._loading.isVisible() and len(calls) == 1
+
+        release.set()
+        wait_for(lambda: not view.busy)
+        assert not view._loading.isVisible() and view._list_host.isVisible()
+        assert view._list_layout.count() > 0 and view.model_combo.count() >= 7
+        assert view.check_btn.isEnabled() and view.repair_btn.isEnabled()
+        dialog.select_category("settings.general")
+        dialog.select_category("settings.dependencies")
+        assert not view.busy and len(calls) == 1
+
+        started.clear()
+        release.clear()
+        dialog.select_category("settings.general")
+        settings.data["speech"]["executable"] = "changed-whisper.exe"
+        dialog.select_category("settings.dependencies")
+        wait_for(started.is_set)
+        assert len(calls) == 2 and calls[-1][1] == "changed-whisper.exe"
+        assert not window.close()
+        assert not dialog.isVisible() and view.busy
+        release.set()
+        wait_for(lambda: not window.isVisible())
     finally:
+        release.set()
+        wait_for(lambda: not view.busy)
         window.settings_dialog.close()
         window.close()

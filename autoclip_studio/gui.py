@@ -167,7 +167,6 @@ class MainWindow(QMainWindow):
         self.sidebar = FloatingSidebar(
             collapsed=bool(ui_state.get("sidebar_collapsed", False)),
             settings_expanded=False,
-            last_settings_route=str(ui_state.get("last_settings_route") or "settings.general"),
         )
         self.sidebar.route_selected.connect(self.show_route)
         self.sidebar.settings_requested.connect(self.open_settings)
@@ -286,6 +285,7 @@ class MainWindow(QMainWindow):
             on_category_activated=self._on_settings_category_activated,
             parent=self,
         )
+        self.settings_dialog.finished.connect(self._on_settings_closed)
 
         layout.addWidget(sidebar_gutter)
         layout.addWidget(self.stack, 1)
@@ -1206,8 +1206,8 @@ class MainWindow(QMainWindow):
         self.dependency_view = DependencyManagerView(
             self.settings.speech,
             is_job_active=lambda: self.worker_thread is not None,
-            defer_initial_scan=True,
         )
+        self.dependency_view.idle.connect(self._finish_close)
         page.addWidget(self.dependency_view, 1)
         return outer
 
@@ -1297,30 +1297,21 @@ class MainWindow(QMainWindow):
             self.speech_settings.ensure_loaded()
         elif key == "settings.dependencies" and hasattr(self, "dependency_view"):
             self.dependency_view.ensure_loaded()
-        if not self._hydrating_ui:
-            if hasattr(self, "sidebar"):
-                self.sidebar.set_last_settings_route(key)
-            self.settings.update_ui_state({"last_settings_route": key}, debounced=True)
+
+    def _on_settings_closed(self) -> None:
+        self.sidebar.set_settings_open(False)
+        if not self.closing:
+            self._refresh_project_config_summary()
 
     def open_settings(self, route_key: str = "", *, modal: bool = True) -> SettingsDialog:
         """Open the dedicated modal Settings dialog on the requested category over the current workspace."""
-        target = route_key if route_key in ALL_ROUTES_BY_KEY and route_key.startswith("settings.") else (
-            self.sidebar.last_settings_route if hasattr(self, "sidebar") else "settings.general"
-        )
+        target = route_key if route_key in ALL_ROUTES_BY_KEY and route_key.startswith("settings.") else "settings.general"
         self.settings_dialog.select_category(target)
-        if target == "settings.performance" and hasattr(self, "performance_view"):
-            self.performance_view.ensure_loaded()
-        if hasattr(self, "sidebar"):
-            self.sidebar.set_settings_open(True)
-        if not modal:
-            self.settings_dialog.show()
-            return self.settings_dialog
-        try:
+        self.sidebar.set_settings_open(True)
+        if modal:
             self.settings_dialog.exec()
-        finally:
-            if hasattr(self, "sidebar"):
-                self.sidebar.set_settings_open(False)
-            self._refresh_project_config_summary()
+        else:
+            self.settings_dialog.show()
         return self.settings_dialog
 
     def show_route(self, route: str) -> None:
@@ -3049,7 +3040,7 @@ class MainWindow(QMainWindow):
     def _background_jobs_active(self) -> bool:
         return bool(
             self.worker_thread or self.utility_threads or self.caption_library.busy
-            or self.youtube_preview.busy or self.local_preview.busy or self.storage_view.thread
+            or self.youtube_preview.busy or self.local_preview.busy or self.storage_view.thread or self.dependency_view.busy
             or (sys.platform == "win32" and self.speech_settings.probe_running)
         )
 
@@ -3123,7 +3114,6 @@ class MainWindow(QMainWindow):
                 "player_muted": bool(self.clip_detail.audio_output.isMuted()) if hasattr(self, "clip_detail") else False,
                 "sidebar_collapsed": bool(self.sidebar.collapsed) if hasattr(self, "sidebar") else False,
                 "settings_expanded": bool(self.sidebar.settings_expanded) if hasattr(self, "sidebar") else False,
-                "last_settings_route": self.sidebar.last_settings_route if hasattr(self, "sidebar") else "settings.general",
             }, debounced=False)
             self.settings.flush()
             if hasattr(self, "clip_detail"):

@@ -15,6 +15,7 @@
 - [Smart Reframe](autoclip_studio/smart_reframe.py) and [Auto Director](autoclip_studio/auto_director.py) plan crops and speaker framing with optional YuNet and built-in Haar fallback. [Rendering](autoclip_studio/rendering.py) applies the crop plan and ASS captions with FFmpeg, then validates the export.
 - Processing Queue supports progress, cancellation, and retry. Generated Clips supports local playback, preview thumbnail selection, and bulk actions. Caption Templates provides previews and styling controls.
 - Storage & Cache inventories managed data and protects active jobs, reusable queued inputs, previews, and clips referenced by publishing. Verified generated files use platform Trash support.
+- Settings opens on General from the sidebar and keeps explicit category shortcuts. Dependencies loads on first visit, shows a Light/Dark loading indicator, and reuses results for the current dependency configuration. Closing Settings leaves an active scan free to finish and populate the cache.
 - Publishing Studio supports Facebook Reels drafts, uploads, scheduling, and queue reconciliation. The implementation uses [a background service](autoclip_studio/publishing.py) and stores credentials in the OS vault. Authorized live Facebook Page verification remains pending.
 
 ## Platform behavior and implementation decisions

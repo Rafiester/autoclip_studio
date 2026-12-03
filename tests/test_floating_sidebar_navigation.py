@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from autoclip_studio.config import SettingsStore
@@ -21,10 +22,12 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
     db = Database(tmp_path / "app.db")
     settings_path = tmp_path / "settings.json"
     settings1 = SettingsStore(settings_path)
+    settings1.update_ui_state({"last_settings_route": "settings.dependencies"}, debounced=False)
     monkeypatch.setattr(settings1, "api_key", lambda *_a: "")
     monkeypatch.setattr(settings1, "set_api_key", lambda *_a: None)
     monkeypatch.setattr("autoclip_studio.gui.Database", lambda: db)
     monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: settings1)
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.DependencyManagerView.ensure_loaded", lambda self: None)
 
     win1 = MainWindow()
     try:
@@ -81,7 +84,7 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
         assert not hasattr(win1.sidebar, "settings_tree")
         assert win1.sidebar.settings_button.isVisible()
         active_before = win1.stack.currentIndex()
-        win1.open_settings("settings.general", modal=False)
+        win1.open_settings(modal=False)
         app.processEvents()
         assert win1.settings_dialog.isVisible() is True
         assert win1.stack.currentIndex() == active_before
@@ -121,7 +124,7 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
         assert win1.sidebar.width() == win1.sidebar.EXPANDED_WIDTH
         assert win1.stack.width() >= 480
 
-        # Persist collapsed state & last settings route before close
+        # Persist collapsed state before close.
         win1.sidebar.set_collapsed(True)
         app.processEvents()
     finally:
@@ -134,15 +137,23 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
     monkeypatch.setattr(settings2, "set_api_key", lambda *_a: None)
     monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: settings2)
     assert settings2.ui_state()["sidebar_collapsed"] is True
-    assert settings2.ui_state()["last_settings_route"] == "settings.appearance"
+    assert settings2.ui_state()["last_settings_route"] == "settings.dependencies"
     assert settings2.data["appearance"] == "light"
 
     win2 = MainWindow()
     try:
         assert win2.sidebar.collapsed is True
-        assert win2.sidebar.last_settings_route == "settings.appearance"
         assert win2._theme.resolved == "light"
         assert win2.appearance_buttons["light"].isChecked() is True
+        opened_categories = []
+
+        def close_from_modal():
+            opened_categories.append(win2.settings_dialog.active_category)
+            win2.settings_dialog.reject()
+
+        QTimer.singleShot(0, close_from_modal)
+        win2.sidebar.settings_button.click()
+        assert opened_categories == ["settings.general"]
     finally:
         win2.close()
         app.processEvents()

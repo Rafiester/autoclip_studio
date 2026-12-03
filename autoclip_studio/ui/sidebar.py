@@ -210,7 +210,7 @@ class FloatingSidebar(QFrame):
     COLLAPSED_WIDTH = 72
 
     route_selected = Signal(str)
-    settings_requested = Signal(str)
+    settings_requested = Signal()
     collapsed_changed = Signal(bool)
     settings_expanded_changed = Signal(bool)
 
@@ -219,7 +219,6 @@ class FloatingSidebar(QFrame):
         *,
         collapsed: bool = False,
         settings_expanded: bool = False,
-        last_settings_route: str = "settings.general",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -227,9 +226,6 @@ class FloatingSidebar(QFrame):
         self.setObjectName("floatingSidebar")
         self._collapsed = bool(collapsed)
         self._settings_expanded = bool(settings_expanded)
-        self._last_settings_route = (
-            last_settings_route if last_settings_route in ALL_ROUTES_BY_KEY else "settings.general"
-        )
         self._active_route = "project"
         self._resolved_theme = theme_manager().resolved
 
@@ -348,14 +344,6 @@ class FloatingSidebar(QFrame):
     def settings_expanded(self) -> bool:
         return False
 
-    @property
-    def last_settings_route(self) -> str:
-        return self._last_settings_route
-
-    def set_last_settings_route(self, route_key: str) -> None:
-        if route_key in ALL_ROUTES_BY_KEY and route_key.startswith("settings."):
-            self._last_settings_route = route_key
-
     def set_settings_open(self, is_open: bool) -> None:
         self.settings_button.setChecked(False)
         self.settings_button.set_parent_active(bool(is_open))
@@ -383,7 +371,6 @@ class FloatingSidebar(QFrame):
         if route_key not in ALL_ROUTES_BY_KEY:
             return
         if route_key.startswith("settings."):
-            self._last_settings_route = route_key
             return
         self._active_route = route_key
         for key, btn in self.primary_buttons.items():
@@ -396,7 +383,7 @@ class FloatingSidebar(QFrame):
 
     def _on_settings_clicked(self) -> None:
         self.settings_button.setChecked(False)
-        self.settings_requested.emit(self._last_settings_route)
+        self.settings_requested.emit()
 
     def _sync_collapsed_visuals(self) -> None:
         self.setFixedWidth(self.COLLAPSED_WIDTH if self._collapsed else self.EXPANDED_WIDTH)
