@@ -3343,7 +3343,12 @@ def run(
     stage_cb: Callable[[str, float], None] | None = None,
     on_window_ready: Callable[[MainWindow], None] | None = None,
 ) -> int:
-    from .ui.splash import StartupSplashScreen, notify_native_launcher_status, signal_native_launcher_ready
+    from .ui.splash import (
+        StartupSplashScreen,
+        notify_native_launcher_status,
+        signal_native_launcher_ready,
+        splash_message_for_progress,
+    )
 
     if app is None:
         from .app_identity import configure_qt_identity, set_windows_app_id
@@ -3360,13 +3365,15 @@ def run(
         app.processEvents()
 
     def _report(status: str, pct: float) -> None:
+        LOG.info("Startup milestone (%.0f%%): %s", max(0.0, min(1.0, float(pct))) * 100.0, status)
         if stage_cb is not None:
             stage_cb(status, pct)
         elif isinstance(splash, StartupSplashScreen):
             splash.set_progress(status, pct)
             app.processEvents()
         if has_native_splash:
-            notify_native_launcher_status(status, pct)
+            _, playful = splash_message_for_progress(pct)
+            notify_native_launcher_status(playful, pct)
             if sys.platform == "darwin":
                 app.processEvents()
 

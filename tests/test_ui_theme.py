@@ -131,7 +131,7 @@ def test_all_pages_render_at_standard_and_minimum_sizes(tmp_path: Path, monkeypa
 
 
 def test_poppins_roles_survive_theme_switch_and_splash() -> None:
-    from autoclip_studio.ui.splash import StartupSplashScreen
+    from autoclip_studio.ui.splash import SPLASH_LOADING_MESSAGES, StartupSplashScreen
 
     _app()
     manager = theme_manager()
@@ -139,7 +139,20 @@ def test_poppins_roles_survive_theme_switch_and_splash() -> None:
     label = QLabel("Section", objectName="sectionHeading")
     try:
         title_font = QFontInfo(splash.title_label.font())
-        assert (title_font.family(), title_font.weight(), title_font.pixelSize()) == ("Poppins", 700, 24)
+        status_font = QFontInfo(splash.status_label.font())
+        pct_font = QFontInfo(splash.percent_label.font())
+        assert (title_font.family(), title_font.weight()) == ("Poppins", 300)
+        assert (status_font.family(), status_font.weight()) in {("Poppins", 300), ("Poppins", 400)}
+        assert (pct_font.family(), pct_font.weight()) == ("Poppins", 400)
+        assert not hasattr(splash, "subtitle_label")
+        assert not hasattr(splash, "version_label")
+        splash.set_progress("Preparing media engines…", 0.68)
+        assert splash.percent_label.text() == "68%"
+        assert splash.status_label.text() == "Entering Goblin Mode..."
+        splash.set_progress("Ready to create.", 1.0)
+        assert splash.percent_label.text() == "100%"
+        assert splash.status_label.text() == "Let's Cook."
+        assert len(SPLASH_LOADING_MESSAGES) == 21
         for appearance in ("light", "dark"):
             manager.apply(appearance)
             label.ensurePolished()
