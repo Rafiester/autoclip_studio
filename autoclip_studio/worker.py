@@ -134,7 +134,6 @@ class PipelineWorker(QObject):
             default_model=self.options.whisper_model,
             device_preference=self.options.whisper_device,
             cache_enabled=self.options.cache_enabled,
-            settings=getattr(self.pipeline, "settings", None),
         )
         database.complete_manual_export(self.project_id, outputs)
         self.completed.emit(self.project_id, len(outputs))

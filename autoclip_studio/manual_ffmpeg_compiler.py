@@ -741,7 +741,7 @@ def compile_combined_transitions(
     norm_a: list[str] = []
     for idx in range(n):
         vt = _tv()
-        chains.append(f"[{idx}:v]fps={fps:.6g}:round=near,scale={width}:{height},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS{vt}")
+        chains.append(f"[{idx}:v]fps={fps:.6g}:round=near,scale={width}:{height},setsar=1,format=yuv420p,setpts=PTS-STARTPTS{vt}")
         norm_v.append(vt)
         if any_audio:
             at = _ta()
@@ -771,7 +771,7 @@ def compile_combined_transitions(
             out_v = _tv()
             chains.append(
                 f"{cur_v}{nxt_v}xfade=transition={spec.xfade_name}:"
-                f"duration={eff_ms / 1000.0:.4f}:offset={offset_ms / 1000.0:.4f},settb=AVTB{out_v}"
+                f"duration={eff_ms / 1000.0:.4f}:offset={offset_ms / 1000.0:.4f}{out_v}"
             )
             cur_v = out_v
             if any_audio and cur_a and nxt_a:
@@ -784,7 +784,7 @@ def compile_combined_transitions(
             cur_dur_ms = cur_dur_ms + nxt_dur_ms - eff_ms
         else:
             out_v = _tv()
-            chains.append(f"{cur_v}{nxt_v}concat=n=2:v=1:a=0,settb=AVTB{out_v}")
+            chains.append(f"{cur_v}{nxt_v}concat=n=2:v=1:a=0{out_v}")
             cur_v = out_v
             if any_audio and cur_a and nxt_a:
                 out_a = _ta()

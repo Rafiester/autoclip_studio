@@ -6,7 +6,7 @@
   <img src="docs/assets/branding/project-badges.svg" width="420" alt="Local-first desktop · PySide6 · FFmpeg">
 </p>
 
-**AutoClip Studio** turns local recordings and YouTube videos into ranked, reframed, captioned shorts—and also includes a **Manual Clipping** workflow for selecting exact moments from long recordings with gaming subtitles, visual effects, transitions, local sound effects/overlays, and an optional **AI Comedy Director**. It runs as a native desktop application on Windows and Apple Silicon Macs. Use **Smart Detection** or **Manual Clipping** without an AI provider or API key, or connect a configured provider when you want AI highlight ranking or AI-assisted comedic editing.
+**AutoClip Studio** turns local recordings and YouTube videos into ranked, reframed, captioned shorts. It runs as a native desktop application on Windows and Apple Silicon Macs. Use **Smart Detection** to find highlights with local signals and optional YouTube replay data, without an AI provider or API key.
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Hardware acceleration](#native-hardware-acceleration) · [Development](#development)
 
@@ -50,17 +50,6 @@ Each exported project contains MP4s, thumbnails and a `project.json` manifest. T
 | **Hybrid Analysis** | AI and replay scores with a configurable weighting | An AI provider and valid YouTube replay data. |
 
 Smart Detection reports a **Highlight Score** based on its ranking heuristics. It can return fewer clips when the source has too few suitable intervals. Failed AI analysis can be retried or switched to Smart Detection using the prepared video and transcript. Replay-dependent modes offer explicit alternatives when replay information is unavailable.
-
-## Manual Clipping & automated editing
-
-Switch to the **Manual Clipping** tab inside **Project** to select exact ranges from a local video without turning the app into a full nonlinear editor:
-
-| Stage | Capabilities |
-| --- | --- |
-| **Timeline & cutting** | Frame-accurate stepping, zoomable timeline with thumbnails and optional audio waveform, multiple independent clip selections, reordering, undo/redo, lossless stream copy or precise re-encoding, and individual/combined/both export via the shared Queue and Generated Clips library. |
-| **Gaming subtitles** | Selected-range transcription reusing local Whisper backends, multi-track and manual speaker identification, speaker-specific colors, expressive typography (`Clean`, `Gaming Comedy`, `Gaming Minimal`, `Custom`), colored outlines, glow, dynamic multi-speaker lanes, word animations, and an in-app **Subtitle Review** workspace with exact FFmpeg/libass frame preview. |
-| **Effects, transitions & assets** | Schema-validated editing plans with 11 visual effects (`punch_zoom`, `screen_shake`, `spotlight_zoom`, `freeze_frame`, `grayscale`, `sepia`, `red_rage`, `flash`, `zoom_blur`, `comedic_warp`, `speed_lines`), 7 transitions (`hard_cut`, `crossfade`, `fade_black`, `fade_white`, `slide_left`, `slide_right`, `zoom_in`), headroom-safe SFX mixing with optional ducking, 13 bundled CC0-1.0 graphics/SFX, safe reference-based local asset imports, and an **Editing Review** workspace with short cached FFmpeg previews. |
-| **AI Comedy Director (optional)** | Opt-in decision layer reusing your configured `Settings` AI provider and OS keyring (`Manual`, `Text Analysis`, or consent-gated `Visual Context` with bounded `<= 480p` frames). Analyzes selected ranges only (no full-video uploads, no local paths or credentials in prompts), enforces deterministic intensity budgets and flash safety outside the model, protects locked/manual user edits, and supports both Review-First approval and Automatic Generate with offline schema v4 project persistence. |
 
 ## Before and after
 
@@ -183,7 +172,6 @@ The default data root is `%LOCALAPPDATA%\AutoClip\AutoClip Studio` on Windows an
 | [Facebook Reels publishing guide](docs/guides/FACEBOOK_PUBLISHING.md) | Account setup, scheduling, and publishing verification |
 | [OpenReel component audit](docs/research/OPENREEL_COMPONENT_AUDIT.md) | Architecture comparison and adaptation decisions |
 | [Optimization report](docs/research/OPENREEL_P0_OPTIMIZATION_REPORT.md) | Windows measurements and rollback instructions |
-| [Manual Clipping & AI Director report](docs/manual-clipping/FINAL_ACCEPTANCE_REPORT.md) | Phases 0–4 architecture, verification, privacy, and acceptance summary |
 | [Third-party notices](docs/THIRD_PARTY_NOTICES.md) | Dependency licenses and adapted caption diagnostics |
 
 ## Development
@@ -223,9 +211,9 @@ The suite covers ranking, job recovery, persistence, captions, output integrity 
 
 | Status | Work |
 | --- | --- |
-| Shipped in the current source | AI Auto Clipping (Smart Detection, replay and AI modes, active-speaker reframing, podcast captions) and Manual Clipping Phases 0–4 (timeline selection, lossless/precise cutting, selected-range gaming subtitles, 11 visual effects, 7 transitions, bundled/local Asset Library, SFX mixing, and optional AI Comedy Director) |
+| Shipped in the current source | Smart Detection, replay and AI modes, active-speaker reframing, caption rendering and validated export |
 | Profiled | Generated Clips and queue refresh performance |
-| Pending platform verification | Native Apple Silicon validation for Manual Clipping Phases 0–4, optional user-authorized live AI Director semantic testing, and fresh standalone packaging builds |
+| Future backlog | P1 manual editing, P2 advanced editing and P3 meme editing |
 
 See the [optimization report](docs/research/OPENREEL_P0_OPTIMIZATION_REPORT.md) for refresh measurements and the [implementation handoff](HANDOFF.md) for current status.
 

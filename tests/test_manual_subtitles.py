@@ -533,11 +533,11 @@ def test_export_validation_lossless_guard_and_srt_import_export(tmp_path: Path) 
     project.editing.subtitles.delivery = "external_srt"
     validate_export(project)
 
-    # Legacy reserved options remain rejected cleanly
-    project.editing.audio.enhance = True
+    # Phase 4 AI Director remains rejected for later phases
+    project.editing.director.enabled = True
     with pytest.raises(ValueError, match="later phases"):
         validate_export(project)
-    project.editing.audio.enhance = False
+    project.editing.director.enabled = False
 
     # Track resolution: single vs multi-track
     project.editing.subtitles.speaker_id_mode = "tracks"

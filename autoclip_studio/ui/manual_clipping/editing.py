@@ -8,14 +8,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from ...manual_ai_director import (
-    DIRECTOR_MODES,
-    DIRECTOR_MODE_LABELS,
-    estimate_director_request,
-    permissions_from_project,
-    budget_from_project,
-)
-from ...manual_assets import AssetLibrary
 from ...manual_editing_plan import (
     EDITING_PRESET_CATALOG,
     INTENSITY_PRESETS,
@@ -79,15 +71,13 @@ class EditingSetup(QWidget):
     back_requested = Signal()
     subtitle_review_requested = Signal(bool)  # True = auto-start generation if empty
     editing_review_requested = Signal()
-    director_run_requested = Signal()
     preview_audio_track_requested = Signal(int)
     export_requested = Signal()
 
-    def __init__(self, project: ManualProject, *, default_whisper_model: str = "large-v2", settings_provider=None) -> None:
+    def __init__(self, project: ManualProject, *, default_whisper_model: str = "large-v2") -> None:
         super().__init__()
         self.project = project
         self._default_whisper_model = default_whisper_model
-        self._settings_provider = settings_provider
         settings = project.editing
         sub = settings.subtitles
 
@@ -425,132 +415,6 @@ class EditingSetup(QWidget):
         fx_layout.addWidget(fx_actions)
         self.cards.addWidget(fx_card)
 
-        # 3C. AI Comedy Director card (Phase 4 — optional, disabled by default)
-        dir_card = SectionCard("AI Comedy Director (Optional)", vector_text=True)
-        dir_layout = dir_card.body_layout()
-        director = settings.director
-        self.director_enabled_cb = QCheckBox("Enable AI Comedy Director (contextual effects, emphasis, overlays & SFX)")
-        self.director_enabled_cb.setChecked(director.enabled)
-        self.director_enabled_cb.toggled.connect(self._on_director_toggled)
-        dir_layout.addWidget(self.director_enabled_cb)
-
-        self.director_panel = QWidget()
-        self.director_panel.setObjectName("manualActions")
-        self.director_panel.setStyleSheet("QWidget#manualActions { background: transparent; }")
-        dp_layout = QVBoxLayout(self.director_panel)
-        dp_layout.setContentsMargins(0, SPACING["xs"], 0, 0)
-        dp_layout.setSpacing(SPACING["sm"])
-
-        dir_form = configure_form_layout(QFormLayout(), vertical_spacing=SPACING["sm"])
-        self.director_mode_combo = configure_rich_combo(QComboBox())
-        for mkey in DIRECTOR_MODES:
-            self.director_mode_combo.addItem(DIRECTOR_MODE_LABELS[mkey], mkey)
-        self.director_mode_combo.setCurrentIndex(max(0, self.director_mode_combo.findData(director.mode)))
-        self.director_mode_combo.currentIndexChanged.connect(self._on_director_mode_changed)
-        dir_form.addRow("Analysis mode", configure_input(self.director_mode_combo))
-
-        self.director_provider_combo = configure_rich_combo(QComboBox())
-        self._populate_director_providers()
-        self.director_provider_combo.currentIndexChanged.connect(self._on_director_provider_changed)
-        dir_form.addRow("AI provider", configure_input(self.director_provider_combo))
-
-        self.director_model_input = QLineEdit(director.model)
-        self.director_model_input.setPlaceholderText("Use provider default model (configured in Settings)")
-        self.director_model_input.textChanged.connect(self._on_director_model_changed)
-        dir_form.addRow("Model override", self.director_model_input)
-
-        self.director_visual_consent_cb = QCheckBox(
-            "Approve sending bounded <=480p sampled frames from selected clips to the AI provider"
-        )
-        self.director_visual_consent_cb.setChecked(director.allow_visual_frames)
-        self.director_visual_consent_cb.toggled.connect(lambda v: self._set_dir_attr("allow_visual_frames", v))
-        dir_form.addRow("", self.director_visual_consent_cb)
-
-        self.director_review_cb = QCheckBox("Review AI editing plan before rendering (recommended)")
-        self.director_review_cb.setChecked(director.review and not director.auto_apply)
-        self.director_review_cb.toggled.connect(self._on_director_review_toggled)
-        dir_form.addRow("", self.director_review_cb)
-        dp_layout.addLayout(dir_form)
-
-        # Collapsible Permissions & Token Budget
-        self.director_adv_toggle = make_button("Show Permissions & Token Budget")
-        self.director_adv_toggle.setCheckable(True)
-        self.director_adv_toggle.toggled.connect(self._on_director_adv_toggled)
-        dp_layout.addWidget(self.director_adv_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        self.director_adv_panel = QWidget()
-        self.director_adv_panel.setObjectName("manualActions")
-        self.director_adv_panel.setStyleSheet("QWidget#manualActions { background: transparent; }")
-        self.director_adv_panel.setVisible(False)
-        dadv_layout = QVBoxLayout(self.director_adv_panel)
-        dadv_layout.setContentsMargins(0, SPACING["xs"], 0, 0)
-        dadv_layout.setSpacing(SPACING["xs"])
-
-        perm_wrap = QWidget()
-        perm_wrap.setObjectName("manualActions")
-        perm_wrap.setStyleSheet("QWidget#manualActions { background: transparent; }")
-        perm_flow = FlowLayout(perm_wrap, spacing=SPACING["sm"])
-        perm_flow.setContentsMargins(0, 0, 0, 0)
-        self.dir_perm_fx = QCheckBox("Visual effects")
-        self.dir_perm_fx.setChecked(director.allow_visual_effects)
-        self.dir_perm_fx.toggled.connect(lambda v: self._set_dir_attr("allow_visual_effects", v))
-        self.dir_perm_sub = QCheckBox("Subtitle emphasis")
-        self.dir_perm_sub.setChecked(director.allow_subtitles)
-        self.dir_perm_sub.toggled.connect(lambda v: self._set_dir_attr("allow_subtitles", v))
-        self.dir_perm_tr = QCheckBox("Transitions")
-        self.dir_perm_tr.setChecked(director.allow_transitions)
-        self.dir_perm_tr.toggled.connect(lambda v: self._set_dir_attr("allow_transitions", v))
-        self.dir_perm_sfx = QCheckBox("Sound effects")
-        self.dir_perm_sfx.setChecked(director.allow_sfx)
-        self.dir_perm_sfx.toggled.connect(lambda v: self._set_dir_attr("allow_sfx", v))
-        self.dir_perm_ov = QCheckBox("Meme / overlays")
-        self.dir_perm_ov.setChecked(director.allow_overlays)
-        self.dir_perm_ov.toggled.connect(lambda v: self._set_dir_attr("allow_overlays", v))
-        for cb in (self.dir_perm_fx, self.dir_perm_sub, self.dir_perm_tr, self.dir_perm_sfx, self.dir_perm_ov):
-            perm_flow.addWidget(cb)
-        dadv_layout.addWidget(perm_wrap)
-
-        bud_form = configure_form_layout(QFormLayout(), vertical_spacing=SPACING["xs"])
-        self.dir_max_tokens_spin = QSpinBox()
-        self.dir_max_tokens_spin.setRange(1500, 64000)
-        self.dir_max_tokens_spin.setSingleStep(500)
-        self.dir_max_tokens_spin.setValue(director.max_input_tokens)
-        protect_from_wheel(self.dir_max_tokens_spin)
-        self.dir_max_tokens_spin.valueChanged.connect(lambda v: self._set_dir_attr("max_input_tokens", v))
-        bud_form.addRow("Max input tokens / request", configure_input(self.dir_max_tokens_spin))
-
-        self.dir_max_reqs_spin = QSpinBox()
-        self.dir_max_reqs_spin.setRange(1, 12)
-        self.dir_max_reqs_spin.setValue(director.max_requests)
-        protect_from_wheel(self.dir_max_reqs_spin)
-        self.dir_max_reqs_spin.valueChanged.connect(lambda v: self._set_dir_attr("max_requests", v))
-        bud_form.addRow("Max AI requests / project", configure_input(self.dir_max_reqs_spin))
-
-        self.dir_max_frames_spin = QSpinBox()
-        self.dir_max_frames_spin.setRange(0, 12)
-        self.dir_max_frames_spin.setValue(director.max_sampled_frames)
-        protect_from_wheel(self.dir_max_frames_spin)
-        self.dir_max_frames_spin.valueChanged.connect(lambda v: self._set_dir_attr("max_sampled_frames", v))
-        bud_form.addRow("Max sampled frames (Visual mode)", configure_input(self.dir_max_frames_spin))
-        dadv_layout.addLayout(bud_form)
-        dp_layout.addWidget(self.director_adv_panel)
-
-        self.director_summary_label = VectorLabel("", objectName="muted", wordWrap=True)
-        dp_layout.addWidget(self.director_summary_label)
-
-        dir_actions = QWidget()
-        dir_actions.setObjectName("manualActions")
-        dir_actions.setStyleSheet("QWidget#manualActions { background: transparent; }")
-        dir_flow = FlowLayout(dir_actions, spacing=SPACING["xs"])
-        dir_flow.setContentsMargins(0, 0, 0, 0)
-        self.generate_director_btn = make_button("Generate AI Editing Plan", variant="secondary")
-        self.generate_director_btn.clicked.connect(self.director_run_requested)
-        dir_flow.addWidget(self.generate_director_btn)
-        dp_layout.addWidget(dir_actions)
-
-        dir_layout.addWidget(self.director_panel)
-        self.cards.addWidget(dir_card)
-
         # 4. Audio card
         audio = self._form("Audio")
         preserve = QCheckBox("Preserve all source audio tracks")
@@ -594,6 +458,9 @@ class EditingSetup(QWidget):
         footer_layout = QVBoxLayout(footer)
         footer_layout.setContentsMargins(0, 0, 0, 0)
         footer_layout.setSpacing(SPACING["xs"])
+        footer_layout.addWidget(VectorLabel(
+            "AI Comedy Director (automated semantic effect scheduling) becomes available in Phase 4.",
+            objectName="muted", wordWrap=True))
         self.export_message = VectorLabel(objectName="muted", wordWrap=True)
         footer_layout.addWidget(self.export_message)
         footer_actions = QHBoxLayout()
@@ -901,107 +768,6 @@ class EditingSetup(QWidget):
             f"Review Subtitles ({len(self.project.subtitles.events)} cues)" if has_events else "Generate & Review Subtitles"
         )
         self.open_review_only_btn.setVisible(not has_events)
-        self._sync_director_controls()
-
-    def _populate_director_providers(self) -> None:
-        with QSignalBlocker(self.director_provider_combo):
-            self.director_provider_combo.clear()
-            active_label = "App Default"
-            settings = self._settings_provider() if callable(self._settings_provider) else None
-            if settings is not None:
-                try:
-                    active_name = str(settings.data.get("active_provider") or "gemini")
-                    active_label = f"App Default ({active_name})"
-                except Exception:
-                    pass
-            self.director_provider_combo.addItem(active_label, "")
-            if settings is not None:
-                try:
-                    for key, cfg in (settings.data.get("providers") or {}).items():
-                        disp = str(cfg.get("display_name") or key)
-                        self.director_provider_combo.addItem(f"{disp} ({key})", str(key))
-                except Exception:
-                    pass
-            else:
-                for key, disp in (("gemini", "Google Gemini"), ("openai", "OpenAI"), ("custom", "Custom OpenAI-Compatible")):
-                    self.director_provider_combo.addItem(f"{disp} ({key})", key)
-            idx = self.director_provider_combo.findData(self.project.editing.director.provider)
-            self.director_provider_combo.setCurrentIndex(max(0, idx))
-
-    def _on_director_toggled(self, enabled: bool) -> None:
-        self.project.editing.director.enabled = enabled
-        self._sync_director_controls()
-        self.refresh_summary()
-
-    def _on_director_mode_changed(self) -> None:
-        self.project.editing.director.mode = self.director_mode_combo.currentData() or "text"
-        self._sync_director_controls()
-
-    def _on_director_provider_changed(self) -> None:
-        self.project.editing.director.provider = self.director_provider_combo.currentData() or ""
-        self._sync_director_controls()
-
-    def _on_director_model_changed(self, text: str) -> None:
-        self.project.editing.director.model = text.strip()
-        self._sync_director_controls()
-
-    def _on_director_review_toggled(self, review_first: bool) -> None:
-        self.project.editing.director.review = review_first
-        self.project.editing.director.auto_apply = not review_first
-        self._sync_director_controls()
-
-    def _on_director_adv_toggled(self, checked: bool) -> None:
-        self.director_adv_panel.setVisible(checked)
-        self.director_adv_toggle.setText(
-            "Hide Permissions & Token Budget" if checked else "Show Permissions & Token Budget"
-        )
-
-    def _set_dir_attr(self, attr: str, value) -> None:
-        setattr(self.project.editing.director, attr, value)
-        self._sync_director_controls()
-
-    def _sync_director_controls(self) -> None:
-        d = self.project.editing.director
-        with QSignalBlocker(self.director_enabled_cb):
-            self.director_enabled_cb.setChecked(d.enabled)
-        self.director_panel.setVisible(d.enabled)
-        if not d.enabled:
-            return
-        with QSignalBlocker(self.director_mode_combo):
-            self.director_mode_combo.setCurrentIndex(max(0, self.director_mode_combo.findData(d.mode)))
-        with QSignalBlocker(self.director_visual_consent_cb):
-            self.director_visual_consent_cb.setChecked(d.allow_visual_frames)
-        self.director_visual_consent_cb.setVisible(d.mode == "visual")
-        with QSignalBlocker(self.director_review_cb):
-            self.director_review_cb.setChecked(d.review and not d.auto_apply)
-
-        est = estimate_director_request(
-            self.project,
-            mode=d.mode,
-            permissions=permissions_from_project(self.project),
-            budget=budget_from_project(self.project),
-        )
-        prov_note = "Configure API key in Settings -> AI Providers."
-        settings = self._settings_provider() if callable(self._settings_provider) else None
-        if settings is not None:
-            try:
-                cfg = settings.resolve_provider_config(d.provider or None, model_override=d.model or None)
-                has_key = bool(cfg.get("api_key"))
-                prov_note = (
-                    f"Provider: {cfg['provider']} · Model: {cfg['model'] or '(unset)'} "
-                    f"({'API key ready' if has_key else 'API key missing in Settings'})"
-                )
-            except Exception:
-                pass
-        status_txt = self.project.director_state.status.replace("_", " ").title()
-        self.director_summary_label.setText(
-            f"{prov_note}\n"
-            f"Context: {est.selected_clips} clip(s) · {timestamp(est.selected_duration_ms)} · "
-            f"{est.transcript_segments} caption(s) · {est.speaker_count} speaker(s) · "
-            f"~{est.estimated_input_tokens} est. input tokens · {est.planned_frames} frame(s) · "
-            f"Plan status: {status_txt}"
-        )
-        self.generate_director_btn.setEnabled(bool(self.project.clips and d.mode != "manual"))
 
     def _preserve_audio(self, enabled: bool) -> None:
         self.project.editing.audio.preserve_original = enabled

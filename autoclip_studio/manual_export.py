@@ -10,13 +10,6 @@ import subprocess
 from tempfile import TemporaryDirectory, mkdtemp
 
 from .diagnostics import LOG, redact
-from .manual_ai_director import (
-    AIComedyDirectorService,
-    DIRECTOR_MODES,
-    DirectorProviderAdapter,
-    LiveDirectorProvider,
-    is_snapshot_stale,
-)
 from .manual_assets import AssetLibrary
 from .manual_editing_plan import (
     EDITING_PRESET_CATALOG,
@@ -79,11 +72,9 @@ def validate_export(
     if any(not 0 <= clip.start_ms < clip.end_ms <= source.duration_ms for clip in project.clips):
         raise ValueError("Every range must fit inside the source duration.")
     if (editing.preset not in SUPPORTED_PRESETS or editing.effects.enabled
-            or editing.transitions.kind != "Hard Cut"
+            or editing.transitions.kind != "Hard Cut" or editing.director.enabled
             or editing.audio.enhance or editing.audio.contextual_sounds):
-        raise ValueError("Turn off legacy reserved options (reserved for later phases).")
-    if editing.director.enabled and editing.director.mode not in DIRECTOR_MODES:
-        raise ValueError(f"Unsupported AI Comedy Director mode: {editing.director.mode}")
+        raise ValueError("Turn off legacy reserved options and AI Director (reserved for later phases / Phase 4).")
     if (options.mode not in {"individual", "combined", "both"} or options.precision not in {"Precise", LOSSLESS}
             or options.aspect_ratio != "Original" or options.resolution != "Source" or options.fps != "Source"
             or options.codec != "H.264" or options.acceleration not in {"Auto", "CPU"}):
@@ -260,20 +251,16 @@ def export_manual(
     cache_enabled: bool = True,
     transcribe_fn: TranscribeAdapter | None = None,
     asset_library: AssetLibrary | None = None,
-    director_provider: DirectorProviderAdapter | None = None,
-    settings=None,
 ) -> tuple[ManualOutput, ...]:
     plan = project.editing_plan
     needs_assets = bool(
-        project.editing.director.enabled
-        or any(e.enabled and e.effect_type in {"speed_lines", "spotlight_zoom"} for e in plan.effects)
+        any(e.enabled and e.effect_type in {"speed_lines", "spotlight_zoom"} for e in plan.effects)
         or any(o.enabled for o in plan.overlays)
         or any(a.enabled for a in plan.audio_events)
     )
     assets = asset_library if asset_library is not None else (AssetLibrary() if needs_assets else None)
     caps = discover_ffmpeg_capabilities(manager) if (
-        project.editing.director.enabled
-        or plan.has_visual_processing(combined=(project.editing.export.mode != "individual"))
+        plan.has_visual_processing(combined=(project.editing.export.mode != "individual"))
         or plan.has_audio_events()
     ) else None
 
@@ -325,53 +312,6 @@ def export_manual(
         report = validate_subtitle_events(project)
         if not report.valid:
             raise ValueError(f"Generated subtitle validation failed: {report.errors[0].message}")
-
-    # Phase 4 Automatic Generate mode: run AI Comedy Director ONLY when explicitly enabled + auto_apply
-    # and no up-to-date approved plan already exists (preserves 100% offline reopening of approved plans!)
-    director_cfg = editing.director
-    if director_cfg.enabled and director_cfg.auto_apply and director_cfg.mode != "manual":
-        already_ready = (
-            project.director_state.status in {"approved", "no_edits"}
-            and not is_snapshot_stale(project, project.director_state.snapshot, assets)
-        )
-        if not already_ready:
-            render_start_pct = max(render_start_pct, 42)
-            active_provider = director_provider
-            if active_provider is None:
-                if settings is None:
-                    raise ValueError(
-                        "AI Comedy Director automatic mode requires configured AI Provider settings. "
-                        "Configure a provider in Settings or disable AI Director to use manual/offline export."
-                    )
-                active_provider = LiveDirectorProvider(
-                    settings,
-                    provider_override=director_cfg.provider,
-                    model_override=director_cfg.model,
-                )
-            dir_service = AIComedyDirectorService(asset_library=assets, capabilities=caps)
-            dir_base = 30 if subtitles_enabled else 0
-
-            def _dir_progress(pct: int, stage: str) -> None:
-                progress(min(41, dir_base + (pct * (41 - dir_base) // 100)), stage)
-
-            dir_service.generate_plan(
-                project,
-                active_provider,
-                manager,
-                progress=_dir_progress,
-                auto_apply=True,
-                use_cache=cache_enabled,
-            )
-            manager.check_cancelled()
-            # Re-bind updated plan and re-validate export rules (e.g., lossless vs visual FX)
-            plan = project.editing_plan
-            validate_export(project, asset_library=assets, capabilities=caps)
-            has_transitions = options.mode != "individual" and len(project.clips) > 1 and plan.has_overlapping_transitions()
-            has_comp_events = options.mode != "individual" and (
-                any(o.enabled and o.scope == "composition" for o in plan.overlays)
-                or any(a.enabled and a.scope == "composition" for a in plan.audio_events)
-            )
-            needs_transition_compose = has_transitions or has_comp_events
 
     timeline = build_composition_timeline(project, include_subtitles=subtitles_enabled)
     render_span_pct = (82 if needs_transition_compose else 90) - render_start_pct

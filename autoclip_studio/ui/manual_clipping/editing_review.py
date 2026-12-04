@@ -25,13 +25,6 @@ from PySide6.QtWidgets import (
     QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ...manual_ai_director import (
-    AIComedyDirectorService,
-    LiveDirectorProvider,
-    approve_candidate_plan,
-    is_snapshot_stale,
-    reject_candidate_plan,
-)
 from ...manual_assets import ASSET_CATEGORIES, AssetLibrary, AssetRecord
 from ...manual_editing_plan import (
     AudioEffectEvent,
@@ -366,25 +359,13 @@ class EditingReviewWorkspace(QWidget):
     export_requested = Signal()
     tasks_idle = Signal()
 
-    def __init__(
-        self,
-        project: ManualProject,
-        *,
-        asset_library: AssetLibrary | None = None,
-        settings_provider=None,
-        director_provider_override=None,
-    ) -> None:
+    def __init__(self, project: ManualProject, *, asset_library: AssetLibrary | None = None) -> None:
         super().__init__()
         self.project = project
         self.assets = asset_library or AssetLibrary()
-        self._settings_provider = settings_provider
-        self._director_provider_override = director_provider_override
         self.history = EditingPlanHistory(limit=100)
         self.preview_task = MediaTask(self)
         self.preview_task.idle.connect(self.tasks_idle)
-        self.director_task = MediaTask(self)
-        self.director_task.idle.connect(self.tasks_idle)
-        self._director_running = False
         self._selected_ref: tuple[str, str] | None = None  # ("fx"|"ov"|"au", event_id)
         self._player: QMediaPlayer | None = None
         self._audio_out: QAudioOutput | None = None
@@ -421,29 +402,6 @@ class EditingReviewWorkspace(QWidget):
         status_row.addWidget(self.validation_label)
         top_card.body_layout().addLayout(status_row)
         root.addWidget(top_card)
-
-        # Phase 4 AI Comedy Director Review & Approval Card (visible when AI Director enabled or state present)
-        self.ai_banner = SectionCard("AI Comedy Director Review", vector_text=True)
-        self.ai_summary_label = VectorLabel("", objectName="muted", wordWrap=True)
-        self.ai_banner.body_layout().addWidget(self.ai_summary_label)
-        ai_wrap = self._transparent_wrap()
-        ai_flow = FlowLayout(ai_wrap, spacing=SPACING["xs"])
-        ai_flow.setContentsMargins(0, 0, 0, 0)
-        self.run_ai_btn = make_button("Generate AI Plan", variant="secondary")
-        self.run_ai_btn.clicked.connect(lambda: self.start_ai_director())
-        self.approve_ai_btn = make_button("Approve AI Plan", variant="primary")
-        self.approve_ai_btn.clicked.connect(self._approve_ai_candidate)
-        self.reject_ai_btn = make_button("Reject Candidate")
-        self.reject_ai_btn.clicked.connect(self._reject_ai_candidate)
-        self.regen_clip_btn = make_button("Regenerate Selected Clip")
-        self.regen_clip_btn.clicked.connect(self._regenerate_selected_clip)
-        self.cancel_ai_btn = make_button("Cancel AI Analysis")
-        self.cancel_ai_btn.setVisible(False)
-        self.cancel_ai_btn.clicked.connect(self.cancel_director)
-        for btn in (self.run_ai_btn, self.approve_ai_btn, self.reject_ai_btn, self.regen_clip_btn, self.cancel_ai_btn):
-            ai_flow.addWidget(btn)
-        self.ai_banner.body_layout().addWidget(ai_wrap)
-        root.addWidget(self.ai_banner)
 
         # Lightweight composition overview strip
         self.overview = CompositionOverviewWidget(project)
@@ -599,32 +557,13 @@ class EditingReviewWorkspace(QWidget):
 
     @property
     def busy(self) -> bool:
-        return self.preview_task.busy or self.director_task.busy
+        return self.preview_task.busy
 
     def cancel_preview(self) -> None:
         self.preview_task.cancel()
         self.cancel_prev_btn.setVisible(False)
         if self._player:
             self._player.stop()
-
-    def cancel_director(self) -> None:
-        self._director_running = False
-        self.director_task.cancel()
-        self.cancel_ai_btn.setVisible(False)
-        self.run_ai_btn.setEnabled(bool(self.project.clips))
-        self.regen_clip_btn.setEnabled(bool(self.project.clips))
-
-    def cancel_all(self) -> None:
-        self.cancel_preview()
-        self.cancel_director()
-
-    def _active_plan(self):
-        st = self.project.director_state
-        return st.candidate_plan if st.has_candidate() and st.candidate_plan is not None else self.project.editing_plan
-
-    def _active_explanations(self):
-        st = self.project.director_state
-        return st.candidate_explanations if st.has_candidate() else st.explanations
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -642,7 +581,6 @@ class EditingReviewWorkspace(QWidget):
     # ------------------------------------------------------------------
 
     def refresh(self) -> None:
-        self._refresh_ai_banner()
         self._refresh_clip_filter()
         self._refresh_boundaries()
         self._refresh_table()
@@ -651,132 +589,6 @@ class EditingReviewWorkspace(QWidget):
         self.overview.update()
         self.undo_btn.setEnabled(self.history.can_undo())
         self.redo_btn.setEnabled(self.history.can_redo())
-
-    def _refresh_ai_banner(self) -> None:
-        d = self.project.editing.director
-        st = self.project.director_state
-        show = bool(d.enabled or st.status != "idle" or st.has_candidate() or st.explanations)
-        self.ai_banner.setVisible(show)
-        if not show:
-            return
-        stale = (
-            st.status in {"approved", "awaiting_review", "no_edits"}
-            and is_snapshot_stale(self.project, st.snapshot, self.assets)
-        )
-        status_label = "Stale (clips/transcript changed)" if stale else st.status.replace("_", " ").title()
-        plan = self._active_plan()
-        ai_n = (
-            sum(1 for e in plan.effects if e.origin == "ai")
-            + sum(1 for o in plan.overlays if o.origin == "ai")
-            + sum(1 for a in plan.audio_events if a.origin == "ai")
-        )
-        locked_n = (
-            sum(1 for e in plan.effects if e.locked)
-            + sum(1 for o in plan.overlays if o.locked)
-            + sum(1 for a in plan.audio_events if a.locked)
-        )
-        tok_txt = (
-            f"{st.usage.total_tokens} tokens"
-            if st.usage.total_tokens is not None
-            else (f"~{st.usage.estimated_input_tokens} est. in tokens" if st.usage.estimated_input_tokens else "No requests yet")
-        )
-        prov_txt = f"{st.snapshot.provider}/{st.snapshot.model}" if st.snapshot.provider else "Unrun"
-        warn_txt = f"\nNotice: {st.warnings[0]}" if st.warnings else (f"\nError: {st.last_error}" if st.last_error else "")
-        self.ai_summary_label.setText(
-            f"Status: {status_label} · Provider: {prov_txt} ({st.snapshot.mode}) · "
-            f"Moments: {st.moment_count} · AI events: {ai_n} · Locked: {locked_n} · "
-            f"Skipped invalid: {len(st.skipped_decisions)} · Usage: {tok_txt}{warn_txt}"
-        )
-        has_cand = st.has_candidate()
-        running = self._director_running
-        self.approve_ai_btn.setVisible(has_cand and not running)
-        self.reject_ai_btn.setVisible(has_cand and not running)
-        self.run_ai_btn.setEnabled(not running and bool(self.project.clips))
-        self.regen_clip_btn.setEnabled(not running and bool(self.project.clips))
-        self.cancel_ai_btn.setVisible(running)
-
-    def start_ai_director(self, *, target_clip_id: str | None = None, regen_category: str = "all") -> None:
-        if self._director_running or self.director_task.busy or not self.project.clips:
-            return
-        d = self.project.editing.director
-        if d.mode == "manual":
-            self.status_label.setText("AI Comedy Director is set to Manual Editing mode.")
-            return
-        provider = self._director_provider_override
-        if provider is None:
-            settings = self._settings_provider() if callable(self._settings_provider) else None
-            if settings is None:
-                self.status_label.setText("Configure an AI provider in Settings before running AI Comedy Director.")
-                return
-            try:
-                provider = LiveDirectorProvider(settings, provider_override=d.provider, model_override=d.model)
-            except Exception as err:
-                self.status_label.setText(f"AI provider configuration error: {err}")
-                return
-
-        self.cancel_preview()
-        self._director_running = True
-        self.status_label.setText("Running AI Comedy Director analysis…")
-        self.cancel_ai_btn.setVisible(True)
-        self.run_ai_btn.setEnabled(False)
-        self.regen_clip_btn.setEnabled(False)
-
-        def _work(mgr):
-            svc = AIComedyDirectorService(asset_library=self.assets)
-            return svc.generate_plan(
-                self.project,
-                provider,
-                mgr,
-                target_clip_id=target_clip_id,
-                regen_category=regen_category,
-                auto_apply=bool(d.auto_apply and not d.review),
-            )
-
-        self.director_task.start(
-            "AI Comedy Director analysis",
-            _work,
-            self._on_director_done,
-            self._on_director_failed,
-        )
-
-    def _on_director_done(self, state) -> None:
-        self._director_running = False
-        self.cancel_ai_btn.setVisible(False)
-        if state.status == "awaiting_review":
-            self.status_label.setText(
-                f"Candidate AI editing plan ready ({state.accepted_decisions} decision(s)). Review and click Approve AI Plan."
-            )
-        elif state.status == "approved":
-            self.status_label.setText(f"AI editing plan applied ({state.accepted_decisions} decision(s)).")
-        elif state.status == "no_edits":
-            self.status_label.setText("AI Comedy Director completed: no additional effects needed for these clips.")
-        else:
-            self.status_label.setText(f"AI Comedy Director finished with status: {state.status}.")
-        self.refresh()
-
-    def _on_director_failed(self, msg: str) -> None:
-        self._director_running = False
-        self.cancel_ai_btn.setVisible(False)
-        self.project.director_state.status = "failed"
-        self.project.director_state.last_error = msg
-        self.status_label.setText(f"AI Director fallback: {msg} (Manual editing and subtitles remain usable.)")
-        self.refresh()
-
-    def _approve_ai_candidate(self) -> None:
-        self.history.push(self.project.editing_plan)
-        if approve_candidate_plan(self.project):
-            self.status_label.setText("Approved AI editing plan committed to project.")
-            self.refresh()
-
-    def _reject_ai_candidate(self) -> None:
-        if reject_candidate_plan(self.project):
-            self.status_label.setText("Candidate AI plan discarded; previous editing plan preserved.")
-            self.refresh()
-
-    def _regenerate_selected_clip(self) -> None:
-        cid = self.clip_filter_combo.currentData() or (self.project.clips[0].id if self.project.clips else None)
-        if cid:
-            self.start_ai_director(target_clip_id=cid, regen_category="all")
 
     def _refresh_clip_filter(self) -> None:
         prev = self.clip_filter_combo.currentData()
@@ -838,7 +650,7 @@ class EditingReviewWorkspace(QWidget):
         clip_flt = self.clip_filter_combo.currentData() or ""
         cat_flt = self.cat_filter_combo.currentData() or "all"
         clips_by_id = {c.id: c.name for c in self.project.clips}
-        plan = self._active_plan()
+        plan = self.project.editing_plan
 
         rows: list[tuple[str, str, bool, bool, str, str, str]] = []
         if cat_flt in {"all", "fx"}:
@@ -847,8 +659,7 @@ class EditingReviewWorkspace(QWidget):
                     continue
                 spec = EFFECT_REGISTRY.get(e.effect_type)
                 cname = clips_by_id.get(e.clip_id or "", "Composition")
-                tag = "[AI] " if e.origin == "ai" else ""
-                rows.append(("fx", e.id, e.enabled, e.locked, f"{tag}{spec.name if spec else e.effect_type}",
+                rows.append(("fx", e.id, e.enabled, e.locked, spec.name if spec else e.effect_type,
                              f"{cname} · {e.start_ms / 1000:.2f}s ({e.duration_ms}ms)",
                              f"{e.intensity} · {e.target_layer} · {e.origin}"))
         if cat_flt in {"all", "ov"}:
@@ -858,8 +669,7 @@ class EditingReviewWorkspace(QWidget):
                 asset = self.assets.get(o.asset_id)
                 aname = asset.name if asset else f"Missing ({o.asset_id})"
                 cname = clips_by_id.get(o.clip_id or "", "Composition")
-                tag = "[AI] " if o.origin == "ai" else ""
-                rows.append(("ov", o.id, o.enabled, o.locked, f"{tag}Overlay ({o.mode})",
+                rows.append(("ov", o.id, o.enabled, o.locked, f"Overlay ({o.mode})",
                              f"{cname} · {o.start_ms / 1000:.2f}s ({o.duration_ms}ms)",
                              f"{aname} · scale {o.scale:.2f}"))
         if cat_flt in {"all", "au"}:
@@ -869,8 +679,7 @@ class EditingReviewWorkspace(QWidget):
                 asset = self.assets.get(a.asset_id)
                 aname = asset.name if asset else f"Missing ({a.asset_id})"
                 cname = clips_by_id.get(a.clip_id or "", "Composition")
-                tag = "[AI] " if a.origin == "ai" else ""
-                rows.append(("au", a.id, a.enabled, a.locked, f"{tag}Sound Effect",
+                rows.append(("au", a.id, a.enabled, a.locked, "Sound Effect",
                              f"{cname} · {a.start_ms / 1000:.2f}s",
                              f"{aname} · {a.gain_db:+.1f} dB" + (" · duck" if a.ducking_enabled else "")))
 
@@ -922,9 +731,8 @@ class EditingReviewWorkspace(QWidget):
         kind, eid = ref
         checked = item.checkState() == Qt.CheckState.Checked
         attr = "enabled" if item.column() == 0 else "locked"
-        plan = self._active_plan()
-        if plan is self.project.editing_plan:
-            self.history.push(self.project.editing_plan)
+        self.history.push(self.project.editing_plan)
+        plan = self.project.editing_plan
         if kind == "fx":
             plan.effects = tuple(replace(e, **{attr: checked}) if e.id == eid else e for e in plan.effects)
         elif kind == "ov":
@@ -939,7 +747,7 @@ class EditingReviewWorkspace(QWidget):
         if not self._selected_ref:
             return None, None
         kind, eid = self._selected_ref
-        plan = self._active_plan()
+        plan = self.project.editing_plan
         if kind == "fx":
             return kind, next((e for e in plan.effects if e.id == eid), None)
         if kind == "ov":
@@ -959,17 +767,6 @@ class EditingReviewWorkspace(QWidget):
         if not has:
             self.inspector_form.addRow(VectorLabel("Select an event to inspect and adjust parameters.", objectName="muted"))
             return
-
-        expl = self._active_explanations().get(ev.id)
-        if expl is not None:
-            badge = " (Uncertain — review recommended)" if expl.uncertain else ""
-            ev_quote = f'\nEvidence: "{expl.evidence_quote}"' if expl.evidence_quote else ""
-            expl_lbl = VectorLabel(
-                f"{expl.category.replace('_', ' ').title()}{badge}: {expl.reason}{ev_quote}",
-                objectName="muted",
-                wordWrap=True,
-            )
-            self.inspector_form.addRow("AI Rationale", expl_lbl)
 
         start_spin = QSpinBox()
         start_spin.setRange(0, 3_600_000)
@@ -1068,9 +865,8 @@ class EditingReviewWorkspace(QWidget):
         kind, ev = self._find_selected_event()
         if ev is None:
             return
-        plan = self._active_plan()
-        if plan is self.project.editing_plan:
-            self.history.push(self.project.editing_plan)
+        self.history.push(self.project.editing_plan)
+        plan = self.project.editing_plan
         start_ms = self._inspector_widgets["start_ms"].value()
 
         if kind == "fx":

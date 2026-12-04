@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .manual_ai_director.policies import DirectorAnalysisState
 from .manual_editing_plan import (
     EDITING_PRESET_CATALOG,
     ManualEditingPlan,
@@ -141,22 +140,6 @@ class DirectorSettings:
     effect_frequency: str = "Medium"
     humor_style: str = "Contextual"
     review: bool = True
-    # Phase 4 AI Comedy Director controls (defaults preserve Phase 1–3 offline behavior)
-    mode: str = "text"  # "manual" | "text" | "visual"
-    provider: str = ""
-    model: str = ""
-    allow_visual_effects: bool = True
-    allow_subtitles: bool = True
-    allow_transitions: bool = True
-    allow_sfx: bool = True
-    allow_overlays: bool = True
-    allow_visual_frames: bool = False
-    max_input_tokens: int = 6000
-    max_output_tokens: int = 2000
-    max_requests: int = 4
-    max_sampled_frames: int = 9
-    max_repair_attempts: int = 1
-    auto_apply: bool = False
 
 
 @dataclass
@@ -231,7 +214,6 @@ class ManualProject:
     created_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     subtitles: ManualSubtitleState = field(default_factory=ManualSubtitleState)
     editing_plan: ManualEditingPlan = field(default_factory=ManualEditingPlan)
-    director_state: DirectorAnalysisState = field(default_factory=DirectorAnalysisState)
 
     def composition(self) -> tuple[tuple[ClipRange, int, int], ...]:
         """Return ranges and their half-open positions in the hard-cut composition."""
