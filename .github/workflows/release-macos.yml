@@ -48,6 +48,7 @@ jobs:
           test -f "$app/Contents/Resources/autoclip.icns"
           test -z "$(find "$app" \( -name checkout_root.txt -o -name settings.json -o -name credentials.json -o -name '*.sqlite*' -o -name '.git' -o -name '*.safetensors' \) -print)"
           codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose=2 "$app" || true
           export AUTOCLIP_DATA_DIR="$smoke/data"
           "$bin" --dependency-worker --system-info
           open -W "$app" --args --open-dependencies &
@@ -60,7 +61,8 @@ jobs:
           done
           grep -q 'Ready to create' "$log"
           test -d "$AUTOCLIP_DATA_DIR/runtime"
-          osascript -e 'tell application id "com.autoclip.studio" to quit'
+          app_pid=$(pgrep -x AutoClipStudio)
+          kill -TERM "$app_pid"
           wait "$waiter"
           grep -q 'exited with code 0' "$log"
       - uses: actions/upload-artifact@v4

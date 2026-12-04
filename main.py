@@ -1,6 +1,7 @@
 import ctypes
 import logging
 import os
+import signal
 import sys
 
 # On macOS, Qt 6.8's FFmpeg multimedia backend fails to resample 48 kHz AAC audio for
@@ -72,6 +73,15 @@ def main() -> int:
         activation_timer = QTimer(app, interval=120)
         activation_timer.timeout.connect(activate_existing_window)
         activation_timer.start()
+
+        if sys.platform == "darwin":
+            def close_on_termination(_signum, _frame) -> None:
+                if window is None:
+                    app.quit()
+                else:
+                    QTimer.singleShot(0, window.close)
+
+            signal.signal(signal.SIGTERM, close_on_termination)
         if not has_native_splash:
             splash = StartupSplashScreen()
             splash.show()
