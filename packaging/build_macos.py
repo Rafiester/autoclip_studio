@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,12 +29,15 @@ def _ensure_icns(icns_path: Path) -> Path:
         )
 
 
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
+
 INFO_PLIST = {
     "CFBundleName": "AutoClip Studio",
     "CFBundleDisplayName": "AutoClip Studio",
     "CFBundleIdentifier": "com.autoclip.studio",
-    "CFBundleVersion": "1.0.0",
-    "CFBundleShortVersionString": "1.0.0",
+    "CFBundleVersion": VERSION,
+    "CFBundleShortVersionString": VERSION,
     "CFBundlePackageType": "APPL",
     "CFBundleExecutable": "AutoClipStudio",
     "CFBundleIconFile": "autoclip.icns",
@@ -94,15 +100,17 @@ def build_dmg(app_bundle: Path, dmg_path: Path) -> Path:
     if sys.platform != "darwin":
         raise RuntimeError("DMG creation requires macOS hdiutil.")
     dmg_path.parent.mkdir(parents=True, exist_ok=True)
-    if dmg_path.exists():
-        dmg_path.unlink()
-    subprocess.run(
-        [
-            "hdiutil", "create", "-volname", "AutoClip Studio",
-            "-srcfolder", str(app_bundle), "-ov", "-format", "UDZO", str(dmg_path),
-        ],
-        check=True,
-    )
+    with tempfile.TemporaryDirectory(prefix="autoclip-dmg-") as staging:
+        staged = Path(staging)
+        subprocess.run(["ditto", str(app_bundle), str(staged / app_bundle.name)], check=True)
+        (staged / "Applications").symlink_to("/Applications")
+        subprocess.run(
+            [
+                "hdiutil", "create", "-volname", "AutoClip Studio",
+                "-srcfolder", staging, "-ov", "-format", "UDZO", str(dmg_path),
+            ],
+            check=True,
+        )
     print(f"Built DMG package: {dmg_path}", flush=True)
     return dmg_path
 
@@ -110,11 +118,24 @@ def build_dmg(app_bundle: Path, dmg_path: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist" / "macos")
-    parser.add_argument("--dmg", action="store_true", help="Also build AutoClip Studio.dmg (macOS only).")
+    parser.add_argument("--dmg", action="store_true", help="Build a self-contained arm64 app and release DMG.")
     args = parser.parse_args()
-    app = build_app_bundle(args.output_dir)
     if args.dmg:
-        build_dmg(app, args.output_dir / "AutoClip Studio.dmg")
+        if sys.platform != "darwin" or platform.machine() != "arm64":
+            parser.error("--dmg requires native Apple Silicon macOS")
+        output = args.output_dir.resolve()
+        subprocess.run(
+            [
+                sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+                "--distpath", str(output), "--workpath", str(ROOT / "build" / "macos"),
+                str(PACKAGING / "AutoClipStudio.spec"),
+            ],
+            check=True,
+        )
+        app = output / "AutoClip Studio.app"
+        build_dmg(app, output / f"AutoClip-Studio-v{VERSION}-macOS-arm64.dmg")
+    else:
+        build_app_bundle(args.output_dir)
     return 0
 
 

@@ -241,7 +241,11 @@ def yt_dlp_command() -> list[str]:
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
     if getattr(sys, "frozen", False) and downloader is None:
-        raise FileNotFoundError("The bundled yt-dlp executable is missing. Restore the complete application folder.")
+        from .platform_utils import venv_python_path
+
+        python = venv_python_path(APP_ROOT)
+        if not python.is_file():
+            raise FileNotFoundError("Install yt-dlp in Settings ? Dependencies.")
     command = [str(downloader)] if downloader else [str(python), "-m", "yt_dlp"]
     runtime = detect_js_runtime()
     if runtime:

@@ -122,6 +122,13 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--dependency-worker"]:
+        from scripts.setup import main as run_dependency_setup
+
+        sys.argv.pop(1)
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        raise SystemExit(run_dependency_setup())
     exit_code = main()
     if getattr(sys, "frozen", False):
         # Qt has drained the workers, the database writes are committed, and Job

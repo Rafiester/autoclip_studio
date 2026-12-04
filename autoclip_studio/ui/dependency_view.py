@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..config import SettingsStore
 from ..dependencies import (
+    dependency_setup_command,
     CATEGORY_LABELS, CATEGORY_ORDER, DependencyStatus, PackageManagerInfo,
     check_yt_dlp_update, detect_package_manager, download_whisper_model_checked,
     format_bytes, inspect_all_dependencies, inspect_whisper_models,
@@ -211,24 +212,8 @@ class _SetupStreamWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        setup_py = APP_ROOT / "scripts" / "setup.py"
-        if not setup_py.is_file():
-            self.finished.emit({"ok": False, "cancelled": False, "error": "scripts/setup.py was not found."})
-            return
-
-        py_exe = Path(sys.executable)
-        if os.name == "nt" and py_exe.name.lower() == "pythonw.exe":
-            console_py = py_exe.with_name("python.exe")
-            if console_py.is_file():
-                py_exe = console_py
-
-        args = [str(py_exe), str(setup_py), "--json-progress", "--no-tests"]
-        if self.repair_only:
-            args.append("--repair-only")
-        if self.cloud_only:
-            args.append("--cloud-only")
-
         try:
+            args = dependency_setup_command(repair_only=self.repair_only, cloud_only=self.cloud_only)
             proc = subprocess.Popen(
                 args,
                 cwd=APP_ROOT,

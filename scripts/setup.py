@@ -42,7 +42,8 @@ else:
     import fcntl
 
 
-ROOT = Path(__file__).resolve().parent.parent
+FROZEN = getattr(sys, "frozen", False)
+ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent
 
 
 def _data_root() -> Path:
@@ -1250,10 +1251,12 @@ def ensure_runtime(
               name="Final Validation", state="Verifying",
               detail="Running final runtime, import, and media validation",
               overall_percent=97, overall_mode="estimated")
-        if use_cloud:
-            run(PYTHON, "-c", "import PySide6, cv2, av, yt_dlp, autoclip_studio; print('IMPORTS_OK')", timeout=30)
-        else:
-            run(PYTHON, "-c", "import PySide6, cv2, av, yt_dlp, faster_whisper, autoclip_studio; print('IMPORTS_OK')", timeout=30)
+        modules = ["PySide6", "cv2", "av", "yt_dlp"]
+        if not use_cloud:
+            modules.append("faster_whisper")
+        if not FROZEN:
+            modules.append("autoclip_studio")
+        run(PYTHON, "-c", f"import {', '.join(modules)}; print('IMPORTS_OK')", timeout=30)
         counts["required_validated"] += 1
 
         duration = round(time.monotonic() - started_at, 2)

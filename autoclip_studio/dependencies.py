@@ -208,7 +208,7 @@ def detect_package_manager(root: Path | None = None, python_exe: Path | None = N
     """Detect the active package installer cleanly, supporting uv-without-pip and pip-managed venvs."""
     app_root = root or APP_ROOT
     py = python_exe or venv_python_path(app_root, windowed=False)
-    if not py.is_file():
+    if not py.is_file() and not getattr(sys, "frozen", False):
         py = Path(sys.executable)
 
     uv_bin: Path | None = None
@@ -504,7 +504,7 @@ def check_yt_dlp_update(*, timeout: int = 10, state_path: Path | None = None) ->
 def validate_yt_dlp(python_exe: Path | None = None) -> tuple[bool, str]:
     """Verify yt-dlp CLI, version output, and YouTube extractor import cleanly."""
     py = python_exe or venv_python_path(APP_ROOT, windowed=False)
-    if not py.is_file():
+    if not py.is_file() and not getattr(sys, "frozen", False):
         py = Path(sys.executable)
     try:
         ver_res = subprocess.run(
@@ -542,7 +542,7 @@ def update_yt_dlp(
         raise ValueError(f"Refusing non-stable yt-dlp version '{target_version}'. Only stable releases are supported.")
 
     py = python_exe or venv_python_path(root or APP_ROOT, windowed=False)
-    if not py.is_file():
+    if not py.is_file() and not getattr(sys, "frozen", False):
         py = Path(sys.executable)
 
     prev_ok, prev_ver = validate_yt_dlp(py)
@@ -600,6 +600,29 @@ def install_yunet_asd_model(
     return target
 
 
+def dependency_setup_command(*, repair_only: bool = True, cloud_only: bool = False) -> list[str]:
+    executable = Path(sys.executable)
+    if getattr(sys, "frozen", False):
+        if os.name == "nt":
+            executable = executable.with_name("AutoClipSetupWorker.exe")
+        args = [str(executable), "--dependency-worker"]
+    else:
+        setup_py = APP_ROOT / "scripts" / "setup.py"
+        if not setup_py.is_file():
+            raise FileNotFoundError("scripts/setup.py was not found.")
+        if executable.name.lower() == "pythonw.exe":
+            console_python = executable.with_name("python.exe")
+            if console_python.is_file():
+                executable = console_python
+        args = [str(executable), str(setup_py)]
+    args.extend(("--no-tests", "--json-progress"))
+    if repair_only:
+        args.append("--repair-only")
+    if cloud_only:
+        args.append("--cloud-only")
+    return args
+
+
 def repair_component(
     component_id: str,
     *,
@@ -607,7 +630,9 @@ def repair_component(
     cloud_only: bool = False,
 ) -> str:
     """Selectively repair or install a single managed component without clobbering other versions."""
-    if component_id == "yt_dlp":
+    if component_id == "yt_dlp" and (
+        not getattr(sys, "frozen", False) or venv_python_path(APP_ROOT).is_file()
+    ):
         info = update_yt_dlp(is_job_active=is_job_active)
         return f"yt-dlp {info['installed_version']} verified and ready."
     if component_id == "yunet_asd_model":
@@ -619,12 +644,7 @@ def repair_component(
         path = download_whisper_model_checked("large-v3-turbo")
         return f"Whisper large-v3-turbo ready at {path}"
 
-    setup_py = APP_ROOT / "scripts" / "setup.py"
-    if not setup_py.is_file():
-        raise FileNotFoundError("scripts/setup.py was not found.")
-    args = [sys.executable, str(setup_py), "--repair-only", "--no-tests"]
-    if cloud_only:
-        args.append("--cloud-only")
+    args = dependency_setup_command(cloud_only=cloud_only)
     res = subprocess.run(
         args, cwd=APP_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=600, stdin=subprocess.DEVNULL, creationflags=subprocess_creation_flags(),
@@ -857,7 +877,12 @@ def inspect_all_dependencies(
                 resolve_tools_dir(APP_ROOT) / "package" / ("yt-dlp.exe" if os.name == "nt" else "yt-dlp")
             )
             try:
-                inst = importlib.metadata.version("yt-dlp")
+                if getattr(sys, "frozen", False):
+                    ok, inst = validate_yt_dlp()
+                    if not ok:
+                        raise importlib.metadata.PackageNotFoundError("yt-dlp")
+                else:
+                    inst = importlib.metadata.version("yt-dlp")
                 below_floor = version_tuple(inst) < version_tuple(expected)
                 has_newer = bool(avail and version_tuple(avail) > version_tuple(inst))
                 update_avail = below_floor or has_newer
@@ -1169,6 +1194,15 @@ def _local_speech_engine_available(speech_settings: SpeechSettings | None = None
     return False
 
 
+def _youtube_downloader_available() -> bool:
+    if getattr(sys, "frozen", False):
+        return bool(bundled_binary("yt-dlp")) or (
+            venv_python_path(APP_ROOT).is_file()
+            and (_venv_site_packages(APP_ROOT) / "yt_dlp").is_dir()
+        )
+    return _module_available("yt_dlp") or _tool_available("yt-dlp")
+
+
 def has_missing_dependencies(
     *,
     cloud_only: bool = False,
@@ -1179,7 +1213,7 @@ def has_missing_dependencies(
     missing: list[str] = []
     if not (_tool_available("ffmpeg") and _tool_available("ffprobe")):
         missing.append("FFmpeg & FFprobe")
-    if not (_module_available("yt_dlp") or _tool_available("yt-dlp")):
+    if not (_youtube_downloader_available()):
         missing.append("yt-dlp")
     for mod, label in (("av", "PyAV"), ("cv2", "OpenCV"), ("numpy", "NumPy")):
         if not _module_available(mod):
@@ -1211,7 +1245,7 @@ def check_feature_dependencies(
     missing: list[str] = []
 
     if feature == "youtube_download":
-        if not (_module_available("yt_dlp") or _tool_available("yt-dlp")):
+        if not (_youtube_downloader_available()):
             missing.append("yt-dlp")
         if not _tool_available("ffmpeg"):
             missing.append("FFmpeg")
@@ -1225,7 +1259,7 @@ def check_feature_dependencies(
             )
         return True, "", []
 
-    if feature in {"video_processing", "manual_export"}:
+    if feature == "video_processing":
         if not (_tool_available("ffmpeg") and _tool_available("ffprobe")):
             missing.append("FFmpeg & FFprobe")
         for mod, label in (("av", "PyAV"), ("cv2", "OpenCV"), ("numpy", "NumPy")):

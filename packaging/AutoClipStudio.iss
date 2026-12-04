@@ -7,6 +7,10 @@
 AppId={{16022052-DEA3-4321-B240-28D17423C827}
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppPublisher=Rafiester
+AppPublisherURL=https://github.com/Rafiester/autoclip_studio
+VersionInfoVersion={#AppVersion}.0
+MinVersion=10.0.22000
 DefaultDirName={localappdata}\Programs\AutoClip Studio
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
@@ -15,7 +19,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
 SetupIconFile=..\autoclip_studio\assets\autoclip.ico
 OutputDir=..\release
-OutputBaseFilename=AutoClipStudio-Setup-x64
+OutputBaseFilename=AutoClip-Studio-v{#AppVersion}-Windows-x64-Setup
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -25,7 +29,7 @@ CloseApplications=yes
 Source: "..\dist\windows\standalone\AutoClipStudio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Tasks]
-Name: desktopicon; Description: "Create a desktop shortcut"
+Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelId}"

@@ -64,3 +64,8 @@ credentials.json
 Thumbs.db
 desktop.ini
 
+
+# Release artifacts built outside the standard output directories
+/AutoClip-Studio-v*-Windows-x64-Setup.exe
+/AutoClip-Studio-v*-macOS-arm64.dmg
+/SHA256SUMS.txt

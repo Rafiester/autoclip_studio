@@ -85,7 +85,7 @@ def test_dependency_manager_checks_real_files_over_stale_state_flags(tmp_path: P
     assert by_id["python_venv"].state == "Missing"
     assert by_id["ffmpeg"].state == "Missing"
     assert by_id["audio_enhancement_optional"].state == "Optional"
-    assert by_id["speaker_diarization_optional"].state == "Optional"
+    assert "speaker_diarization_optional" not in by_id
 
 
 def test_centralized_runtime_layout_and_environment(tmp_path: Path, monkeypatch) -> None:
@@ -325,9 +325,6 @@ def test_optional_imports_are_lazy_for_minimal_gui_bootstrap(monkeypatch) -> Non
         "autoclip_studio.smart_reframe",
         "autoclip_studio.thumbnails",
         "autoclip_studio.tracking",
-        "autoclip_studio.manual_assets",
-        "autoclip_studio.manual_speakers",
-        "autoclip_studio.manual_ai_director.context_builder",
         "autoclip_studio.ui.clips_workspace",
         "autoclip_studio.ui.local_preview",
         "autoclip_studio.pipeline",

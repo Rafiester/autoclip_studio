@@ -1,7 +1,7 @@
 """Centralized runtime, dependency, model, cache, and temp path resolution for AutoClip Studio.
 
 All application-managed downloadable components (managed Python builds, virtual
-environments, CLI media tools, Whisper/MLX/diarization/audio-enhancement models,
+environments, CLI media tools, Whisper/MLX/audio-enhancement models,
 package caches, Python bytecode caches, and temporary scratch files) resolve
 through this module so paths are never scattered or hardcoded across the codebase.
 
@@ -138,10 +138,6 @@ class RuntimeLayout:
         return self.models_dir
 
     @property
-    def diarization_models_dir(self) -> Path:
-        return self.models_dir / "diarization"
-
-    @property
     def audio_enhancement_models_dir(self) -> Path:
         return self.models_dir / "audio_enhancement"
 
@@ -193,6 +189,8 @@ def build_runtime_layout(
 
 def resolve_venv_dir(root: Path | None = None, layout: RuntimeLayout | None = None) -> Path:
     """Resolve the active project virtual environment (`runtime/venv` primary, valid `.venv` legacy fallback)."""
+    if getattr(sys, "frozen", False) and root == RUNTIME_LAYOUT.app_root:
+        root = None
     active_root = root or (layout or RUNTIME_LAYOUT).app_root
     rt_venv = (root / "runtime" / "venv") if root is not None else (layout or RUNTIME_LAYOUT).venv_dir
     legacy_venv = active_root / ".venv"
@@ -206,6 +204,8 @@ def resolve_venv_dir(root: Path | None = None, layout: RuntimeLayout | None = No
 
 def resolve_python_dir(root: Path | None = None, layout: RuntimeLayout | None = None) -> Path:
     """Resolve the managed Python directory (`runtime/python` primary, valid `.runtime` legacy fallback)."""
+    if getattr(sys, "frozen", False) and root == RUNTIME_LAYOUT.app_root:
+        root = None
     active_root = root or (layout or RUNTIME_LAYOUT).app_root
     rt_py = (root / "runtime" / "python") if root is not None else (layout or RUNTIME_LAYOUT).python_dir
     legacy_py = active_root / ".runtime"
@@ -219,6 +219,8 @@ def resolve_python_dir(root: Path | None = None, layout: RuntimeLayout | None = 
 
 def resolve_tools_dir(root: Path | None = None, layout: RuntimeLayout | None = None) -> Path:
     """Resolve the managed tools directory (`runtime/tools` primary, `tools` legacy fallback)."""
+    if getattr(sys, "frozen", False) and root == RUNTIME_LAYOUT.app_root:
+        root = None
     if root is not None:
         rt_tools = root / "runtime" / "tools"
         legacy_tools = root / "tools"
