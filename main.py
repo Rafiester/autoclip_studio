@@ -10,6 +10,10 @@ import sys
 if sys.platform == "darwin":
     os.environ.setdefault("QT_MEDIA_BACKEND", "darwin")
 
+from autoclip_studio.runtime_paths import configure_runtime_environment
+
+configure_runtime_environment()
+
 from autoclip_studio.app_identity import (APP_NAME, DesktopInstance, activate_window, configure_qt_identity,
                                           set_source_relaunch_properties, set_windows_app_id)
 from autoclip_studio.diagnostics import LOG, configure_logging, log_error
@@ -44,8 +48,18 @@ def main() -> int:
         def attach_main_window(main_window) -> None:
             nonlocal window
             window = main_window
-            launcher = APP_ROOT / "AutoClipStudio.exe"
-            if os.name == "nt" and not getattr(sys, "frozen", False) and launcher.is_file():
+            launcher = next(
+                (
+                    candidate
+                    for candidate in (
+                        APP_ROOT / "dist" / "windows" / "AutoClip Studio.exe",
+                        APP_ROOT / "AutoClipStudio.exe",
+                    )
+                    if candidate.is_file()
+                ),
+                None,
+            )
+            if os.name == "nt" and not getattr(sys, "frozen", False) and launcher is not None:
                 try:
                     set_source_relaunch_properties(window, launcher)
                 except Exception as error:

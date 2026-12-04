@@ -56,6 +56,77 @@ def test_clean_vs_configured_and_cloud_only_and_cuda_inspection(tmp_path: Path, 
     assert "cloud-only" in by_id["whisper_model_large_v3_turbo"].detail.lower()
 
 
+def test_dependency_manager_checks_real_files_over_stale_state_flags(tmp_path: Path, monkeypatch) -> None:
+    fake_root = tmp_path / "checkout"
+    fake_root.mkdir()
+    data_dir = tmp_path / "appdata"
+    monkeypatch.setenv("AUTOCLIP_DATA_DIR", str(data_dir))
+    deps.save_dependency_state(
+        {
+            "last_setup_ok": True,
+            "yt_dlp_version": "2099.01.01",
+            "setup_summary": {"ok": True, "required_validated": 9},
+        },
+        path=data_dir / "dependency_state.json",
+    )
+    monkeypatch.setattr(deps, "APP_ROOT", fake_root)
+    monkeypatch.setattr(deps, "DATA_ROOT", data_dir)
+    monkeypatch.setattr(deps, "MODEL_CACHE", data_dir / "runtime" / "models")
+    monkeypatch.setattr(deps, "gpu_info", lambda: None)
+    monkeypatch.setattr(deps, "python_cuda", lambda: False)
+    monkeypatch.setattr(deps, "subtitle_edit_engine", lambda: None)
+    monkeypatch.setattr(deps, "find_executable", lambda *_a: None)
+    monkeypatch.setattr(deps, "find_model", lambda *_a: None)
+    monkeypatch.setattr(deps, "bundled_binary", lambda *_a, **_kw: None)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+
+    by_id = {s.spec.id: s for s in deps.inspect_all_dependencies(target_system="windows")}
+    assert by_id["uv"].state == "Missing"
+    assert by_id["python_venv"].state == "Missing"
+    assert by_id["ffmpeg"].state == "Missing"
+    assert by_id["audio_enhancement_optional"].state == "Optional"
+    assert by_id["speaker_diarization_optional"].state == "Optional"
+
+
+def test_centralized_runtime_layout_and_environment(tmp_path: Path, monkeypatch) -> None:
+    from autoclip_studio import runtime_paths as rp
+
+    checkout = tmp_path / "repo"
+    (checkout / "scripts").mkdir(parents=True)
+    (checkout / "scripts" / "setup.py").write_text("# setup\n", encoding="utf-8")
+    (checkout / "main.py").write_text("# main\n", encoding="utf-8")
+    data_dir = tmp_path / "user_data"
+
+    monkeypatch.delenv("AUTOCLIP_DATA_DIR", raising=False)
+    monkeypatch.delenv("AUTOCLIP_RUNTIME_DIR", raising=False)
+    layout = rp.build_runtime_layout(app_root=checkout, data_root=data_dir)
+    assert layout.runtime_root == checkout / "runtime"
+    assert layout.python_dir == checkout / "runtime" / "python"
+    assert layout.venv_dir == checkout / "runtime" / "venv"
+    assert layout.tools_dir == checkout / "runtime" / "tools"
+    assert layout.models_dir == checkout / "runtime" / "models"
+    assert layout.cache_dir == checkout / "runtime" / "cache"
+    assert layout.temp_dir == checkout / "runtime" / "temp"
+
+    fake_env: dict[str, str] = {}
+    env_map = rp.configure_runtime_environment(layout, force=True, target_env=fake_env)
+    assert fake_env == env_map
+    assert Path(env_map["PYTHONPYCACHEPREFIX"]) == layout.pycache_dir
+    assert Path(env_map["HF_HUB_CACHE"]) == layout.models_dir
+    assert Path(env_map["UV_PYTHON_INSTALL_DIR"]) == layout.python_dir
+    assert Path(env_map["UV_CACHE_DIR"]) == layout.uv_cache_dir
+    assert Path(env_map["TORCH_HOME"]) == layout.torch_home_dir
+    assert Path(env_map["DEEPFILTERNET_CACHE"]) == layout.deepfilternet_models_dir
+
+    # Installed / macOS .app bundle paths must never place runtime inside protected .app Contents
+    app_bundle = tmp_path / "AutoClip Studio.app" / "Contents" / "Resources"
+    app_bundle.mkdir(parents=True)
+    monkeypatch.setenv("AUTOCLIP_DATA_DIR", str(data_dir))
+    isolated_rt = rp.resolve_runtime_root(app_root=app_bundle, data_root=data_dir)
+    assert isolated_rt == data_dir / "runtime"
+    assert ".app" not in str(isolated_rt)
+
+
 def test_resumable_download_partial_recovery_and_sha256_corruption(tmp_path: Path, monkeypatch) -> None:
     payload = b"AutoClipStudio-BinaryPayload-" * 4096
     digest = hashlib.sha256(payload).hexdigest()

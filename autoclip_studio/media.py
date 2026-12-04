@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -12,7 +13,6 @@ from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
 from math import isfinite
 from pathlib import Path
-from tempfile import mkdtemp
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
@@ -31,7 +31,7 @@ from .download_state import (
     workspace_key_for,
     workspace_path_for,
 )
-from .paths import CACHE_DIR, bundled_binary
+from .paths import CACHE_DIR, TOOLS_DIR, bundled_binary, make_temp_dir
 from .process import CancelledError, PausedError, ProcessManager, find_media_tool
 
 
@@ -211,6 +211,9 @@ def detect_js_runtime() -> tuple[str, str] | None:
     deno = bundled_binary("deno")
     if deno and deno.is_file():
         return ("deno", str(deno))
+    node_bundled = bundled_binary("node") or (TOOLS_DIR / "nodejs" / ("node.exe" if os.name == "nt" else "node"))
+    if node_bundled.is_file():
+        return ("node", str(node_bundled))
 
     candidates: list[tuple[str, list[str]]] = [
         ("deno", [shutil.which("deno") or "", "/opt/homebrew/bin/deno", "/usr/local/bin/deno", str(Path.home() / ".deno" / "bin" / "deno")]),
@@ -566,7 +569,7 @@ def acquire_source(
                 destination = downloads / video.name
                 video.replace(destination)
             else:
-                dest_dir = job_dir / "download" if job_dir else Path(mkdtemp(prefix="autoclip-download-"))
+                dest_dir = job_dir / "download" if job_dir else make_temp_dir(prefix="autoclip-download-")
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 destination = dest_dir / video.name
                 video.replace(destination)

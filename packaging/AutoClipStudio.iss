@@ -13,7 +13,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
-SetupIconFile=..\build\assets\autoclip.ico
+SetupIconFile=..\autoclip_studio\assets\autoclip.ico
 OutputDir=..\release
 OutputBaseFilename=AutoClipStudio-Setup-x64
 Compression=lzma2/fast
@@ -22,7 +22,7 @@ WizardStyle=modern
 CloseApplications=yes
 
 [Files]
-Source: "..\dist\AutoClipStudio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\windows\standalone\AutoClipStudio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"

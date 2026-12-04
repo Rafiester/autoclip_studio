@@ -43,9 +43,42 @@ else:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-TOOLS = ROOT / "tools"
+
+
+def _data_root() -> Path:
+    configured = os.environ.get("AUTOCLIP_DATA_DIR", "").strip()
+    if configured:
+        p = Path(configured).expanduser()
+        return p if p.is_absolute() else (ROOT / p).resolve()
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "AutoClip Studio"
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        return Path(local_app) / "AutoClip" / "AutoClip Studio"
+    return Path.home() / ".local" / "share" / "AutoClip Studio"
+
+
+def _runtime_root() -> Path:
+    configured = os.environ.get("AUTOCLIP_RUNTIME_DIR", "").strip()
+    if configured:
+        p = Path(configured).expanduser()
+        return p if p.is_absolute() else (ROOT / p).resolve()
+    if not getattr(sys, "frozen", False) and (ROOT / "scripts" / "setup.py").is_file() and (ROOT / "main.py").is_file():
+        return ROOT / "runtime"
+    return _data_root() / "runtime"
+
+
+RUNTIME = _runtime_root()
+PYTHON_DIR = RUNTIME / "python"
+VENV_DIR = RUNTIME / "venv"
+TOOLS = RUNTIME / "tools"
+MODELS = RUNTIME / "models"
+CACHE = RUNTIME / "cache"
+TEMP = RUNTIME / "temp"
+UV_CACHE = CACHE / "uv"
+PYCACHE = CACHE / "pycache"
 UV = TOOLS / ("uv.exe" if os.name == "nt" else "uv")
-PYTHON = ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3")
+PYTHON = VENV_DIR / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3")
 PYTHONW = PYTHON.with_name("pythonw.exe") if os.name == "nt" else PYTHON
 FFMPEG = TOOLS / "ffmpeg"
 REQUIREMENTS = ROOT / "requirements.txt"
@@ -53,6 +86,24 @@ MANIFEST = ROOT / "scripts" / "dependencies.json"
 TOOLCHAIN = ROOT / "scripts" / "toolchain.json"
 FFMPEG_RELEASE = "ffmpeg-9.1-essentials_build"
 FFMPEG_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+
+
+def ensure_runtime_directories() -> Path:
+    """Create the consolidated runtime directory hierarchy without downloading dependencies."""
+    rt = _runtime_root()
+    for directory in (
+        rt,
+        rt / "python",
+        rt / "tools",
+        rt / "models",
+        rt / "cache",
+        rt / "temp",
+        rt / "cache" / "uv",
+        rt / "cache" / "pycache",
+        rt / "cache" / "huggingface",
+    ):
+        directory.mkdir(parents=True, exist_ok=True)
+    return rt
 
 # Packages where newer stable versions installed by the user must ALWAYS be preserved.
 ALLOW_NEWER_PACKAGES = {"yt-dlp", "yt-dlp-ejs", "mlx-whisper"}
@@ -99,19 +150,6 @@ def _redact(message: str) -> str:
     text = _BEARER.sub("[REDACTED]", text)
     text = _PROVIDER_KEY.sub("[REDACTED]", text)
     return _URL_USERINFO.sub(r"\1[REDACTED]@", text)
-
-
-def _data_root() -> Path:
-    configured = os.environ.get("AUTOCLIP_DATA_DIR", "").strip()
-    if configured:
-        p = Path(configured).expanduser()
-        return p if p.is_absolute() else (ROOT / p).resolve()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "AutoClip Studio"
-    local_app = os.environ.get("LOCALAPPDATA", "").strip()
-    if local_app:
-        return Path(local_app) / "AutoClip" / "AutoClip Studio"
-    return Path.home() / ".local" / "share" / "AutoClip Studio"
 
 
 def _setup_log_path() -> Path:
@@ -341,12 +379,15 @@ def _detect_system_info() -> dict[str, Any]:
 
 def _detect_js_runtime() -> tuple[str, str] | None:
     suffix = ".exe" if os.name == "nt" else ""
-    bundled_deno = TOOLS / f"deno{suffix}"
-    if bundled_deno.is_file():
-        return ("deno", str(bundled_deno))
-    bundled_package_deno = TOOLS / "package" / f"deno{suffix}"
-    if bundled_package_deno.is_file():
-        return ("deno", str(bundled_package_deno))
+    for bundled in (
+        TOOLS / f"deno{suffix}",
+        TOOLS / "package" / f"deno{suffix}",
+        TOOLS / f"node{suffix}",
+        TOOLS / "nodejs" / f"node{suffix}",
+    ):
+        if bundled.is_file():
+            kind = "node" if "node" in bundled.name.lower() else "deno"
+            return (kind, str(bundled))
     for name in ("deno", "node", "bun", "quickjs", "qjs"):
         found = shutil.which(name)
         if found:
@@ -356,7 +397,8 @@ def _detect_js_runtime() -> tuple[str, str] | None:
 
 @contextlib.contextmanager
 def _bootstrap_lock(timeout_seconds: float = 2.0) -> Iterator[None]:
-    lock_path = ROOT / ".setup.lock"
+    rt = ensure_runtime_directories()
+    lock_path = rt / ".setup.lock"
     handle = lock_path.open("a+", encoding="utf-8")
     acquired = False
     deadline = time.monotonic() + timeout_seconds
@@ -387,10 +429,21 @@ def _bootstrap_lock(timeout_seconds: float = 2.0) -> Iterator[None]:
 
 
 def _base_env() -> dict[str, str]:
+    rt = ensure_runtime_directories()
     env = {
         **os.environ,
-        "UV_PYTHON_INSTALL_DIR": str(ROOT / ".runtime"),
-        "UV_CACHE_DIR": str(ROOT / ".uv-cache"),
+        "AUTOCLIP_RUNTIME_DIR": str(rt),
+        "AUTOCLIP_TEMP_DIR": str(rt / "temp"),
+        "UV_PYTHON_INSTALL_DIR": str(rt / "python"),
+        "UV_CACHE_DIR": str(rt / "cache" / "uv"),
+        "PYTHONPYCACHEPREFIX": str(rt / "cache" / "pycache"),
+        "HF_HOME": str(rt / "cache" / "huggingface"),
+        "HF_HUB_CACHE": str(rt / "models"),
+        "HF_XET_CACHE": str(rt / "cache" / "huggingface" / "xet"),
+        "TORCH_HOME": str(rt / "models" / "torch"),
+        "XDG_CACHE_HOME": str(rt / "cache" / "xdg"),
+        "DEEPFILTERNET_CACHE": str(rt / "models" / "deepfilternet"),
+        "DF_CACHE_DIR": str(rt / "models" / "deepfilternet"),
         "PYTHONIOENCODING": "utf-8",
     }
     if sys.platform == "darwin":
@@ -710,8 +763,9 @@ def ensure_uv() -> Path:
         return found
     tc = json.loads(TOOLCHAIN.read_text(encoding="utf-8"))
     pins = tc["uv_macos_arm64"] if sys.platform == "darwin" else tc["uv"]
-    TOOLS.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=TOOLS, prefix="uv-") as directory:
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    TEMP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=TEMP, prefix="uv-") as directory:
         ext = ".tar.gz" if sys.platform == "darwin" else ".zip"
         archive = Path(directory) / f"uv{ext}"
         download(
@@ -777,7 +831,9 @@ def ensure_ffmpeg() -> str:
     url = comp.get("download_url") or f"https://github.com/GyanD/codexffmpeg/releases/download/9.1/{FFMPEG_RELEASE}.zip"
     fallback = comp.get("fallback_url") or f"https://www.gyan.dev/ffmpeg/builds/packages/{FFMPEG_RELEASE}.zip"
     digest = comp.get("sha256") or FFMPEG_SHA256
-    with tempfile.TemporaryDirectory(dir=TOOLS, prefix="ffmpeg-") as directory:
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    TEMP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=TEMP, prefix="ffmpeg-") as directory:
         folder = Path(directory)
         archive = folder / "ffmpeg.zip"
         try:
@@ -924,7 +980,7 @@ def ensure_runtime(
                   state="Configuring", detail="Creating project-local .venv", overall_percent=22, overall_mode="stage")
             if not _JSON_PROGRESS:
                 print("Preparing the project-local Python environment...", flush=True)
-            _run_streaming_install([uv_bin, "venv", "--allow-existing", "--managed-python", "--python", "3.12", ROOT / ".venv"],
+            _run_streaming_install([uv_bin, "venv", "--allow-existing", "--managed-python", "--python", "3.12", VENV_DIR],
                                    component="python_venv", stage_id="virtual_env", stage_index=3, stage_start=22.0, stage_end=25.5, expected_items=2, timeout=300)
             py_ver = run(PYTHON, "-c", "import platform; print(platform.python_version())", capture=True, timeout=15).strip()
             counts["installed"] += 2
@@ -953,7 +1009,7 @@ def ensure_runtime(
                   state="Reused Existing Installation", version=py_ver, detail=f"Reusing .venv ({pm_label})",
                   component_percent=100, overall_percent=26, overall_mode="estimated")
         _emit("stage", stage_id="virtual_env", stage_index=3, stage_total=8,
-              name="Virtual Environment", state="Completed", detail=".venv validated", overall_percent=26, overall_mode="estimated")
+              name="Virtual Environment", state="Completed", detail=f"{VENV_DIR.name} validated", overall_percent=26, overall_mode="estimated")
 
         # Stage 4: Core Application Dependencies
         _emit("stage", stage_id="core_packages", stage_index=4, stage_total=8,
@@ -1077,7 +1133,7 @@ def ensure_runtime(
         counts["required_validated"] += 1
 
         use_cloud = bool(cloud_only or _user_cloud_only_setting())
-        yunet_path = ROOT / "cache" / "models" / "face_detection_yunet_2023mar.onnx"
+        yunet_path = MODELS / "face_detection_yunet_2023mar.onnx"
         if yunet_path.is_file():
             _emit("progress", id="yunet_asd_model", stage_id="transcription_models", stage_index=7, stage_total=8,
                   state="Reused Existing Installation", detail="Cached YuNet ASD model ready", component_percent=100)

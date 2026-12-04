@@ -88,17 +88,21 @@ def subprocess_creation_flags(priority_flags: int = 0) -> int:
     return 0
 
 
+from .runtime_paths import resolve_tools_dir, resolve_venv_dir
+
+
 def venv_python_path(root: Path, *, windowed: bool = False) -> Path:
+    venv_dir = resolve_venv_dir(root)
     if os.name == "nt":
         name = "pythonw.exe" if windowed else "python.exe"
-        return root / ".venv" / "Scripts" / name
-    candidate = root / ".venv" / "bin" / "python3"
-    return candidate if candidate.exists() else root / ".venv" / "bin" / "python"
+        return venv_dir / "Scripts" / name
+    candidate = venv_dir / "bin" / "python3"
+    return candidate if candidate.exists() else venv_dir / "bin" / "python"
 
 
 def uv_executable_path(root: Path) -> Path:
     name = "uv.exe" if os.name == "nt" else "uv"
-    return root / "tools" / name
+    return resolve_tools_dir(root) / name
 
 
 def marker_matches(marker: str, *, plat: str | None = None, arch: str | None = None) -> bool:

@@ -6,8 +6,11 @@ packaging_dir = Path(SPECPATH)
 root = packaging_dir.parent
 icon = root / "autoclip_studio" / "assets" / "autoclip.ico"
 assets_dir = root / "autoclip_studio" / "assets"
-ffmpeg = root / "tools" / "ffmpeg"
-helpers = root / "tools" / "package"
+tools_dir = root / "runtime" / "tools"
+if not tools_dir.is_dir():
+    tools_dir = root / "tools"
+ffmpeg = tools_dir / "ffmpeg"
+helpers = tools_dir / "package"
 media_files = [
     (str(ffmpeg / "bin" / name), "tools/ffmpeg/bin")
     for name in ("ffmpeg.exe", "ffprobe.exe")

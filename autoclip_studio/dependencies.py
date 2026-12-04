@@ -19,8 +19,9 @@ from typing import Any, Callable
 
 from .captions import TEMPLATES, _installed_fonts
 from .diagnostics import redact
-from .paths import APP_ROOT, DATA_ROOT, LOG_DIR, MODEL_CACHE, bundled_binary
+from .paths import APP_ROOT, DATA_ROOT, LOG_DIR, MODEL_CACHE, RUNTIME_LAYOUT, bundled_binary
 from .platform_utils import detect_platform, marker_matches, subprocess_creation_flags, uv_executable_path, venv_python_path
+from .runtime_paths import resolve_python_dir, resolve_tools_dir, resolve_venv_dir, runtime_env_overlay
 from .models import DEFAULT_TRANSCRIPTION_MODEL
 from .speech_engine import (
     MODELS, SpeechSettings, complete_model, cuda_libraries, download_speech_model,
@@ -279,12 +280,7 @@ def _run_package_install(
             "Neither uv nor pip is available for this virtual environment. "
             "Run First-Time Setup or install uv to manage Python dependencies."
         )
-    env = {
-        **os.environ,
-        "UV_PYTHON_INSTALL_DIR": str((root or APP_ROOT) / ".runtime"),
-        "UV_CACHE_DIR": str((root or APP_ROOT) / ".uv-cache"),
-        "PYTHONIOENCODING": "utf-8",
-    }
+    env = runtime_env_overlay(root=root)
     return subprocess.run(
         cmd, cwd=root or APP_ROOT, capture_output=True, text=True,
         encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
@@ -446,9 +442,10 @@ def _version_compatible(name: str, op: str, expected: str, installed: str) -> bo
 
 
 def _venv_site_packages(root: Path) -> Path:
+    venv_dir = resolve_venv_dir(root)
     if os.name == "nt":
-        return root / ".venv" / "Lib" / "site-packages"
-    lib_dir = root / ".venv" / "lib"
+        return venv_dir / "Lib" / "site-packages"
+    lib_dir = venv_dir / "lib"
     if lib_dir.is_dir():
         found = next(lib_dir.glob("python*/site-packages"), None)
         if found is not None:
@@ -700,7 +697,7 @@ def inspect_all_dependencies(
             ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
             py_exe = venv_python_path(APP_ROOT, windowed=False)
             pyw_exe = venv_python_path(APP_ROOT, windowed=True)
-            rt_dir = APP_ROOT / ".runtime"
+            rt_dir = resolve_python_dir(APP_ROOT)
             if (3, 11) <= sys.version_info[:2] < (3, 13) and (py_exe.is_file() or pyw_exe.is_file()):
                 reused = not rt_dir.exists()
                 statuses.append(DependencyStatus(
@@ -716,7 +713,7 @@ def inspect_all_dependencies(
                 ))
 
         elif spec.id == "python_venv":
-            venv = APP_ROOT / ".venv"
+            venv = resolve_venv_dir(APP_ROOT)
             pyw = venv_python_path(APP_ROOT, windowed=True)
             if venv.is_dir() and pyw.is_file():
                 pm = detect_package_manager(APP_ROOT)
@@ -732,7 +729,7 @@ def inspect_all_dependencies(
                 ))
 
         elif spec.id == "ffmpeg":
-            ff_dir = APP_ROOT / "tools" / "ffmpeg"
+            ff_dir = resolve_tools_dir(APP_ROOT) / "ffmpeg"
             ff_exe = bundled_binary("ffmpeg", root=APP_ROOT)
             fp_exe = bundled_binary("ffprobe", root=APP_ROOT)
             if ff_exe and fp_exe and ff_exe.is_file() and fp_exe.is_file():
@@ -837,7 +834,9 @@ def inspect_all_dependencies(
         elif spec.id == "yt_dlp":
             expected = pins.get("yt-dlp", spec.version)
             avail = avail_map.get("yt_dlp", "")
-            pkg_exe = APP_ROOT / "tools" / "package" / "yt-dlp.exe"
+            pkg_exe = bundled_binary("yt-dlp", root=APP_ROOT) or (
+                resolve_tools_dir(APP_ROOT) / "package" / ("yt-dlp.exe" if os.name == "nt" else "yt-dlp")
+            )
             try:
                 inst = importlib.metadata.version("yt-dlp")
                 below_floor = version_tuple(inst) < version_tuple(expected)
@@ -1040,6 +1039,51 @@ def inspect_all_dependencies(
         False,
         diar.detail,
         compatibility="Compatible" if diar.available else "Optional",
+    ))
+
+    enh_dirs = (
+        MODEL_CACHE / "deepfilternet",
+        MODEL_CACHE / "demucs",
+        MODEL_CACHE / "audio_enhancement",
+        MODEL_CACHE / "torch" / "hub" / "checkpoints",
+    )
+    enh_files = [
+        p
+        for d in enh_dirs
+        if d.is_dir()
+        for p in d.rglob("*")
+        if p.is_file() and p.suffix.lower() in {".onnx", ".pt", ".pth", ".th", ".bin", ".safetensors", ".tar.gz"}
+    ]
+    enh_bytes = sum(p.stat().st_size for p in enh_files)
+    enh_spec = DependencySpec(
+        id="audio_enhancement_optional",
+        name="Optional Audio Enhancement Models (DeepFilterNet / Demucs)",
+        version="optional",
+        category="local_transcription",
+        install_path=str(MODEL_CACHE / "audio_enhancement"),
+        download_url="",
+        sha256="",
+        download_size_bytes=None,
+        estimated_installed_bytes=0,
+        mandatory=False,
+        hardware_requirement="CPU / GPU (optional)",
+        integrity_method="model_files",
+        platforms=("windows", "macos"),
+        version_policy="optional",
+    )
+    statuses.append(DependencyStatus(
+        enh_spec,
+        "Ready" if enh_files else "Optional",
+        f"{len(enh_files)} file(s)" if enh_files else "Not installed",
+        str(enh_files[0].parent if enh_files else (MODEL_CACHE / "audio_enhancement")),
+        enh_bytes,
+        False,
+        (
+            f"Local audio enhancement model weights cached ({len(enh_files)} file(s))."
+            if enh_files
+            else "Optional DeepFilterNet / Demucs enhancement models are not downloaded."
+        ),
+        compatibility="Compatible" if enh_files else "Optional",
     ))
 
     return statuses

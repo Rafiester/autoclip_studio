@@ -115,16 +115,16 @@ cd autoclip_studio
 
 ### Windows
 
-Open `AutoClipStudio.exe` at the checkout root and follow first-run setup if prompted. To validate the environment or open setup explicitly, use PowerShell.
+Open `dist\windows\AutoClip Studio.exe` and follow first-run setup if prompted. To validate the environment or open setup explicitly, use PowerShell.
 
 ```powershell
-.\AutoClipStudio.exe --check
-.\AutoClipStudio.exe --setup
+& ".\dist\windows\AutoClip Studio.exe" --check
+& ".\dist\windows\AutoClip Studio.exe" --setup
 ```
 
 The setup wizard scales to the monitor’s DPI. The desktop app uses the bundled Poppins fonts and vector outlines for supported non-editable controls on Windows. Editable inputs use native Qt text rendering.
 
-Once the environment is ready, you can also run `.\.venv\Scripts\python.exe main.py`. For a locally built OneDir distribution, launch `dist\AutoClipStudio\AutoClipStudio.exe` alongside its `_internal` folder. The optional installer build writes `release\AutoClipStudio-Setup-x64.exe`.
+Once the environment is ready in `runtime\venv`, you can also run `.\runtime\venv\Scripts\python.exe main.py`. An optional PyInstaller OneDir distribution builds to `dist\windows\standalone\AutoClipStudio\AutoClipStudio.exe` and the optional installer builds to `release\AutoClipStudio-Setup-x64.exe`.
 
 ### macOS
 
@@ -132,12 +132,12 @@ From a native Apple Silicon terminal with Python 3.12 and Homebrew available:
 
 ```sh
 brew install ffmpeg-full deno
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python main.py
+python3.12 -m venv runtime/venv
+runtime/venv/bin/python -m pip install -r requirements.txt
+runtime/venv/bin/python main.py
 ```
 
-You can also launch `dist/AutoClip Studio.app` after building it locally. The bundle launches the source checkout with its prepared Python environment.
+You can also launch `dist/macos/AutoClip Studio.app` after building it locally. The bundle launches the source checkout with its prepared Python environment inside `runtime/venv`.
 
 ## Quick start
 
@@ -168,7 +168,7 @@ flowchart TD
 - The [pipeline](autoclip_studio/pipeline.py) and [worker](autoclip_studio/worker.py) coordinate progress, cancellation, preparation, analysis retries and export.
 - [Smart Detection](autoclip_studio/smart_detection.py) is deterministic and caches accepted intervals against the source, transcript, replay data and selection options.
 - [Smart Reframe](autoclip_studio/smart_reframe.py) and [Auto Director](autoclip_studio/auto_director.py) build the crop plan. [Rendering](autoclip_studio/rendering.py) encodes, validates and publishes the result.
-- [Settings](autoclip_studio/config.py) and the [data paths](autoclip_studio/paths.py) keep credentials in Windows Credential Manager or macOS Keychain. Preferences, logs, caches and job records stay in the platform data directory. Use `AUTOCLIP_DATA_DIR` to isolate a development run.
+- [Settings](autoclip_studio/config.py) and the [runtime/data paths](autoclip_studio/paths.py) keep credentials in Windows Credential Manager or macOS Keychain. Preferences, logs, and job records stay in the platform data directory, while managed runtimes, tools, models, caches, and temp files stay centralized under `runtime/` (`%LOCALAPPDATA%\AutoClip\AutoClip Studio\runtime` for installed builds). Use `AUTOCLIP_DATA_DIR` and `AUTOCLIP_RUNTIME_DIR` to isolate development runs.
 
 The default data root is `%LOCALAPPDATA%\AutoClip\AutoClip Studio` on Windows and `~/Library/Application Support/AutoClip Studio/` on macOS.
 
@@ -191,30 +191,30 @@ The default data root is `%LOCALAPPDATA%\AutoClip\AutoClip Studio` on Windows an
 Read [AGENTS.md](AGENTS.md) for the repository workflow. Use the existing virtual environment and native media tools.
 
 ```powershell
-# Windows launcher, OneDir distribution and optional installer
-.\.venv\Scripts\python.exe packaging/build.py
-.\.venv\Scripts\python.exe packaging/build.py --standalone
-.\.venv\Scripts\python.exe packaging/build.py --installer
+# Windows bootstrap launcher, optional OneDir distribution and optional installer
+.\runtime\venv\Scripts\python.exe packaging/build.py
+.\runtime\venv\Scripts\python.exe packaging/build.py --standalone
+.\runtime\venv\Scripts\python.exe packaging/build.py --installer
 ```
 
 The installer build also requires Inno Setup. Use `--iscc` to point to its compiler if needed. Building the native macOS launcher requires the Xcode Command Line Tools.
 
 ```sh
 # macOS app bundle and optional DMG
-.venv/bin/python packaging/build_macos.py
-.venv/bin/python packaging/build_macos.py --dmg
+runtime/venv/bin/python packaging/build_macos.py
+runtime/venv/bin/python packaging/build_macos.py --dmg
 ```
 
 ## Testing and quality assurance
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m tests.integration_smoke
+.\runtime\venv\Scripts\python.exe -m pytest
+.\runtime\venv\Scripts\python.exe -m tests.integration_smoke
 ```
 
 ```sh
-.venv/bin/python -m pytest
-.venv/bin/python -m tests.integration_smoke
+runtime/venv/bin/python -m pytest
+runtime/venv/bin/python -m tests.integration_smoke
 ```
 
 The suite covers ranking, job recovery, persistence, captions, output integrity and media playback. The integration smoke test creates its own media and validates a rendered MP4. See the [verification status](HANDOFF.md#verification-status) and [historical Smart Detection results](docs/archive/HANDOFF_HISTORY.md#smart-detection).

@@ -26,7 +26,7 @@ For work focused on FFmpeg, encoders, or GPU compatibility, inspect the bundled 
 - Follow explicit task-specific testing instructions. Reuse completed verification when the affected implementation has not changed and the evidence still applies.
 - For small UI or typography fixes, do minimal targeted verification and one representative native visual comparison. Run broader regression or media smoke checks only when the change affects those paths.
 - For new features or significant backend changes, run appropriate unit and regression tests, verify the affected workflow, and run smoke tests where relevant.
-- Run `-m pytest` for the selected unit tests and `-m tests.integration_smoke` when media smoke testing is relevant. Use the project interpreter at `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS. Check the relevant native entry point for startup, shutdown, or dependency changes that affect it.
+- Run `-m pytest` for the selected unit tests and `-m tests.integration_smoke` when media smoke testing is relevant. Use the project interpreter at `.\runtime\venv\Scripts\python.exe` on Windows or `runtime/venv/bin/python` on macOS. Check the relevant native entry point for startup, shutdown, or dependency changes that affect it.
 
 ## Native application identity
 

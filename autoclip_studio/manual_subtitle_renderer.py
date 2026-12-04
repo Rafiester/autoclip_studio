@@ -13,7 +13,6 @@ from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 from typing import Any, Sequence
 
 from .captions import _installed_fonts
@@ -30,7 +29,7 @@ from .manual_subtitles import (
     map_events_to_composition,
     normalize_hex_color,
 )
-from .paths import ASSETS_DIR
+from .paths import ASSETS_DIR, temp_directory
 from .process import ProcessManager, find_media_tool
 
 BUNDLED_SUBTITLE_FONTS_DIR = ASSETS_DIR / "fonts" / "poppins"
@@ -981,7 +980,7 @@ def render_accurate_subtitle_frame(
     # (gives libass exact active caption state at the requested timestamp including animation state)
     clip_events = project.subtitles.events_for_clip(clip_id, enabled_only=True)
     # Build ASS at full clip-local time and feed FFmpeg a 1-frame clip with setpts at clamped_local!
-    with TemporaryDirectory(prefix="autoclip-sub-prev-") as tmp_dir:
+    with temp_directory(prefix="autoclip-sub-prev-") as tmp_dir:
         work = Path(tmp_dir)
         ass_path = work / "preview.ass"
         _placed, font = write_manual_ass(

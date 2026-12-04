@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import Any, Callable, Sequence
 from uuid import uuid4
@@ -33,7 +33,7 @@ from .manual_subtitles import (
     segment_transcript_to_events,
 )
 from .models import DEFAULT_TRANSCRIPTION_MODEL, Transcript
-from .paths import CACHE_DIR
+from .paths import CACHE_DIR, temp_directory
 from .process import CancelledError, ProcessManager, find_media_tool
 from .speech_engine import SpeechSettings
 from .transcription import SpeechProgress, transcribe
@@ -408,7 +408,7 @@ def transcribe_selected_clips(
     emit_progress(0, "Preparing selected audio")
     completed_selected_ms = 0
 
-    with TemporaryDirectory(prefix="autoclip-manual-asr-") as tmp_root:
+    with temp_directory(prefix="autoclip-manual-asr-") as tmp_root:
         tmp_dir = Path(tmp_root)
         for item_idx, (clip_idx, clip, track_pos, track, window) in enumerate(work_items, start=1):
             manager.check_cancelled()

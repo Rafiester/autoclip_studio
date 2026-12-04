@@ -10,9 +10,10 @@ import sys
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import mkdtemp
 
-from .paths import APP_ROOT, DATA_ROOT, MODEL_CACHE
+from .paths import APP_ROOT, DATA_ROOT, MODEL_CACHE, TOOLS_DIR, temp_directory
+from .runtime_paths import resolve_tools_dir, runtime_env_overlay
 
 try:
     import psutil
@@ -27,7 +28,7 @@ except ImportError:  # pragma: no cover
 MODELS = ("tiny", "base", "small", "small-q4", "medium", "large-v2", "large-v3", "large-v3-turbo", "large-v3-turbo-q4")
 XXL_NAME = "faster-whisper-xxl.exe"
 XXL_RELEASES = "https://github.com/Purfview/whisper-standalone-win/releases"
-XXL_INSTALLS = DATA_ROOT / "speech-engines"
+XXL_INSTALLS = TOOLS_DIR / "speech-engines"
 MODEL_FILES = ("config.json", "tokenizer.json", "vocabulary.txt", "vocabulary.json", "preprocessor_config.json")
 
 
@@ -108,9 +109,15 @@ def find_executable(configured: str = "") -> Path | None:
     data_hit = next(iter(sorted(XXL_INSTALLS.glob(f"*/{XXL_NAME}"), reverse=True)), None)
     if data_hit:
         return data_hit
+    legacy_data_hit = next(iter(sorted((DATA_ROOT / "speech-engines").glob(f"*/{XXL_NAME}"), reverse=True)), None)
+    if legacy_data_hit:
+        return legacy_data_hit
+    resolved_tools = resolve_tools_dir(APP_ROOT)
     for local_candidate in (
-        APP_ROOT / "tools" / "Purfview-Faster-Whisper-XXL" / XXL_NAME,
-        APP_ROOT / "tools" / XXL_NAME,
+        TOOLS_DIR / "Purfview-Faster-Whisper-XXL" / XXL_NAME,
+        TOOLS_DIR / XXL_NAME,
+        resolved_tools / "Purfview-Faster-Whisper-XXL" / XXL_NAME,
+        resolved_tools / XXL_NAME,
     ):
         if local_candidate.is_file():
             return local_candidate
@@ -118,11 +125,12 @@ def find_executable(configured: str = "") -> Path | None:
 
 
 def _probe(command: list[str | Path], *, cwd: Path | None = None, timeout: int = 12) -> str:
+    env = runtime_env_overlay(base={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     result = subprocess.run(
         command, cwd=cwd, encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=timeout,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        env=env,
     )
     return result.stdout.strip()
 
@@ -277,7 +285,7 @@ def inspect_purfview(executable: Path) -> Purfview:
 
 @lru_cache(maxsize=8)
 def _inspect_purfview(executable: Path, _size: int, _modified: int) -> Purfview:
-    with TemporaryDirectory(prefix="autoclip-engine-check-") as directory:
+    with temp_directory(prefix="autoclip-engine-check-") as directory:
         scratch = Path(directory)
         help_text = _probe([executable, "--help"], cwd=scratch)
         flags = frozenset(re.findall(r"(?<![\w-])--[\w-]+", help_text))

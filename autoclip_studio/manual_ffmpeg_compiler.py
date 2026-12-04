@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
-from typing import Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from .manual_assets import AssetLibrary
 from .manual_editing_plan import (
@@ -37,11 +37,13 @@ from .manual_editing_plan import (
     VisualEffectEvent,
     build_composition_timeline,
 )
-from .manual_project import ClipRange, ManualProject, MediaSource
 from .manual_subtitle_renderer import build_subtitles_filter_arg, write_manual_ass
 from .manual_subtitles import SubtitleEvent
 from .paths import CACHE_DIR
 from .process import ProcessManager, find_media_tool
+
+if TYPE_CHECKING:
+    from .manual_project import ClipRange, ManualProject, MediaSource
 
 EFFECT_PREVIEW_CACHE_DIR = CACHE_DIR / "manual-effect-previews"
 MAX_PREVIEW_FILES = 60

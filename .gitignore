@@ -1,4 +1,5 @@
-# Local runtimes, tools, and build output
+# Consolidated runtime, legacy runtimes, tools, and build output
+/runtime/
 /.venv/
 /.runtime/
 /.uv-cache/
@@ -16,7 +17,7 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Local app data and temporary files
+# Local app data, settings, credentials, and private media
 /.diagnostics/
 /data/
 output/
@@ -25,6 +26,7 @@ logs/
 models/
 .cache/
 settings.json
+dependency_state.json
 *.db
 *.db-wal
 *.db-shm
@@ -38,6 +40,7 @@ settings.json
 !.env.example
 *.pfx
 *.pem
+*.key
 
 # Editor and Windows metadata
 .idea/

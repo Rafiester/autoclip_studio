@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from tempfile import mkdtemp
 
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
@@ -68,6 +67,7 @@ from ...manual_subtitles import (
 )
 from ...manual_subtitle_renderer import write_composed_ass
 from ...manual_transcription import transcribe_selected_clips
+from ...paths import make_temp_dir
 from ..components import make_button
 from ..dropdown import configure_rich_combo
 from ..style import FlowLayout, configure_form_layout, configure_input
@@ -241,7 +241,7 @@ class SubtitleReviewWorkspace(QWidget):
         self.history = SubtitleHistory(limit=100)
         self._selected_event_id: str | None = None
         self._time_domain: str = "clip_local"  # "clip_local" | "composition"
-        self._preview_tmp_dir = Path(mkdtemp(prefix="autoclip-sub-review-"))
+        self._preview_tmp_dir = make_temp_dir(prefix="autoclip-sub-review-")
 
         self.asr_task = MediaTask(self)
         self.frame_task = MediaTask(self)

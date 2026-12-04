@@ -109,12 +109,12 @@ def build_dmg(app_bundle: Path, dmg_path: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
-    parser.add_argument("--dmg", action="store_true", help="Also build AutoClipStudio.dmg (macOS only).")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "dist" / "macos")
+    parser.add_argument("--dmg", action="store_true", help="Also build AutoClip Studio.dmg (macOS only).")
     args = parser.parse_args()
     app = build_app_bundle(args.output_dir)
     if args.dmg:
-        build_dmg(app, args.output_dir / "AutoClipStudio.dmg")
+        build_dmg(app, args.output_dir / "AutoClip Studio.dmg")
     return 0
 
 

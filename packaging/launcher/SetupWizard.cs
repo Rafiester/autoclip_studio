@@ -142,6 +142,7 @@ internal sealed class SetupWizardForm : Form
     private readonly string _root;
     private readonly string _python;
     private readonly string _setupScript;
+    private readonly string _runtimeRoot;
     private readonly WindowsJob _job;
     private readonly EventWaitHandle _stop;
     private readonly Action<string> _log;
@@ -206,11 +207,12 @@ internal sealed class SetupWizardForm : Form
     private Button _cancelBtn;
     private Button _launchBtn;
 
-    public SetupWizardForm(string root, string python, string setupScript, WindowsJob job, EventWaitHandle stop, Action<string> log)
+    public SetupWizardForm(string root, string python, string setupScript, string runtimeRoot, WindowsJob job, EventWaitHandle stop, Action<string> log)
     {
         _root = root;
         _python = python;
         _setupScript = setupScript;
+        _runtimeRoot = string.IsNullOrWhiteSpace(runtimeRoot) ? Path.Combine(root, "runtime") : runtimeRoot;
         _job = job;
         _stop = stop;
         _log = log;
@@ -244,7 +246,7 @@ internal sealed class SetupWizardForm : Form
         };
         stopTimer.Start();
 
-        Shown += delegate { BeginInstall(false); };
+        Shown += delegate { ProbeRuntimeReadiness(); };
         FormClosing += delegate
         {
             CancelActiveWork();
@@ -615,9 +617,9 @@ internal sealed class SetupWizardForm : Form
         _cancelBtn = MakeButton("Cancel Setup", 594, 8, 108, false);
         _cancelBtn.Click += OnCancelClicked;
 
-        _retryBtn = MakeButton("Retry Failed", 478, 8, 108, false);
+        _retryBtn = MakeButton("Install Dependencies", 458, 8, 128, true);
         _retryBtn.Enabled = false;
-        _retryBtn.Click += delegate { BeginInstall(true); };
+        _retryBtn.Click += delegate { BeginInstall(_hasAttemptedInstall && !_isInitialPrompt); };
 
         _footerPanel.Layout += delegate { LayoutFooter(); };
         _footerPanel.Controls.AddRange(new Control[] { _logsToggleBtn, _copyLogsBtn, _openLogBtn, _retryBtn, _cancelBtn, _launchBtn });
@@ -789,14 +791,15 @@ internal sealed class SetupWizardForm : Form
         _copyLogsBtn.SetBounds(S(116), top, S(134), h);
         _openLogBtn.SetBounds(S(258), top, S(96), h);
 
-        int launchW = S(166);
-        int btnW = S(108);
+        int launchW = S(164);
+        int btnW = S(92);
+        int retryW = S(174);
         int launchLeft = _footerPanel.ClientSize.Width - launchW;
         int cancelLeft = launchLeft - btnW - gap;
-        int retryLeft = cancelLeft - btnW - gap;
+        int retryLeft = cancelLeft - retryW - gap;
         _launchBtn.SetBounds(launchLeft, top, launchW, h);
         _cancelBtn.SetBounds(cancelLeft, top, btnW, h);
-        _retryBtn.SetBounds(retryLeft, top, btnW, h);
+        _retryBtn.SetBounds(retryLeft, top, retryW, h);
     }
 
     private Panel MakeCardPanel(int bottomMargin)
@@ -1040,9 +1043,127 @@ internal sealed class SetupWizardForm : Form
         _rowMap[id] = row;
     }
 
+    private bool _hasAttemptedInstall;
+    private bool _isInitialPrompt;
+
+    private void EnsureRuntimeTree()
+    {
+        string[] dirs =
+        {
+            _runtimeRoot,
+            Path.Combine(_runtimeRoot, "python"),
+            Path.Combine(_runtimeRoot, "venv"),
+            Path.Combine(_runtimeRoot, "tools"),
+            Path.Combine(_runtimeRoot, "models"),
+            Path.Combine(_runtimeRoot, "cache"),
+            Path.Combine(_runtimeRoot, "temp"),
+            Path.Combine(_runtimeRoot, "cache", "uv"),
+            Path.Combine(_runtimeRoot, "cache", "pycache"),
+            Path.Combine(_runtimeRoot, "cache", "huggingface")
+        };
+        foreach (string d in dirs) Directory.CreateDirectory(d);
+    }
+
+    private void ProbeRuntimeReadiness()
+    {
+        if (_running) return;
+        EnsureRuntimeTree();
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            string uvExe = Path.Combine(_runtimeRoot, "tools", "uv.exe");
+            bool hasUv = File.Exists(uvExe);
+            string pyDir = Path.Combine(_runtimeRoot, "python");
+            bool hasPyFiles = Directory.Exists(pyDir) && Directory.GetDirectories(pyDir).Length > 0;
+            bool hasPy = File.Exists(_python) && CheckPythonVersion();
+            string siteDir = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(_python)) ?? Path.Combine(_runtimeRoot, "venv"), "Lib", "site-packages");
+            bool hasPySide = Directory.Exists(Path.Combine(siteDir, "PySide6"));
+            bool hasYtDlp = Directory.Exists(Path.Combine(siteDir, "yt_dlp")) || File.Exists(Path.Combine(_runtimeRoot, "tools", "package", "yt-dlp.exe"));
+            bool hasFasterWhisper = Directory.Exists(Path.Combine(siteDir, "faster_whisper"));
+            bool hasOpenCv = File.Exists(Path.Combine(siteDir, "cv2", "data", "haarcascade_frontalface_default.xml"));
+            string ffExe = Path.Combine(_runtimeRoot, "tools", "ffmpeg", "bin", "ffmpeg.exe");
+            string fpExe = Path.Combine(_runtimeRoot, "tools", "ffmpeg", "bin", "ffprobe.exe");
+            bool hasFfmpeg = File.Exists(ffExe) && File.Exists(fpExe);
+            string modelsDir = Path.Combine(_runtimeRoot, "models");
+            bool hasWhisperModel = Directory.Exists(modelsDir) && Directory.GetDirectories(modelsDir, "*faster-whisper*").Length > 0;
+            bool hasYunet = File.Exists(Path.Combine(modelsDir, "face_detection_yunet_2023mar.onnx"));
+            bool hasJs = File.Exists(Path.Combine(_runtimeRoot, "tools", "deno.exe"))
+                || File.Exists(Path.Combine(_runtimeRoot, "tools", "package", "deno.exe"))
+                || FindOnPath("deno.exe") != null || FindOnPath("node.exe") != null;
+            bool allReqReady = hasUv && hasPy && hasPySide && hasYtDlp && hasFasterWhisper && hasOpenCv && hasFfmpeg;
+            int missingRequired = 0;
+
+            SafeUi(delegate
+            {
+                Action<string, bool, string, string> mark = delegate(string cid, bool ok, string okText, string missText)
+                {
+                    bool req = _rowMap.ContainsKey(cid) && _rowMap[cid].Mandatory;
+                    if (req && !ok) missingRequired++;
+                    UpdateRow(cid, ok ? "Ready" : (req ? "Missing" : "Optional"), ok ? 100 : 0, ok ? okText : missText);
+                };
+                mark("uv", hasUv, "runtime/tools/uv.exe", "Not installed -> runtime/tools/uv.exe");
+                mark("python_runtime", hasPy || hasPyFiles, "Python 3.12 verified", "Not installed -> runtime/python");
+                mark("python_venv", hasPy, "Virtual environment ready", "Not installed -> runtime/venv");
+                mark("pyside6", hasPySide, "PySide6 installed", "Not installed -> runtime/venv");
+                mark("python_packages", hasPySide && hasFasterWhisper && hasOpenCv && hasYtDlp, "Core packages verified", "Not installed -> runtime/venv");
+                mark("ffmpeg", hasFfmpeg, "runtime/tools/ffmpeg", "Not installed -> runtime/tools/ffmpeg");
+                mark("caption_fonts", Directory.Exists(Path.Combine(_root, "autoclip_studio", "assets", "fonts", "poppins")), "Bundled Poppins verified", "Fonts missing");
+                mark("yt_dlp", hasYtDlp, "yt-dlp ready", "Not installed -> runtime/venv");
+                mark("js_runtime", hasJs, "JS runtime available", "Optional -> deno / node");
+                mark("whisper_engine", hasFasterWhisper, "Faster-Whisper ready", "Not installed -> runtime/venv");
+                mark("whisper_model_large_v3_turbo", hasWhisperModel, "Cached in runtime/models", "Not downloaded -> runtime/models");
+                mark("opencv_face_model", hasOpenCv, "OpenCV + Haar ready", "Not installed -> runtime/venv");
+                mark("yunet_asd_model", hasYunet, "Cached in runtime/models", "Optional (227 KB) -> runtime/models");
+                bool hasNvidia = DetectNvidiaGpu() != null;
+                mark("cuda_runtime", hasNvidia, "NVIDIA GPU detected", "CPU fallback mode");
+
+                _isInitialPrompt = true;
+                _cloudOnlyCheck.Enabled = true;
+                _cancelBtn.Enabled = true;
+                if (allReqReady && missingRequired == 0)
+                {
+                    _completedOk = true;
+                    SetOverall(100, "Ready");
+                    _activityLabel.Text = "All required components detected in runtime/. Click Launch Application or Repair.";
+                    _metricsLabel.Text = "Consolidated runtime ready at: " + _runtimeRoot;
+                    _retryBtn.Text = "Repair / Re-Verify";
+                    _retryBtn.Enabled = true;
+                    _launchBtn.Enabled = true;
+                    _cancelBtn.Text = "Close";
+                }
+                else
+                {
+                    SetOverall(0, "Ready to Install");
+                    _activityLabel.Text = string.Format("{0} required component(s) missing. Review options and click Install Dependencies.", missingRequired);
+                    _metricsLabel.Text = "Prepared consolidated runtime path: " + _runtimeRoot;
+                    _retryBtn.Text = "Install Dependencies";
+                    _retryBtn.Enabled = true;
+                    _launchBtn.Enabled = false;
+                    _cancelBtn.Text = "Close";
+                }
+                AppendLog(string.Format("[setup] Probe complete (missing required={0}, runtime={1}). Waiting for user action.", missingRequired, _runtimeRoot));
+            });
+        });
+    }
+
+    private static string FindOnPath(string exe)
+    {
+        string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (string dir in pathEnv.Split(';'))
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            string cand = Path.Combine(dir.Trim(), exe);
+            if (File.Exists(cand)) return cand;
+        }
+        return null;
+    }
+
     private void BeginInstall(bool repairOnly)
     {
         if (_running) return;
+        _isInitialPrompt = false;
+        _hasAttemptedInstall = true;
+        _retryBtn.Text = "Retry Failed";
+        _cancelBtn.Text = "Cancel Setup";
         _running = true;
         _completedOk = false;
         _retryRepairOnly = repairOnly;
@@ -1176,8 +1297,22 @@ internal sealed class SetupWizardForm : Form
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        psi.EnvironmentVariables["UV_PYTHON_INSTALL_DIR"] = Path.Combine(_root, ".runtime");
-        psi.EnvironmentVariables["UV_CACHE_DIR"] = Path.Combine(_root, ".uv-cache");
+        string cacheDir = Path.Combine(_runtimeRoot, "cache");
+        string modelsDir = Path.Combine(_runtimeRoot, "models");
+        string tempDir = Path.Combine(_runtimeRoot, "temp");
+        EnsureRuntimeTree();
+        psi.EnvironmentVariables["AUTOCLIP_RUNTIME_DIR"] = _runtimeRoot;
+        psi.EnvironmentVariables["AUTOCLIP_TEMP_DIR"] = tempDir;
+        psi.EnvironmentVariables["UV_PYTHON_INSTALL_DIR"] = Path.Combine(_runtimeRoot, "python");
+        psi.EnvironmentVariables["UV_CACHE_DIR"] = Path.Combine(cacheDir, "uv");
+        psi.EnvironmentVariables["PYTHONPYCACHEPREFIX"] = Path.Combine(cacheDir, "pycache");
+        psi.EnvironmentVariables["HF_HOME"] = Path.Combine(cacheDir, "huggingface");
+        psi.EnvironmentVariables["HF_HUB_CACHE"] = modelsDir;
+        psi.EnvironmentVariables["HF_XET_CACHE"] = Path.Combine(cacheDir, "huggingface", "xet");
+        psi.EnvironmentVariables["TORCH_HOME"] = Path.Combine(modelsDir, "torch");
+        psi.EnvironmentVariables["XDG_CACHE_HOME"] = Path.Combine(cacheDir, "xdg");
+        psi.EnvironmentVariables["DEEPFILTERNET_CACHE"] = Path.Combine(modelsDir, "deepfilternet");
+        psi.EnvironmentVariables["DF_CACHE_DIR"] = Path.Combine(modelsDir, "deepfilternet");
         psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
 
         var serializer = new JavaScriptSerializer();
@@ -1350,7 +1485,9 @@ internal sealed class SetupWizardForm : Form
 
     private string EnsureUvWithProgress()
     {
-        string tools = Path.Combine(_root, "tools");
+        EnsureRuntimeTree();
+        string tools = Path.Combine(_runtimeRoot, "tools");
+        string tempDir = Path.Combine(_runtimeRoot, "temp");
         string uv = Path.Combine(tools, "uv.exe");
         SafeUi(delegate { UpdateRow("uv", "Checking", 10, "Checking uv binary"); });
         if (File.Exists(uv))
@@ -1359,10 +1496,11 @@ internal sealed class SetupWizardForm : Form
             return uv;
         }
         Directory.CreateDirectory(tools);
+        Directory.CreateDirectory(tempDir);
         string toolchain = File.ReadAllText(Path.Combine(_root, "scripts", "toolchain.json"), Encoding.UTF8);
         var manifest = new JavaScriptSerializer().Deserialize<Dictionary<string, Dictionary<string, string>>>(toolchain);
         var release = manifest["uv"];
-        string archive = Path.Combine(tools, "uv-bootstrap.zip");
+        string archive = Path.Combine(tempDir, "uv-bootstrap.zip");
         DownloadResumable("uv", release["url"], archive, release["sha256"]);
         SafeUi(delegate { UpdateRow("uv", "Configuring", 90, "Extracting uv.exe"); });
         using (var zip = ZipFile.OpenRead(archive))

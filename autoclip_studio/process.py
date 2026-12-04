@@ -247,6 +247,6 @@ def find_media_tool(name: str) -> str:
             f"{name} was not found. Install ffmpeg-full via Homebrew (`brew install ffmpeg-full`) or run AutoClip Studio setup."
         )
     raise FileNotFoundError(
-        f"{name} was not found. Run AutoClipStudio.exe --setup to install the project-local FFmpeg tools."
+        f"{name} was not found. Open First-Time Setup or Settings -> Dependencies to install FFmpeg into runtime/tools."
     )
 

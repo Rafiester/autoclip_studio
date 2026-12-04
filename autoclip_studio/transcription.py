@@ -12,7 +12,7 @@ import threading
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import Any, Callable
 
@@ -20,7 +20,8 @@ import psutil
 
 from .media import probe
 from .models import Segment, Transcript, Word
-from .paths import CACHE_DIR
+from .paths import CACHE_DIR, MODEL_CACHE, temp_directory
+from .runtime_paths import runtime_env_overlay
 from .performance import ProfileLimits
 from .process import CancelledError, ProcessManager
 from .speech_engine import (
@@ -550,14 +551,20 @@ def _run_python(model_name: str | Path, media_path: Path, device: str, compute: 
 
 
 def _mlx_repo_is_cached(repo: str) -> bool:
-    """Check whether a Hugging Face MLX Whisper repo snapshot already exists locally."""
+    """Check whether a Hugging Face MLX Whisper repo snapshot already exists in runtime models or configured cache."""
     if Path(repo).is_dir():
         return True
-    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
-    hub_dir = Path(os.environ.get("HF_HUB_CACHE", hf_home / "hub"))
     slug = "models--" + repo.replace("/", "--")
-    snaps = hub_dir / slug / "snapshots"
-    return snaps.is_dir() and any(snaps.iterdir())
+    candidates = [MODEL_CACHE]
+    if env_hub := os.environ.get("HF_HUB_CACHE", "").strip():
+        candidates.append(Path(env_hub))
+    elif env_home := os.environ.get("HF_HOME", "").strip():
+        candidates.append(Path(env_home) / "hub")
+    for hub_dir in dict.fromkeys(candidates):
+        snaps = hub_dir / slug / "snapshots"
+        if snaps.is_dir() and any(snaps.iterdir()):
+            return True
+    return False
 
 
 def _run_mlx_whisper(repo: str, media_path: Path, language: str | None, settings: SpeechSettings,
@@ -704,7 +711,7 @@ def _run_purfview(engine: Purfview, model: Path, model_name: str, media: Path, d
                   batch: int, language: str | None, settings: SpeechSettings, manager: ProcessManager,
                   log: Callable[[str], None], reporter: _Reporter, audio_duration: float | None
                   ) -> tuple[list[dict], str, float]:
-    with TemporaryDirectory(prefix="autoclip-xxl-") as directory:
+    with temp_directory(prefix="autoclip-xxl-") as directory:
         folder = Path(directory)
         models = stage_model(model, folder, model_name)
         command = [
@@ -740,10 +747,11 @@ def _run_purfview(engine: Purfview, model: Path, model_name: str, media: Path, d
                 reporter.emit("Starting inference", duration=audio_duration, indeterminate=True)
 
         try:
+            env = runtime_env_overlay(base={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            env.update({"HF_HUB_OFFLINE": "1", "HF_HOME": str(folder / "hub"), "HF_HUB_CACHE": str(folder / "hub")})
             result = manager.run(
                 command, cwd=folder, on_output=output, output_tail=18,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1",
-                     "HF_HOME": str(folder / "hub"), "HF_HUB_CACHE": str(folder / "hub")},
+                env=env,
             )
         except subprocess.CalledProcessError as error:
             raise RuntimeError(f"Purfview failed (exit code {error.returncode}).\n{error.output or ''}") from error

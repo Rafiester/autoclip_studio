@@ -62,11 +62,11 @@ def test_setup_flags_only_missing_or_outdated_packages_selectively() -> None:
 
 def test_package_manager_detection_supports_uv_without_pip_and_pip_without_uv(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "app"
-    tools = root / "tools"
+    tools = root / "runtime" / "tools"
     tools.mkdir(parents=True)
     uv_bin = tools / ("uv.exe" if os.name == "nt" else "uv")
     uv_bin.write_text("", encoding="utf-8")
-    fake_py = root / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3")
+    fake_py = root / "runtime" / "venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python3")
     fake_py.parent.mkdir(parents=True)
     fake_py.write_text("", encoding="utf-8")
 

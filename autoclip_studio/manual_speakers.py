@@ -14,11 +14,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import importlib.util
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence
 
 import numpy as np
 
-from .manual_project import AudioTrack
 from .manual_subtitles import (
     CAPTION_LANES,
     ManualSubtitleState,
@@ -30,6 +29,9 @@ from .manual_subtitles import (
 )
 from .paths import MODEL_CACHE
 from .process import ProcessManager
+
+if TYPE_CHECKING:
+    from .manual_project import AudioTrack
 
 DIARIZATION_MODEL_DIR = MODEL_CACHE / "diarization"
 _PREFERRED_LANES = (

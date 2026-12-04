@@ -233,12 +233,74 @@ static NSFont *AppFont(CGFloat size, BOOL bold) {
     return bold ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
 }
 
+static NSString *RuntimeRootForCheckout(NSString *checkoutRoot) {
+    NSString *configured = [[[NSProcessInfo processInfo] environment] objectForKey:@"AUTOCLIP_RUNTIME_DIR"];
+    if (configured.length > 0) {
+        if (!configured.isAbsolutePath) configured = [checkoutRoot stringByAppendingPathComponent:configured];
+        return configured;
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL hasCheckout = [fm fileExistsAtPath:[checkoutRoot stringByAppendingPathComponent:@"main.py"]]
+        && [fm fileExistsAtPath:[checkoutRoot stringByAppendingPathComponent:@"scripts/setup.py"]];
+    if (!hasCheckout || [checkoutRoot rangeOfString:@".app/"].location != NSNotFound) {
+        return [AppSupportDir() stringByAppendingPathComponent:@"runtime"];
+    }
+    return [checkoutRoot stringByAppendingPathComponent:@"runtime"];
+}
+
+static void EnsureRuntimeDirectories(NSString *runtimeRoot) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *subdirs = @[
+        runtimeRoot,
+        [runtimeRoot stringByAppendingPathComponent:@"python"],
+        [runtimeRoot stringByAppendingPathComponent:@"tools"],
+        [runtimeRoot stringByAppendingPathComponent:@"models"],
+        [runtimeRoot stringByAppendingPathComponent:@"cache"],
+        [runtimeRoot stringByAppendingPathComponent:@"temp"],
+        [runtimeRoot stringByAppendingPathComponent:@"cache/uv"],
+        [runtimeRoot stringByAppendingPathComponent:@"cache/pycache"],
+        [runtimeRoot stringByAppendingPathComponent:@"cache/huggingface"]
+    ];
+    for (NSString *dir in subdirs) {
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    }
+}
+
+static NSString *ResolveVenvPython(NSString *checkoutRoot) {
+    NSString *rtRoot = RuntimeRootForCheckout(checkoutRoot);
+    NSString *rtPy = [rtRoot stringByAppendingPathComponent:@"venv/bin/python3"];
+    NSString *legacyRoot = [checkoutRoot stringByAppendingPathComponent:@".venv"];
+    NSString *legacyPy = [legacyRoot stringByAppendingPathComponent:@"bin/python3"];
+    NSString *legacyCfg = [legacyRoot stringByAppendingPathComponent:@"pyvenv.cfg"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:rtPy] && [fm fileExistsAtPath:legacyPy] && [fm fileExistsAtPath:legacyCfg]) {
+        return legacyPy;
+    }
+    return rtPy;
+}
+
 static NSMutableDictionary<NSString *, NSString *> *MergedEnvironment(NSDictionary<NSString *, NSString *> *extraEnv) {
     NSMutableDictionary *env = [NSMutableDictionary dictionaryWithDictionary:[[NSProcessInfo processInfo] environment]];
     NSString *existingPath = env[@"PATH"] ?: @"/usr/bin:/bin:/usr/sbin:/sbin";
     NSString *brewPaths = @"/opt/homebrew/opt/ffmpeg-full/bin:/opt/homebrew/bin:/usr/local/opt/ffmpeg-full/bin:/usr/local/bin";
     env[@"PATH"] = [NSString stringWithFormat:@"%@:%@", brewPaths, existingPath];
     env[@"PYTHONIOENCODING"] = @"utf-8";
+    NSString *rtRoot = RuntimeRootForCheckout(ResolveCheckoutRoot());
+    EnsureRuntimeDirectories(rtRoot);
+    NSString *cacheDir = [rtRoot stringByAppendingPathComponent:@"cache"];
+    NSString *modelsDir = [rtRoot stringByAppendingPathComponent:@"models"];
+    env[@"AUTOCLIP_RUNTIME_DIR"] = rtRoot;
+    env[@"AUTOCLIP_TEMP_DIR"] = [rtRoot stringByAppendingPathComponent:@"temp"];
+    env[@"UV_PYTHON_INSTALL_DIR"] = [rtRoot stringByAppendingPathComponent:@"python"];
+    env[@"UV_CACHE_DIR"] = [cacheDir stringByAppendingPathComponent:@"uv"];
+    env[@"PYTHONPYCACHEPREFIX"] = [cacheDir stringByAppendingPathComponent:@"pycache"];
+    env[@"HF_HOME"] = [cacheDir stringByAppendingPathComponent:@"huggingface"];
+    env[@"HF_HUB_CACHE"] = modelsDir;
+    env[@"HF_XET_CACHE"] = [cacheDir stringByAppendingPathComponent:@"huggingface/xet"];
+    env[@"TORCH_HOME"] = [modelsDir stringByAppendingPathComponent:@"torch"];
+    env[@"XDG_CACHE_HOME"] = [cacheDir stringByAppendingPathComponent:@"xdg"];
+    env[@"DEEPFILTERNET_CACHE"] = [modelsDir stringByAppendingPathComponent:@"deepfilternet"];
+    env[@"DF_CACHE_DIR"] = [modelsDir stringByAppendingPathComponent:@"deepfilternet"];
     if (extraEnv) [env addEntriesFromDictionary:extraEnv];
     return env;
 }
@@ -355,7 +417,9 @@ static NSString *Sha256File(NSString *path) {
         if (unlink(ActivationPath().fileSystemRepresentation) == 0) [self activateBootstrapWindow];
     }];
 
-    NSString *venvPy = [self.checkoutRoot stringByAppendingPathComponent:@".venv/bin/python3"];
+    NSString *rtRoot = RuntimeRootForCheckout(self.checkoutRoot);
+    EnsureRuntimeDirectories(rtRoot);
+    NSString *venvPy = ResolveVenvPython(self.checkoutRoot);
     NSString *setupPy = [self.checkoutRoot stringByAppendingPathComponent:@"scripts/setup.py"];
     NSString *mainPy = [self.checkoutRoot stringByAppendingPathComponent:@"main.py"];
     BOOL forceSetup = [[[NSProcessInfo processInfo] arguments] containsObject:@"--setup"];
@@ -382,14 +446,14 @@ static NSString *Sha256File(NSString *path) {
         });
         return;
     } else if (!forceSetup) {
-        AppendLogFile(LauncherLogPath(), @"[launcher] .venv/bin/python3 missing; opening First-Time Setup.");
+        AppendLogFile(LauncherLogPath(), @"[launcher] runtime/venv/bin/python3 missing; opening First-Time Setup.");
     }
     [self continueSetupFlow:venvPy setupScript:setupPy mainScript:mainPy forceSetup:forceSetup];
 }
 
 - (void)showImmediateSplash {
     BOOL dark = self.isDarkMode;
-    NSRect frame = NSMakeRect(0, 0, 520, 320);
+    NSRect frame = NSMakeRect(0, 0, 440, 204);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
                                               styleMask:NSWindowStyleMaskBorderless
                                                 backing:NSBackingStoreBuffered
@@ -414,35 +478,28 @@ static NSString *Sha256File(NSString *path) {
         logoPath = [self.checkoutRoot stringByAppendingPathComponent:@"autoclip_studio/assets/AutoClipTrans.png"];
     }
     if ([[NSFileManager defaultManager] fileExistsAtPath:logoPath]) {
-        NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(236, 206, 48, 48)];
+        NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(202, 134, 36, 36)];
         iv.imageScaling = NSImageScaleProportionallyUpOrDown;
         iv.image = [[NSImage alloc] initWithContentsOfFile:logoPath];
         [content addSubview:iv];
     }
 
     NSTextField *title = [NSTextField labelWithString:@"AutoClip Studio"];
-    title.frame = NSMakeRect(32, 152, 456, 36);
+    title.frame = NSMakeRect(24, 96, 392, 30);
     title.alignment = NSTextAlignmentCenter;
-    title.font = [NSFont fontWithName:@"Poppins-SemiBold" size:22.0] ?: [NSFont boldSystemFontOfSize:22.0];
+    title.font = [NSFont fontWithName:@"Poppins-Light" size:21.0] ?: [NSFont systemFontOfSize:21.0 weight:NSFontWeightLight];
     title.textColor = ColText(dark);
     [content addSubview:title];
 
-    NSTextField *sub = [NSTextField labelWithString:@"AI-powered video creation"];
-    sub.frame = NSMakeRect(32, 126, 456, 22);
-    sub.alignment = NSTextAlignmentCenter;
-    sub.font = [NSFont fontWithName:@"Poppins-Regular" size:12.0] ?: [NSFont systemFontOfSize:12.0];
-    sub.textColor = ColMuted(dark);
-    [content addSubview:sub];
-
-    NSTextField *status = [NSTextField labelWithString:@"Checking runtime environment…"];
-    status.frame = NSMakeRect(36, 54, 448, 20);
-    status.alignment = NSTextAlignmentCenter;
-    status.font = [NSFont fontWithName:@"Poppins-Medium" size:11.0] ?: [NSFont systemFontOfSize:11.0];
+    NSTextField *status = [NSTextField labelWithString:@"Searching for Brain Cells..."];
+    status.frame = NSMakeRect(28, 38, 384, 18);
+    status.alignment = NSTextAlignmentLeft;
+    status.font = [NSFont fontWithName:@"Poppins-Regular" size:11.0] ?: [NSFont systemFontOfSize:11.0];
     status.textColor = ColMuted(dark);
     [content addSubview:status];
     self.splashStatusLabel = status;
 
-    NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(48, 34, 424, 6)];
+    NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(28, 24, 384, 4)];
     bar.indeterminate = YES;
     bar.style = NSProgressIndicatorStyleBar;
     bar.minValue = 0.0;
@@ -492,7 +549,23 @@ static NSString *Sha256File(NSString *path) {
 
     [self buildSetupWindow];
     [self populateDefaultPlan];
-    [self startBootstrapAsync:NO];
+    [self probeRuntimeWithoutDownloading];
+}
+
+- (void)probeRuntimeWithoutDownloading {
+    NSString *rtRoot = RuntimeRootForCheckout(self.checkoutRoot);
+    EnsureRuntimeDirectories(rtRoot);
+    NSString *venvPy = ResolveVenvPython(self.checkoutRoot);
+    BOOL hasPy = [[NSFileManager defaultManager] fileExistsAtPath:venvPy];
+    BOOL hasUv = [[NSFileManager defaultManager] fileExistsAtPath:[rtRoot stringByAppendingPathComponent:@"tools/uv"]];
+    self.retryButton.title = hasPy ? @"Repair / Verify" : @"Install Dependencies";
+    self.retryButton.enabled = YES;
+    self.launchButton.enabled = hasPy;
+    self.cancelButton.title = @"Close";
+    self.activityLabel.stringValue = hasPy
+        ? @"Runtime detected. Click Repair / Verify or Launch Application."
+        : @"Dependencies missing. Review options and click Install Dependencies.";
+    self.metricsLabel.stringValue = [NSString stringWithFormat:@"Consolidated runtime: %@ (uv: %@)", rtRoot, hasUv ? @"present" : @"missing"];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -869,11 +942,13 @@ static NSString *Sha256File(NSString *path) {
 - (void)retryClicked:(id)sender {
     self.cancelled = NO;
     self.retryButton.enabled = NO;
+    self.retryButton.title = @"Retry Failed";
     self.launchButton.enabled = NO;
+    self.cancelButton.title = @"Cancel Setup";
     self.cancelButton.enabled = YES;
     self.summaryCard.hidden = YES;
     self.compScrollView.hidden = NO;
-    [self startBootstrapAsync:YES];
+    [self startBootstrapAsync:NO];
 }
 
 - (void)cancelClicked:(id)sender {
@@ -890,8 +965,8 @@ static NSString *Sha256File(NSString *path) {
 }
 
 - (void)launchClicked:(id)sender {
-    if (!self.completedOk) return;
-    NSString *venvPy = [self.checkoutRoot stringByAppendingPathComponent:@".venv/bin/python3"];
+    if (!self.completedOk && ![[NSFileManager defaultManager] fileExistsAtPath:ResolveVenvPython(self.checkoutRoot)]) return;
+    NSString *venvPy = ResolveVenvPython(self.checkoutRoot);
     NSString *mainPy = [self.checkoutRoot stringByAppendingPathComponent:@"main.py"];
     [self releaseSetupLock];
     [self launchMainApp:venvPy mainScript:mainPy];
@@ -1068,15 +1143,22 @@ static NSString *Sha256File(NSString *path) {
     if (!repairOnly) self.lastOverall = 0.0;
     BOOL cloudOnly = (self.cloudOnlyCheck.state == NSControlStateValueOn);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *toolsDir = [self.checkoutRoot stringByAppendingPathComponent:@"tools"];
+        NSString *rtRoot = RuntimeRootForCheckout(self.checkoutRoot);
+        EnsureRuntimeDirectories(rtRoot);
+        NSString *toolsDir = [rtRoot stringByAppendingPathComponent:@"tools"];
         NSString *uvPath = [toolsDir stringByAppendingPathComponent:@"uv"];
-        NSString *venvPy = [self.checkoutRoot stringByAppendingPathComponent:@".venv/bin/python3"];
+        NSString *venvPy = ResolveVenvPython(self.checkoutRoot);
         NSString *setupPy = [self.checkoutRoot stringByAppendingPathComponent:@"scripts/setup.py"];
         [[NSFileManager defaultManager] createDirectoryAtPath:toolsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
         NSDictionary *uvEnv = @{
-            @"UV_PYTHON_INSTALL_DIR": [self.checkoutRoot stringByAppendingPathComponent:@".runtime"],
-            @"UV_CACHE_DIR": [self.checkoutRoot stringByAppendingPathComponent:@".uv-cache"],
+            @"AUTOCLIP_RUNTIME_DIR": rtRoot,
+            @"AUTOCLIP_TEMP_DIR": [rtRoot stringByAppendingPathComponent:@"temp"],
+            @"UV_PYTHON_INSTALL_DIR": [rtRoot stringByAppendingPathComponent:@"python"],
+            @"UV_CACHE_DIR": [rtRoot stringByAppendingPathComponent:@"cache/uv"],
+            @"PYTHONPYCACHEPREFIX": [rtRoot stringByAppendingPathComponent:@"cache/pycache"],
+            @"HF_HOME": [rtRoot stringByAppendingPathComponent:@"cache/huggingface"],
+            @"HF_HUB_CACHE": [rtRoot stringByAppendingPathComponent:@"models"],
             @"PYTHONIOENCODING": @"utf-8"
         };
 

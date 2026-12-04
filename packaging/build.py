@@ -16,13 +16,14 @@ sys.path.insert(0, str(PACKAGING.parent))
 from scripts.setup import PYTHON, ROOT, TOOLS, UV, download, ensure_runtime, run
 
 
-def build_launcher(icon: Path) -> None:
+def build_launcher(icon: Path) -> Path:
     compiler = (Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe")
     if not compiler.is_file():
         raise FileNotFoundError("The Windows .NET Framework x64 C# compiler is unavailable.")
-    output = ROOT / "AutoClipStudio.exe"
+    output = ROOT / "dist" / "windows" / "AutoClip Studio.exe"
+    output.parent.mkdir(parents=True, exist_ok=True)
     launcher = PACKAGING / "launcher"
-    staging = ROOT / "build" / "launcher"
+    staging = ROOT / "runtime" / "temp" / "launcher-build"
     staging.mkdir(parents=True, exist_ok=True)
     executable = staging / output.name
     run(
@@ -36,8 +37,10 @@ def build_launcher(icon: Path) -> None:
     try:
         executable.replace(output)
         print(f"Source launcher built: {output}", flush=True)
+        return output
     except PermissionError:
-        print(f"Source launcher compiled at {executable}; close running AutoClipStudio.exe to replace {output}", flush=True)
+        print(f"Source launcher compiled at {executable}; close running AutoClip Studio.exe to replace {output}", flush=True)
+        return executable
 
 
 def prepare_packaged_tools() -> None:
@@ -75,18 +78,32 @@ def find_installer_compiler(configured: Path | None) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--standalone", action="store_true", help="Also build the PyInstaller OneDir distribution.")
+    parser.add_argument("--standalone", action="store_true", help="Also build the optional PyInstaller OneDir distribution.")
     parser.add_argument("--installer", action="store_true", help="Also build the OneDir distribution and installer.")
     parser.add_argument("--iscc", type=Path, help="Inno Setup compiler path.")
+    parser.add_argument("--skip-icon-gen", action="store_true", help="Reuse the existing autoclip.ico without launching Python.")
     options = parser.parse_args()
-    ensure_runtime()
     icon = ROOT / "autoclip_studio" / "assets" / "autoclip.ico"
-    run(PYTHON, PACKAGING / "make_icon.py", icon)
+    if not options.skip_icon_gen and PYTHON.is_file() and (options.standalone or options.installer or not icon.is_file()):
+        ensure_runtime()
+        run(PYTHON, PACKAGING / "make_icon.py", icon)
+    elif not icon.is_file():
+        raise FileNotFoundError(f"Application icon is missing at {icon}.")
     build_launcher(icon)
     if options.standalone or options.installer:
+        ensure_runtime()
+        standalone_dist = ROOT / "dist" / "windows" / "standalone"
+        pyinstaller_work = ROOT / "runtime" / "temp" / "pyinstaller-build"
+        standalone_dist.mkdir(parents=True, exist_ok=True)
+        pyinstaller_work.mkdir(parents=True, exist_ok=True)
         run(UV, "pip", "install", "--python", PYTHON, "-r", PACKAGING / "requirements-build.txt")
         prepare_packaged_tools()
-        run(PYTHON, "-m", "PyInstaller", "--noconfirm", PACKAGING / "AutoClipStudio.spec")
+        run(
+            PYTHON, "-m", "PyInstaller", "--noconfirm",
+            "--distpath", standalone_dist,
+            "--workpath", pyinstaller_work,
+            PACKAGING / "AutoClipStudio.spec",
+        )
     if options.installer:
         run(find_installer_compiler(options.iscc), PACKAGING / "AutoClipStudio.iss")
 

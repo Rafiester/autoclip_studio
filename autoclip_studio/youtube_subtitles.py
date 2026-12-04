@@ -6,13 +6,12 @@ import json
 import re
 from pathlib import Path
 from subprocess import CalledProcessError
-from tempfile import TemporaryDirectory
 from typing import Callable
 
 from .download_state import DEFAULT_AUTH_INSTRUCTIONS, download_coordinator, format_cooldown
 from .media import parse_retry_after, youtube_watch_url, yt_dlp_command
 from .models import Segment, Transcript
-from .paths import CACHE_DIR
+from .paths import CACHE_DIR, temp_directory
 from .process import ProcessManager
 from .subtitles import detect_subtitle_language
 from .youtube_metadata import YouTubeMetadata
@@ -223,7 +222,7 @@ def fetch_youtube_transcript(
         return None
 
     def _download_vtt() -> str | None:
-        with TemporaryDirectory(prefix="autoclip-ytsub-") as tmp_dir:
+        with temp_directory(prefix="autoclip-ytsub-") as tmp_dir:
             out_tpl = str(Path(tmp_dir) / "%(id)s.%(ext)s")
             sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
             command = yt_dlp_command() + [

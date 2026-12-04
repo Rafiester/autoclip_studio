@@ -11,6 +11,13 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Native Windows launcher")
 
 
+def _locate_launcher(source: Path) -> Path:
+    for cand in (source / "dist" / "windows" / "AutoClip Studio.exe", source / "AutoClipStudio.exe"):
+        if cand.is_file():
+            return cand
+    pytest.fail("Built Windows launcher executable was not found in dist/windows/AutoClip Studio.exe or checkout root.")
+
+
 def test_launcher_checks_the_checkout_and_loads_source_without_rebuild(tmp_path):
     source = Path(__file__).resolve().parent.parent
     checkout = tmp_path / "checkout with spaces"
@@ -18,8 +25,11 @@ def test_launcher_checks_the_checkout_and_loads_source_without_rebuild(tmp_path)
     scripts = checkout / "scripts"
     scripts.mkdir()
     (scripts / "setup.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
-    launcher = checkout / "AutoClipStudio.exe"
-    shutil.copy2(source / launcher.name, launcher)
+    dist_win = checkout / "dist" / "windows"
+    dist_win.mkdir(parents=True)
+    built_launcher = _locate_launcher(source)
+    launcher = dist_win / "AutoClip Studio.exe"
+    shutil.copy2(built_launcher, launcher)
     binary = launcher.read_bytes()
     app_data = checkout / "test-data"
     env = {**os.environ, "AUTOCLIP_DATA_DIR": str(app_data)}
@@ -27,7 +37,9 @@ def test_launcher_checks_the_checkout_and_loads_source_without_rebuild(tmp_path)
     entry.write_text("raise SystemExit(0)\n", encoding="utf-8")
     assert subprocess.run([launcher, "--check"], cwd=tmp_path, env=env, timeout=15).returncode == 1
 
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", checkout / ".venv"], check=True,
+    venv_dir = checkout / "runtime" / "venv"
+    venv_dir.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv_dir], check=True,
                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
     assert subprocess.run([launcher, "--check"], cwd=tmp_path, env=env, timeout=15).returncode == 0
     for marker in ("original", "edited source"):

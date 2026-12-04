@@ -30,7 +30,7 @@ from .auto_director import (
     get_style_config,
 )
 from .models import Transcript
-from .paths import CACHE_DIR, MODEL_CACHE
+from .paths import CACHE_DIR, MODEL_CACHE, RUNTIME_LAYOUT, resolve_tools_dir
 from .process import ProcessManager
 
 
@@ -175,11 +175,12 @@ class FramingPlan:
 
 
 def find_yunet_model() -> Path | None:
-    """Return local YuNet ONNX model path if installed in cache/models or tools."""
+    """Return local YuNet ONNX model path if installed in runtime/models or runtime/tools."""
     for candidate in (
         MODEL_CACHE / YUNET_FILENAME,
+        RUNTIME_LAYOUT.models_dir / "vision" / YUNET_FILENAME,
         CACHE_DIR / "models" / YUNET_FILENAME,
-        Path(__file__).resolve().parent.parent / "tools" / "models" / YUNET_FILENAME,
+        resolve_tools_dir() / "models" / YUNET_FILENAME,
     ):
         if candidate.is_file() and candidate.stat().st_size > 50_000:
             return candidate
