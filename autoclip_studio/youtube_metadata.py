@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 from subprocess import CalledProcessError
 from tempfile import NamedTemporaryFile
 from time import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -22,6 +23,51 @@ _CACHE_TTL = 24 * 60 * 60
 _CACHE_SCHEMA_VERSION = 2
 _MAX_THUMBNAIL_BYTES = 3 * 1024 * 1024
 _METADATA_FIELDS = "%(.{id,title,channel,uploader,duration,view_count,upload_date,availability,formats,thumbnails,thumbnail,heatmap,subtitles,automatic_captions,language})j"
+_SESSION_LOCAL = threading.local()
+
+
+def _http_session() -> requests.Session:
+    """Return a per-thread persistent requests.Session for HTTP keep-alive connection reuse."""
+    session = getattr(_SESSION_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update({"User-Agent": "AutoClipStudio/1.0"})
+        _SESSION_LOCAL.session = session
+    return session
+
+
+def direct_thumbnail_urls(video_id: str) -> list[str]:
+    """Return fast official YouTube CDN thumbnail candidates for immediate parallel loading."""
+    return [
+        f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+        f"https://i.ytimg.com/vi/{video_id}/hq720.jpg",
+        f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg",
+    ]
+
+
+def fetch_youtube_oembed(video_id: str, manager: ProcessManager) -> tuple[str, str] | None:
+    """Fetch fast official YouTube oEmbed title/channel (~100-200ms) without spawning yt-dlp."""
+    manager.check_cancelled()
+    allowed, _cat, _rem, _until = download_coordinator().check_request_allowed(video_id)
+    if not allowed:
+        return None
+    watch_url = youtube_watch_url(video_id)
+    endpoint = f"https://www.youtube.com/oembed?url={quote(watch_url, safe='')}&format=json"
+    try:
+        resp = _http_session().get(endpoint, timeout=(2.0, 2.5), allow_redirects=False)
+        manager.check_cancelled()
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            return None
+        title = " ".join(str(payload.get("title") or "").split())
+        channel = " ".join(str(payload.get("author_name") or "").split())
+        if not title:
+            return None
+        return title, channel
+    except (requests.RequestException, ValueError, TypeError):
+        return None
 
 
 class YouTubeMetadataError(RuntimeError):
@@ -149,10 +195,11 @@ def _thumbnail_urls(info: dict) -> list[str]:
 
 
 def _fetch_thumbnail(urls: list[str], manager: ProcessManager) -> bytes:
-    for url in urls[:2]:
+    session = _http_session()
+    for url in urls[:3]:
         manager.check_cancelled()
         try:
-            with requests.get(url, stream=True, timeout=(3, 3), allow_redirects=False) as result:
+            with session.get(url, stream=True, timeout=(2.5, 3.0), allow_redirects=False) as result:
                 if result.status_code != 200 or not result.headers.get("Content-Type", "").startswith("image/"):
                     continue
                 data = bytearray()
@@ -207,30 +254,52 @@ def _extract(video_id: str, manager: ProcessManager, *, explicit_retry: bool = F
             temporary=True,
         )
 
-    command = yt_dlp_command() + [
-        "--ignore-config", "--no-playlist", "--skip-download", "--simulate", "--print", _METADATA_FIELDS,
+    base_cmd = yt_dlp_command() + [
+        "--ignore-config", "--no-warnings", "--no-playlist", "--skip-download", "--simulate", "--print", _METADATA_FIELDS,
         "--ignore-no-formats-error", "--socket-timeout", "8", "--retries", "1", "--extractor-retries", "1",
-        "--sleep-requests", "0.75",
-        "--encoding", "utf-8", youtube_watch_url(video_id),
+        "--encoding", "utf-8",
     ]
+    watch_url = youtube_watch_url(video_id)
+    fast_cmd = [*base_cmd, "--extractor-args", "youtube:player_skip=js", watch_url]
     try:
-        output = manager.run(command, output_tail=24).stdout
+        output = manager.run(fast_cmd, output_tail=24).stdout
     except CalledProcessError as error:
         raw = error.output or ""
         msg, category, temporary = _classify_extraction_error(raw)
-        if category == "http_429":
-            retry_after = parse_retry_after(raw)
-            until, cooldown = coordinator.record_rate_limit(video_id, retry_after_seconds=retry_after)
-            raise YouTubeMetadataError(
-                f"YouTube rate-limited metadata extraction (HTTP 429). Retry available in {format_cooldown(cooldown)}.",
-                category="http_429",
-                temporary=True,
-                retry_after_seconds=cooldown,
-                retry_after_epoch=until,
-            ) from error
-        if category == "auth_required" and _is_bot_verification_error(raw):
-            coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
-        raise YouTubeMetadataError(msg, category=category, temporary=temporary) from error
+        if category == "unknown":
+            # Retry once without player_skip=js if extraction unexpectedly required full JS evaluation.
+            try:
+                output = manager.run([*base_cmd, watch_url], output_tail=24).stdout
+            except CalledProcessError as full_error:
+                raw = full_error.output or ""
+                msg, category, temporary = _classify_extraction_error(raw)
+                if category == "http_429":
+                    retry_after = parse_retry_after(raw)
+                    until, cooldown = coordinator.record_rate_limit(video_id, retry_after_seconds=retry_after)
+                    raise YouTubeMetadataError(
+                        f"YouTube rate-limited metadata extraction (HTTP 429). Retry available in {format_cooldown(cooldown)}.",
+                        category="http_429",
+                        temporary=True,
+                        retry_after_seconds=cooldown,
+                        retry_after_epoch=until,
+                    ) from full_error
+                if category == "auth_required" and _is_bot_verification_error(raw):
+                    coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
+                raise YouTubeMetadataError(msg, category=category, temporary=temporary) from full_error
+        else:
+            if category == "http_429":
+                retry_after = parse_retry_after(raw)
+                until, cooldown = coordinator.record_rate_limit(video_id, retry_after_seconds=retry_after)
+                raise YouTubeMetadataError(
+                    f"YouTube rate-limited metadata extraction (HTTP 429). Retry available in {format_cooldown(cooldown)}.",
+                    category="http_429",
+                    temporary=True,
+                    retry_after_seconds=cooldown,
+                    retry_after_epoch=until,
+                ) from error
+            if category == "auth_required" and _is_bot_verification_error(raw):
+                coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
+            raise YouTubeMetadataError(msg, category=category, temporary=temporary) from error
     lines = output.splitlines()
     info = next((line for line in reversed(lines) if line.startswith("{")), "")
     diagnostics = "\n".join(line for line in lines if line != info)

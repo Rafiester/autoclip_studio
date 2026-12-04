@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolTip, QVBoxLayout
 
 from ..heatmap import HeatmapPoint, HighlightRegion, format_clock, parse_heatmap, summarize_heatmap
 from .icons import lucide_icon
+from .motion import BusySpinner
 from .theme import SPACING, theme_manager
 from .vector_text import VectorLabel, draw_vector_text
 
@@ -219,8 +220,11 @@ class AudienceHeatmapWidget(QFrame):
         self._icon_label = QLabel()
         self._icon_label.setFixedSize(16, 16)
         self.title_label = VectorLabel("Audience Replay", objectName="cardTitle")
+        self.loading_spinner = BusySpinner()
+        self.loading_spinner.hide()
         header.addWidget(self._icon_label)
         header.addWidget(self.title_label)
+        header.addWidget(self.loading_spinner)
         header.addStretch(1)
         layout.addLayout(header)
         self.graph = _HeatmapGraph()
@@ -235,8 +239,21 @@ class AudienceHeatmapWidget(QFrame):
         self.apply_theme()
         self.show_placeholder("Load a video to view replay activity")
 
+    def show_loading(self, message: str = "Fetching audience replay data...") -> None:
+        self._empty_visible = True
+        self.title_label.show()
+        self._icon_label.show()
+        self.loading_spinner.show()
+        self.graph.set_data([], [])
+        self.graph.set_placeholder(message)
+        self.graph.show()
+        self.peaks_label.hide()
+        self.selection_label.hide()
+        self.show()
+
     def show_placeholder(self, message: str = "Load a video to view replay activity") -> None:
         self._empty_visible = True
+        self.loading_spinner.hide()
         self.title_label.show()
         self._icon_label.show()
         self.graph.set_data([], [])
@@ -247,11 +264,13 @@ class AudienceHeatmapWidget(QFrame):
         self.show()
 
     def clear(self) -> None:
+        self.loading_spinner.hide()
         self.graph.set_data([], [])
         self.hide()
 
     def show_state(self, message: str) -> None:
         self._empty_visible = False
+        self.loading_spinner.hide()
         self.title_label.show()
         self._icon_label.show()
         if self.graph.has_data:
@@ -290,6 +309,7 @@ class AudienceHeatmapWidget(QFrame):
         if not summary.available:
             return False
         self._empty_visible = False
+        self.loading_spinner.hide()
         self.title_label.show()
         self._icon_label.show()
         self.graph.set_placeholder("")

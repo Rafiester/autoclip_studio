@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
 from math import isfinite
 from pathlib import Path
@@ -126,6 +126,8 @@ class DownloadProgress:
     eta_seconds: float | None
     stream: str
     finished: bool
+    attempt: int = 0
+    stage: str = "transfer"
 
 
 def _hook_number(raw: str) -> int | float | None:
@@ -141,6 +143,8 @@ def _hook_number(raw: str) -> int | float | None:
 def _log_transfer(line: str, log: Callable[[str], None], progress: Callable[[DownloadProgress], None]) -> None:
     if not line.startswith(_TRANSFER_PREFIX):
         log(line)
+        if line.startswith(("[Merger]", "[VideoRemuxer]", "[Fixup", "[ExtractAudio]", "[MoveFiles]")):
+            progress(DownloadProgress(None, None, False, None, None, "", False, stage="finalizing"))
         return
     fields = line[len(_TRANSFER_PREFIX):].split("\t", 8)
     if len(fields) != 9:
@@ -661,13 +665,54 @@ def _download_youtube(
         receipt.unlink(missing_ok=True)
         command = yt_dlp_command()
 
+        last_emit_at = [0.0]
+        last_stream = [""]
+        last_stage = [""]
+        pending_transfer: list[DownloadProgress | None] = [None]
+
+        def _merge_sample(prev: DownloadProgress | None, item: DownloadProgress) -> DownloadProgress:
+            if prev is None or (item.stream and prev.stream and item.stream != prev.stream):
+                return replace(item, attempt=attempt)
+            return DownloadProgress(
+                downloaded=item.downloaded if item.downloaded is not None else prev.downloaded,
+                total=item.total if (item.total is not None and item.total > 0) else prev.total,
+                estimated=item.estimated if (item.total is not None and item.total > 0) else prev.estimated,
+                bytes_per_second=item.bytes_per_second if item.bytes_per_second is not None else prev.bytes_per_second,
+                eta_seconds=item.eta_seconds if item.eta_seconds is not None else prev.eta_seconds,
+                stream=item.stream or prev.stream,
+                finished=item.finished,
+                attempt=attempt,
+                stage=item.stage,
+            )
+
         def _track_progress(item: DownloadProgress) -> None:
             if item.downloaded is not None and item.downloaded > seen_downloaded[0]:
                 seen_downloaded[0] = int(item.downloaded)
             if item.total is not None and item.total > 0:
                 seen_total[0] = int(item.total)
-            if progress is not None:
-                progress(item)
+            if progress is None:
+                return
+            stamped = replace(item, attempt=attempt)
+            stream_changed = bool(stamped.stream and last_stream[0] and stamped.stream != last_stream[0])
+            stage_changed = stamped.stage != last_stage[0]
+            now = time.monotonic()
+            # Coalesce rapid transfer bursts (~5 Hz) while flushing transitions, stream switches, and completion immediately.
+            if (
+                stamped.stage != "transfer"
+                or stamped.finished
+                or stream_changed
+                or stage_changed
+                or (now - last_emit_at[0]) >= 0.18
+            ):
+                to_emit = stamped if (stream_changed or stamped.stage != "transfer") else _merge_sample(pending_transfer[0], stamped)
+                pending_transfer[0] = None
+                last_emit_at[0] = now
+                last_stage[0] = to_emit.stage
+                if to_emit.stream:
+                    last_stream[0] = to_emit.stream
+                progress(to_emit)
+            else:
+                pending_transfer[0] = _merge_sample(pending_transfer[0], stamped)
 
         on_output = log
         if progress is not None:
@@ -681,6 +726,8 @@ def _download_youtube(
             "--merge-output-format", "mp4", "-f", fmt, "-o", template,
             "--print-to-file", "after_move:filepath", str(receipt), source,
         ]
+        if progress is not None:
+            progress(DownloadProgress(None, None, False, None, None, "", False, attempt, "preparing"))
         try:
             manager.run(command, on_output=on_output, output_tail=80)
         except PausedError:

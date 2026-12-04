@@ -56,6 +56,7 @@ class PipelineWorker(QObject):
     download_log = Signal(str)
     speech_progress = Signal(object)
     speech_log = Signal(str)
+    initialization_changed = Signal(str)
     warning = Signal(str)
     completed = Signal(str, int)
     paused = Signal(str, str)
@@ -73,6 +74,8 @@ class PipelineWorker(QObject):
 
     @Slot()
     def run(self) -> None:
+        manager = self.pipeline.manager
+        manager.initialization_changed = self.initialization_changed.emit
         try:
             if self.options.manual_export is not None:
                 self._manual_export()
@@ -86,6 +89,7 @@ class PipelineWorker(QObject):
         except PausedError:
             self.paused.emit(self.project_id, "Download paused (partial files preserved)")
         except CancelledError:
+            manager.wait_for_cancellation()
             if self.options.manual_export is not None:
                 self.pipeline.database.update_project(self.project_id, status="cancelled", stage="Cancelled",
                                                       error="Processing cancelled")
@@ -97,6 +101,8 @@ class PipelineWorker(QObject):
                                                       error=message)
             self.failed.emit(self.project_id, message)
         finally:
+            manager.initialization_changed = None
+            manager.wait_for_cancellation()
             self.finished.emit()
 
     def _manual_export(self) -> None:
@@ -137,7 +143,6 @@ class PipelineWorker(QObject):
     def pause(self) -> None:
         self.pipeline.manager.pause()
 
-    @Slot()
-    def cancel(self) -> None:
-        self.pipeline.manager.cancel()
+    def cancel(self) -> bool:
+        return self.pipeline.manager.cancel(background=True)
 

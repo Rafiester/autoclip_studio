@@ -406,8 +406,9 @@ def transcribe(media_path: Path, model_name: str, device_preference: str,
     reporter.device = device
     reporter.gpu = gpu
     if xxl and model_path is None:
-        reporter.emit("Downloading model weights")
-        model_path = download_speech_model(model_name, settings)
+        reporter.emit("Initializing transcription model...", indeterminate=True)
+        with manager.model_initialization("Initializing transcription model..."):
+            model_path = download_speech_model(model_name, settings)
     if xxl:
         engine_id = xxl.identity
     else:
@@ -499,14 +500,15 @@ def _run_python(model_name: str | Path, media_path: Path, device: str, compute: 
                 language: str | None, settings: SpeechSettings, manager: ProcessManager,
                 reporter: _Reporter, *, cpu_threads: int = 0) -> tuple[list[dict], str, float]:
     from faster_whisper import BatchedInferencePipeline, WhisperModel
-    model = WhisperModel(
-        str(model_name), device=device, compute_type=compute,
-        cpu_threads=max(0, cpu_threads), download_root=str(model_cache_root()),
-    )
+    with manager.model_initialization("Initializing transcription model..."):
+        model = WhisperModel(
+            str(model_name), device=device, compute_type=compute,
+            cpu_threads=max(0, cpu_threads), download_root=str(model_cache_root()),
+        )
     iterator = None
     try:
         manager.check_cancelled()
-        reporter.emit("Decoding audio and detecting speech")
+        reporter.emit("Decoding audio and detecting speech", indeterminate=True)
         shared = dict(language=language, task="transcribe", beam_size=5, vad_filter=settings.vad,
                       word_timestamps=settings.word_timestamps, condition_on_previous_text=False)
         if settings.initial_prompt.strip():
@@ -660,7 +662,8 @@ def _run_mlx_whisper(repo: str, media_path: Path, language: str | None, settings
 
             def _wrapped_get_model(*a: Any, **kw: Any) -> Any:
                 manager.check_cancelled()
-                res = orig_load_model(*a, **kw)
+                with manager.model_initialization("Initializing transcription model..."):
+                    res = orig_load_model(*a, **kw)
                 reporter.emit("Initializing inference", duration=known_duration, indeterminate=True)
                 return res
 
@@ -718,6 +721,7 @@ def _run_purfview(engine: Purfview, model: Path, model_name: str, media: Path, d
             command += ["--batched", "--batch_size", str(batch)]
         command.extend(flag for flag in ("--beep_off", "--print_progress") if flag in engine.flags)
         command += ["--output_format", "json"]
+        reporter.emit("Initializing Purfview transcription engine", indeterminate=True)
         reported_duration = None
 
         def output(line: str) -> None:
@@ -733,7 +737,7 @@ def _run_purfview(engine: Purfview, model: Path, model_name: str, media: Path, d
                 reporter.emit("Transcribing speech", processed=float(processed), duration=float(total),
                               eta=eta_seconds, speed=float(speed), reliable=True)
             elif "inference" in line.lower():
-                reporter.emit("Starting inference", duration=audio_duration)
+                reporter.emit("Starting inference", duration=audio_duration, indeterminate=True)
 
         try:
             result = manager.run(

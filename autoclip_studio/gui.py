@@ -524,6 +524,7 @@ class MainWindow(QMainWindow):
         yt_input_row.addWidget(self.youtube_remove)
         yt_layout.addLayout(yt_input_row)
         self.youtube_preview.presentation_changing.connect(self._anchor_project_source_scroll)
+        self.youtube_preview.progressive_changed.connect(self._sync_source_hero)
         self.youtube_preview.metadata_changed.connect(self._update_project_name)
         self.youtube_preview.idle.connect(self._finish_close)
         self.youtube_preview.state_changed.connect(self._on_youtube_preview_state)
@@ -1422,22 +1423,39 @@ class MainWindow(QMainWindow):
             self.source_meta_stats.setText("  ·  ".join(stats_parts) or "Ready to clip")
             self.source_meta_stats.setStyleSheet("")
         elif state in {"validating", "fetching"}:
-            self.source_hero.set_preview(None, status=preview.status.text() or "Loading video details…")
-            self.source_meta_title.setText("Loading video…")
-            self.source_meta_title.setStyleSheet("")
-            self.source_meta_channel.hide()
-            self.source_meta_stats.setText(preview.status.text() or "Fetching video metadata…")
-            self.source_meta_stats.setStyleSheet("")
+            partial_img = getattr(preview, "partial_image", None)
+            has_img = partial_img is not None and not partial_img.isNull()
+            partial_title = getattr(preview, "partial_title", "") if not using_local else ""
+            partial_channel = getattr(preview, "partial_channel", "") if not using_local else ""
+            self.source_hero.set_preview(
+                partial_img if has_img else None,
+                status=preview.status.text() or "Fetching video information...",
+                loading=not has_img,
+            )
+            if partial_title:
+                self.source_meta_title.setText(partial_title)
+                self.source_meta_title.setStyleSheet("")
+                self.source_meta_channel.setText(partial_channel)
+                self.source_meta_channel.setVisible(bool(partial_channel))
+                self.source_meta_stats.setText("Fetching duration, resolution & replay data...")
+                self.source_meta_stats.setStyleSheet("")
+            else:
+                skel = f"background-color: {t['bg_elevated']}; border-radius: 6px; padding: 2px 8px; color: {t['text_supporting']};"
+                self.source_meta_title.setText("Fetching video information...")
+                self.source_meta_title.setStyleSheet(skel)
+                self.source_meta_channel.hide()
+                self.source_meta_stats.setText("Loading title, channel, duration & resolution...")
+                self.source_meta_stats.setStyleSheet(skel)
         elif state in {"invalid", "failed", "unavailable"}:
             err = preview.status.text() or "Could not load video preview."
-            self.source_hero.set_preview(None, status=err)
+            self.source_hero.set_preview(None, status=err, loading=False)
             self.source_meta_title.setText("Video unavailable" if state == "unavailable" else "Check source video")
             self.source_meta_title.setStyleSheet(f"color: {t['semantic_danger_fg']};")
             self.source_meta_channel.hide()
             self.source_meta_stats.setText(err)
             self.source_meta_stats.setStyleSheet(f"color: {t['semantic_danger_fg']};")
         else:
-            self.source_hero.set_preview(None, status="Load a video to preview")
+            self.source_hero.set_preview(None, status="Load a video to preview", loading=False)
             self.source_meta_title.setText("No video selected")
             self.source_meta_title.setStyleSheet("")
             self.source_meta_channel.hide()
@@ -1602,7 +1620,7 @@ class MainWindow(QMainWindow):
         elif metadata and metadata.has_heatmap and self.heatmap_widget.graph.has_data:
             self.heatmap_widget.show()
         elif state in {"validating", "fetching"}:
-            self.heatmap_widget.show_placeholder("Loading replay activity…")
+            self.heatmap_widget.show_loading("Fetching audience replay data...")
         elif metadata is None and state in {"empty", "invalid"}:
             self.heatmap_widget.show_placeholder("Load a video to view replay activity")
         else:
@@ -1913,6 +1931,7 @@ class MainWindow(QMainWindow):
             self._log("INFO", "Another AutoClip Studio window is processing or cleaning storage. The project can be started from the queue.")
             return False
         self.pipeline.manager.reset()
+        self._model_initializing = False
         self._active_project_id = project_id
         self.worker_thread = QThread(self)
         self.worker = PipelineWorker(
@@ -1925,6 +1944,7 @@ class MainWindow(QMainWindow):
         self.worker.download_log.connect(self.on_download_log)
         self.worker.speech_progress.connect(self.on_speech_progress)
         self.worker.speech_log.connect(self.on_download_log)
+        self.worker.initialization_changed.connect(self._on_model_initialization)
         self.worker.warning.connect(self._provider_warning)
         self.worker.completed.connect(self.on_completed)
         self.worker.paused.connect(self.on_paused)
@@ -2168,35 +2188,92 @@ class MainWindow(QMainWindow):
             self._log("INFO", "Pausing active download and preserving partial files…")
             self.pipeline.manager.pause()
 
-    def cancel_processing(self) -> None:
-        downloading = not self.download_view.isHidden()
-        transcribing = not self.speech_progress.isHidden()
-        if self.worker and (self.cancel_button.isEnabled() or self.download_view.cancel_button.isEnabled() or self.speech_progress.cancel_button.isEnabled()):
-            self.pause_button.setEnabled(False)
+    @Slot(str)
+    def _on_model_initialization(self, stage: str) -> None:
+        if not self.worker or (self.sender() is not None and self.sender() is not self.worker):
+            return
+        self._model_initializing = bool(stage)
+        if stage and not self.pipeline.manager.is_cancelled():
+            init_tip = "Cancellation will become available after model initialization."
+            self.show_speech(True)
+            self.active_job_card.busy_spinner.show()
+            self.speech_progress.stage.setText("Initializing transcription model...")
+            self.speech_progress.progress_header.set_subtitle(init_tip)
+            self.speech_progress.percent.setText("—")
+            self.speech_progress.progress_header.set_indeterminate(True)
             self.cancel_button.setEnabled(False)
-            self.download_view.cancel_button.setEnabled(False)
+            self.cancel_button.setToolTip(init_tip)
             self.speech_progress.cancel_button.setEnabled(False)
-            if downloading:
-                self.download_view.status.setText("Cancelling download…")
-            elif transcribing:
-                self.speech_progress.stage.setText("Cancelling transcription…")
+            self.speech_progress.cancel_button.setToolTip(init_tip)
+            if hasattr(self, "queue_panel"):
+                self.queue_panel.set_active_job_cancel_state(
+                    self._active_project_id, enabled=False, tooltip=init_tip,
+                )
+        elif self.pipeline.manager.is_cancelled():
+            self._show_cancelling()
+        else:
+            self.active_job_card.busy_spinner.hide()
+            self.cancel_button.setEnabled(True)
+            self.cancel_button.setToolTip("")
+            self.speech_progress.cancel_button.setEnabled(True)
+            self.speech_progress.cancel_button.setToolTip("")
+            self.speech_progress.stage.setText("Preparing inference backend…")
+            self.speech_progress.progress_header.set_subtitle("")
+            if hasattr(self, "queue_panel"):
+                self.queue_panel.set_active_job_cancel_state(
+                    self._active_project_id, enabled=True, text="Cancel Job", tooltip="",
+                )
+
+    def _show_cancelling(self) -> None:
+        self.active_job_card.busy_spinner.show()
+        for button in (self.pause_button, self.cancel_button, self.download_view.cancel_button,
+                       self.speech_progress.cancel_button):
+            button.setEnabled(False)
+        self.queue_status.setText("Cancelling…")
+        if hasattr(self, "queue_panel") and self._active_project_id:
+            self.queue_panel.set_active_job_cancel_state(
+                self._active_project_id, enabled=False, text="Cancelling…", tooltip="Cancelling active job…",
+            )
+        if not self.download_view.isHidden():
+            self.download_view.stale_timer.stop()
+            self.download_view.status.setText("Cancelling download…")
+            self.download_view.progress_header.set_indeterminate(True)
+        elif not self.speech_progress.isHidden():
+            self.speech_progress.stage.setText("Cancelling transcription…")
+            self.speech_progress.progress_header.set_indeterminate(True)
+        else:
+            self.active_job_card.progress_bar.setRange(0, 0)
+            self.active_job_card.progress_text.setText("—")
+
+    def cancel_processing(self, *, force: bool = False) -> None:
+        if not self.worker:
+            return
+        if not force and getattr(self, "_model_initializing", False):
+            return
+        cancel_fn = getattr(self.worker, "cancel", None)
+        accepted = cancel_fn() if callable(cancel_fn) else self.pipeline.manager.cancel(background=True)
+        if accepted:
+            if getattr(self, "_model_initializing", False):
+                self.speech_progress.progress_header.set_subtitle(
+                    "Cancellation requested. Model loading must reach a safe stopping point.")
             else:
-                self.queue_status.setText("Cancelling…")
-            self.pipeline.manager.cancel()
+                self._show_cancelling()
 
     def show_download(self, active: bool) -> None:
         if active:
             self.active_job_card.ensure_active_visible()
-            self.download_view.reset()
+            if self.download_view.isHidden():
+                self.download_view.reset()
         else:
-            self.download_view.animation.stop()
+            self.download_view.stale_timer.stop()
         self.download_view.setVisible(active)
         self._update_processing_rows()
 
     def show_speech(self, active: bool) -> None:
         if active:
             self.active_job_card.ensure_active_visible()
-            self.speech_progress.begin()
+            if self.speech_progress.isHidden():
+                self.speech_progress.begin()
         else:
             self.speech_progress.timer.stop()
         self.speech_progress.setVisible(active)
@@ -2218,7 +2295,7 @@ class MainWindow(QMainWindow):
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
         ):
-            self.download_view.update_transfer(progress)
+            progress = self.download_view.update_transfer(progress)
             reliable = bool(progress.total and progress.downloaded is not None and progress.eta_seconds is not None)
             self.active_job_card.set_stage_telemetry(eta_seconds=progress.eta_seconds, reliable=reliable)
 
@@ -2230,6 +2307,7 @@ class MainWindow(QMainWindow):
     def on_speech_progress(self, progress: SpeechProgress) -> None:
         if (
             not self.speech_progress.isHidden()
+            and not getattr(self, "_model_initializing", False)
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
         ):
@@ -2260,6 +2338,9 @@ class MainWindow(QMainWindow):
         self._refresh_queue_overview(message)
 
     def on_completed(self, project_id: str, count: int) -> None:
+        self._model_initializing = False
+        self.cancel_button.setToolTip("")
+        self.speech_progress.cancel_button.setToolTip("")
         elapsed_s = self.active_job_card.elapsed_seconds()
         self.show_download(False)
         self.show_speech(False)
@@ -2315,6 +2396,9 @@ class MainWindow(QMainWindow):
         self._log("INFO", f"{message} (job {project_id}). Click Resume Download to continue.")
 
     def on_failed(self, project_id: str, message: str) -> None:
+        self._model_initializing = False
+        self.cancel_button.setToolTip("")
+        self.speech_progress.cancel_button.setToolTip("")
         self.show_download(False)
         self.show_speech(False)
         self.refresh_all()
@@ -2370,8 +2454,15 @@ class MainWindow(QMainWindow):
                 self._handle_queue_action("resume_download", project_id)
 
     def _worker_finished(self) -> None:
+        self._model_initializing = False
         self.pause_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
+        self.cancel_button.setToolTip("")
+        self.speech_progress.cancel_button.setToolTip("")
+        self.active_job_card.busy_spinner.hide()
+        self.active_job_card.progress_bar.setRange(0, 100)
+        if hasattr(self, "queue_panel"):
+            self.queue_panel.set_active_job_cancel_state(None, enabled=True)
         if self.worker_thread:
             self.worker_thread.deleteLater()
         self.worker_thread = None; self.worker = None; self._active_project_id = None
@@ -3231,7 +3322,10 @@ class MainWindow(QMainWindow):
                 self.thumb_runner.shutdown()
             self.youtube_preview.cancel()
             self.local_preview.cancel()
-            self.pipeline.manager.cancel()
+            if self.worker:
+                self.cancel_processing(force=True)
+            else:
+                self.pipeline.manager.cancel(background=True)
             self.utility_cancel.set()
         if self._background_jobs_active():
             self.setEnabled(False)

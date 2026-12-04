@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import os
 import shutil
 import signal
@@ -37,8 +39,13 @@ class ProcessManager:
         self._processes: dict[subprocess.Popen[str], object] = {}
         self._lock = threading.Lock()
         self.default_creationflags = 0
+        self._cancel_lock = threading.Lock()
+        self._initializing = False
+        self._cancel_thread = None
+        self.initialization_changed = None
 
     def reset(self) -> None:
+        self.wait_for_cancellation()
         self.cancel_event.clear()
         self.pause_event.clear()
 
@@ -47,9 +54,48 @@ class ProcessManager:
         self.pause_event.set()
         self.terminate_all()
 
-    def cancel(self) -> None:
-        self.cancel_event.set()
+    @contextmanager
+    def model_initialization(self, stage: str):
+        with self._cancel_lock:
+            self.check_cancelled()
+            self._initializing = True
+        notify = self.initialization_changed
+        try:
+            if notify:
+                notify(stage)
+            yield
+        except Exception:
+            self.check_cancelled()
+            raise
+        finally:
+            with self._cancel_lock:
+                self._initializing = False
+            if notify:
+                notify("")
+        self.check_cancelled()
+
+    def cancel(self, *, background: bool = False) -> bool:
+        with self._cancel_lock:
+            if self.cancel_event.is_set():
+                return False
+            self.cancel_event.set()
+            if self._initializing:
+                return True
+            if background:
+                self._cancel_thread = threading.Thread(
+                    target=self.terminate_all, name="autoclip-cancel", daemon=True,
+                )
+                self._cancel_thread.start()
+                return True
         self.terminate_all()
+        return True
+
+    def wait_for_cancellation(self) -> None:
+        with self._cancel_lock:
+            thread = self._cancel_thread
+            self._cancel_thread = None
+        if thread is not None:
+            thread.join()
 
     def is_paused(self) -> bool:
         return self.pause_event.is_set()
@@ -141,11 +187,25 @@ class ProcessManager:
 
     def terminate_all(self) -> None:
         with self._lock:
-            for process, job in self._processes.items():
-                if job is not None:
+            entries = list(self._processes.items())
+        for process, job in entries:
+            if job is not None:
+                try:
                     win32job.TerminateJobObject(job, 1)
-                else:
+                except Exception:
+                    pass
+                if process.poll() is None:
                     self._terminate(process)
+                else:
+                    try:
+                        process.wait(timeout=2)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+            else:
+                try:
+                    self._terminate(process)
+                except Exception:
+                    pass
 
     @staticmethod
     def _terminate(process: subprocess.Popen[str]) -> None:

@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Literal
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtGui import QFontMetrics, QResizeEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -330,6 +330,7 @@ class StageProgressHeader(QWidget):
         self.percent_label.setObjectName("transferPercentCompact")
         self.percent_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.percent_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.percent_label.setMinimumWidth(QFontMetrics(self.percent_label.font()).horizontalAdvance("100.0%") + 4)
 
         top.addWidget(self.indicator, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.title_label, 1)

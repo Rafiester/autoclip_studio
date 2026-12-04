@@ -79,6 +79,7 @@ class SourcePreviewCard(QFrame):
     presentation_changing = Signal()
     state_changed = Signal(str)
     metadata_changed = Signal(object)
+    partial_ready = Signal(object)
     idle = Signal()
 
     def __init__(self) -> None:
@@ -175,16 +176,25 @@ class SourcePreviewCard(QFrame):
         self.manager = manager
         self._running_key = key
         self.thread = FunctionThread(lambda: load(manager), self, operation=operation)
+        self.partial_ready.connect(self._on_partial)
         self.thread.succeeded.connect(self._ready)
         self.thread.failed.connect(self._failed)
         self.thread.finished.connect(self._finished)
         self.thread.start()
+
+    @Slot(object)
+    def _on_partial(self, _payload: object) -> None:
+        return None
 
     def result_is_current(self, key) -> bool:
         return self.manager is not None and not self.manager.is_cancelled() and self._running_key == key
 
     @Slot()
     def _finished(self) -> None:
+        try:
+            self.partial_ready.disconnect(self._on_partial)
+        except (RuntimeError, TypeError):
+            pass
         self.thread.deleteLater()
         self.thread = None
         self.manager = None

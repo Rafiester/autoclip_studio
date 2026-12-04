@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout,
@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (
 
 from ..captions import TEMPLATES, template_font
 from .icons import lucide_icon
+from .motion import prefers_reduced_motion
 from .theme import RADIUS, SPACING, TYPOGRAPHY, theme_manager
 from .vector_text import VectorLabel, draw_vector_text
 
 
 class SourceHeroPreview(QWidget):
-    """Full-width source video thumbnail preview with clean Lucide empty state and proportional high-DPI scaling."""
+    """Full-width source video thumbnail preview with theme-aware loading spinner and proportional high-DPI scaling."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -27,11 +28,37 @@ class SourceHeroPreview(QWidget):
         self.setAccessibleName("Source video preview")
         self.image = QImage()
         self.status_text = ""
+        self.loading = False
+        self._spinner_angle = 0
+        self._spinner_timer = QTimer(self, interval=40)
+        self._spinner_timer.timeout.connect(self._advance_spinner)
         theme_manager().theme_changed.connect(self.update)
 
-    def set_preview(self, image: QImage | None, *, status: str = "") -> None:
+    def _advance_spinner(self) -> None:
+        self._spinner_angle = (self._spinner_angle - 18) % 360
+        self.update()
+
+    def _sync_spinner_timer(self) -> None:
+        should_run = self.loading and self.image.isNull() and self.isVisible() and not prefers_reduced_motion()
+        if should_run:
+            if not self._spinner_timer.isActive():
+                self._spinner_timer.start()
+        elif self._spinner_timer.isActive():
+            self._spinner_timer.stop()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_spinner_timer()
+
+    def hideEvent(self, event) -> None:
+        self._spinner_timer.stop()
+        super().hideEvent(event)
+
+    def set_preview(self, image: QImage | None, *, status: str = "", loading: bool = False) -> None:
         self.image = image if image is not None else QImage()
         self.status_text = status
+        self.loading = bool(loading)
+        self._sync_spinner_timer()
         self.update()
 
     def paintEvent(self, _event) -> None:
@@ -59,11 +86,22 @@ class SourceHeroPreview(QWidget):
         else:
             cx = bounds.center().x()
             cy = bounds.center().y()
-            icon_size = 28
-            icon_pm = lucide_icon("image", t["text_supporting"], icon_size).pixmap(
-                QSize(icon_size, icon_size), self.devicePixelRatioF()
-            )
-            painter.drawPixmap(int(round(cx - icon_size / 2.0)), int(round(cy - 34)), icon_pm)
+            if self.loading:
+                spinner_rect = QRectF(cx - 14.0, cy - 34.0, 28.0, 28.0)
+                track_pen = QPen(QColor(t["border_subtle"]), 2.5)
+                track_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(track_pen)
+                painter.drawArc(spinner_rect, 0, 360 * 16)
+                arc_pen = QPen(QColor(t["brand_accent"]), 2.5)
+                arc_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(arc_pen)
+                painter.drawArc(spinner_rect, self._spinner_angle * 16, 250 * 16)
+            else:
+                icon_size = 28
+                icon_pm = lucide_icon("image", t["text_supporting"], icon_size).pixmap(
+                    QSize(icon_size, icon_size), self.devicePixelRatioF()
+                )
+                painter.drawPixmap(int(round(cx - icon_size / 2.0)), int(round(cy - 34)), icon_pm)
 
             title_font = QFont(self.font())
             title_font.setPixelSize(14)

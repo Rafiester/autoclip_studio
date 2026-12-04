@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from math import ceil
+from math import ceil, isfinite
+from time import monotonic
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
@@ -98,30 +99,81 @@ class DownloadView(QWidget):
         self.metric_values = [self.metrics_grid.values[k] for k in ("rate", "downloaded", "total", "eta")]
         layout.addWidget(self.metrics_grid)
 
-        self.animation = QPropertyAnimation(self.bar, b"value", self)
-        self.animation.setDuration(175)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._stream = ""
+        self.stale_timer = QTimer(self, interval=3000, singleShot=True)
+        self.stale_timer.timeout.connect(self._show_stale)
         self.reset()
+
+    def _show_stale(self) -> None:
+        if self.snapshot and self.snapshot.stage == "transfer" and not self.snapshot.finished:
+            self.status.setText(f"Downloading {self._stream or 'file'} · waiting for progress")
+
+    def hideEvent(self, event) -> None:
+        self.stale_timer.stop()
+        super().hideEvent(event)
 
     def apply_theme(self, _resolved: str = "") -> None:
         sync_button_icon(self.cancel_button, "x", "destructive", 14)
 
     def reset(self) -> None:
         self._stream = ""
+        self.snapshot = None
+        self.last_valid_update = None
+        self.stale_timer.stop()
         self.status.setText("Preparing download…")
         self.cancel_button.setEnabled(True)
         self.percent.setText("—")
-        self.progress_header.set_subtitle("")
+        self.progress_header.set_subtitle("— downloaded")
         self.progress_header.set_indeterminate(False)
         self.bar.setAccessibleDescription("Waiting for download progress")
-        self.animation.stop()
         self.bar.setValue(0)
         self.metrics_grid.reset()
 
-    def update_transfer(self, progress: DownloadProgress) -> None:
-        stream_changed = progress.stream != self._stream
-        self._stream = progress.stream
+    def update_transfer(self, progress: DownloadProgress) -> DownloadProgress:
+        previous = self.snapshot
+        fresh = (not previous or progress.attempt != previous.attempt or
+                 (progress.stream and self._stream and progress.stream != self._stream) or
+                 (previous.finished and not progress.finished and progress.stage == "transfer") or
+                 (previous.stage == "finalizing" and progress.stage == "transfer"))
+        if fresh:
+            self.reset()
+            previous = None
+        self._stream = progress.stream or self._stream
+
+        def valid(value):
+            return type(value) in (float, int) and isfinite(value) and value >= 0
+
+        def merge(field):
+            value = getattr(progress, field)
+            return value if valid(value) else getattr(previous, field, None)
+
+        total_valid = valid(progress.total) and progress.total > 0
+        if progress.stage == "transfer" and any(valid(getattr(progress, field)) for field in
+               ("downloaded", "total", "bytes_per_second", "eta_seconds")):
+            self.last_valid_update = monotonic()
+            self.stale_timer.start()
+        progress = DownloadProgress(
+            merge("downloaded"), progress.total if total_valid else getattr(previous, "total", None),
+            progress.estimated if total_valid else bool(previous and previous.estimated),
+            merge("bytes_per_second"), merge("eta_seconds"), self._stream, progress.finished,
+            progress.attempt, progress.stage,
+        )
+        if progress.stage == "preparing":
+            self.snapshot = progress
+            return progress
+        if progress.stage == "finalizing":
+            self.stale_timer.stop()
+            self.status.setText("Merging or finalizing media…")
+            self.percent.setText("—")
+            self.progress_header.set_indeterminate(True)
+            self.metrics_grid.set_value("rate", "—")
+            self.metrics_grid.set_value("eta", "—")
+            finalized = DownloadProgress(
+                progress.downloaded, progress.total, progress.estimated,
+                None, None, self._stream, False, progress.attempt, progress.stage,
+            )
+            self.snapshot = finalized
+            return finalized
+        self.snapshot = progress
         if progress.finished:
             self.status.setText(f"{progress.stream.title() or 'File'} downloaded")
         else:
@@ -132,7 +184,7 @@ class DownloadView(QWidget):
         if progress.estimated and progress.total is not None:
             total = f"≈ {total}"
         if progress.downloaded is None:
-            self.progress_header.set_subtitle("")
+            self.progress_header.set_subtitle("— downloaded")
         else:
             self.progress_header.set_subtitle(
                 f"{downloaded} of {total}" if progress.total else f"{downloaded} downloaded"
@@ -152,15 +204,10 @@ class DownloadView(QWidget):
 
         self.progress_header.set_indeterminate(False)
         target = round(percent * 10) if percent is not None else 0
-        self.animation.stop()
-        if stream_changed or target <= self.bar.value() or not self.isVisible():
-            self.bar.setValue(target)
-        else:
-            self.animation.setStartValue(self.bar.value())
-            self.animation.setEndValue(target)
-            self.animation.start()
+        self.bar.setValue(target)
 
         self.metrics_grid.set_value("rate", format_bytes(progress.bytes_per_second, rate=True))
         self.metrics_grid.set_value("downloaded", downloaded)
         self.metrics_grid.set_value("total", total)
         self.metrics_grid.set_value("eta", format_time(0 if progress.finished else progress.eta_seconds))
+        return progress

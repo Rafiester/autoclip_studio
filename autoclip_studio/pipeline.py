@@ -303,6 +303,7 @@ class Pipeline:
             LOG.info("Project %s paused by user (partial download preserved).", project_id)
             raise
         except CancelledError:
+            self.manager.wait_for_cancellation()
             if analysis_pending and checkpoint.exists():
                 keep_job = True
                 self.database.update_project(project_id, status="analysis_failed", error="Highlight analysis retry cancelled")
@@ -324,6 +325,7 @@ class Pipeline:
                 )
                 raise PausedError("Download paused") from error
             if self.manager.cancel_event.is_set():
+                self.manager.wait_for_cancellation()
                 if error.workspace:
                     cleanup_workspace(error.workspace)
                 self.database.update_project(

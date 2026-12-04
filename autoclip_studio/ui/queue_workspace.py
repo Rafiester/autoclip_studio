@@ -30,6 +30,7 @@ from .icons import lucide_icon
 from .log_view import LogView
 from .speech_view import SpeechProgressView
 from .style import FlowLayout, protect_from_wheel
+from .motion import BusySpinner
 from .theme import theme_manager
 
 QUEUE_STATUS_META: dict[str, tuple[str, str, str, str]] = {
@@ -738,6 +739,9 @@ class ActiveJobCard(QFrame):
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(on_cancel)
         header_actions.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.busy_spinner = BusySpinner()
+        self.busy_spinner.hide()
+        header_actions.addWidget(self.busy_spinner, 0, Qt.AlignmentFlag.AlignVCenter)
         header_actions.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignTop)
         header.addLayout(header_actions)
         active_lay.addLayout(header)
@@ -919,6 +923,7 @@ class ActiveJobCard(QFrame):
         self._refresh_timing()
 
     def mark_finished(self, status: str, summary: str) -> None:
+        self.busy_spinner.hide()
         self._tick.stop()
         self._status = status
         if status == "completed":
@@ -928,6 +933,8 @@ class ActiveJobCard(QFrame):
         self.pause_button.setEnabled(False)
         self.pause_button.setVisible(False)
         self.cancel_button.setEnabled(False)
+        self.cancel_button.setToolTip("")
+        self.progress_bar.setRange(0, 100)
         self.queue_status.setText(summary)
         self.stepper.set_stages(
             compute_pipeline_stages(self._options, status, self._progress_value, summary)
@@ -935,12 +942,15 @@ class ActiveJobCard(QFrame):
         self.eta_label.setText("ETA: —")
 
     def show_idle(self) -> None:
+        self.busy_spinner.hide()
         self._tick.stop()
         self._status = "idle"
         self._started_at = None
         self.pause_button.setEnabled(False)
         self.pause_button.setVisible(False)
         self.cancel_button.setEnabled(False)
+        self.cancel_button.setToolTip("")
+        self.progress_bar.setRange(0, 100)
         self._set_active_page(False)
 
     def _refresh_timing(self) -> None:
@@ -1255,6 +1265,9 @@ class JobRowCard(QFrame):
         t = theme_manager().tokens
         status = str(project.get("status") or "queued")
         self._status = status
+        self._cancel_enabled = True
+        self._cancel_text: str | None = None
+        self._cancel_tooltip = ""
         self._dl_state = parse_download_state(project)
         progress = int(project.get("progress") or 0)
         src_type, src_detail = project_source_info(project)
@@ -1302,6 +1315,7 @@ class JobRowCard(QFrame):
 
         status_pill = QLabel(status_label, objectName="statusChip")
         status_pill.setProperty("tone", status_tone)
+        self._status_pill = status_pill
         right.addWidget(status_pill, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Contextual primary action per job state
@@ -1486,7 +1500,11 @@ class JobRowCard(QFrame):
         if status == "processing":
             act_pause_active = menu.addAction(lucide_icon("pause", fg, 14), "Pause Download")
             act_pause_active.triggered.connect(lambda: self.action_triggered.emit("pause_active", self.project_id))
-            act_cancel_active = menu.addAction(lucide_icon("x", danger, 14), "Cancel Job")
+            act_cancel_active = menu.addAction(lucide_icon("x", danger, 14), self._cancel_text or "Cancel Job")
+            act_cancel_active.setEnabled(self._cancel_enabled)
+            if self._cancel_tooltip:
+                menu.setToolTipsVisible(True)
+                act_cancel_active.setToolTip(self._cancel_tooltip)
             act_cancel_active.triggered.connect(lambda: self.action_triggered.emit("cancel_active", self.project_id))
         elif status == "paused":
             act_resume = menu.addAction(lucide_icon("play", t["brand_accent"], 14), "Resume Download")
@@ -1528,6 +1546,20 @@ class JobRowCard(QFrame):
 
         menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
+    def set_cancel_state(self, enabled: bool, *, text: str | None = None, tooltip: str = "") -> None:
+        self._cancel_enabled = bool(enabled)
+        self._cancel_text = text
+        self._cancel_tooltip = tooltip or ""
+        if self._status == "processing" and self.primary_action_btn is not None:
+            self.primary_action_btn.setEnabled(self._cancel_enabled)
+            if text:
+                self.primary_action_btn.setText(text)
+            elif self.primary_action_btn.text() != "Cancel Job":
+                self.primary_action_btn.setText("Cancel Job")
+            self.primary_action_btn.setToolTip(self._cancel_tooltip)
+            if text == "Cancelling…":
+                self._status_pill.setText("Cancelling…")
+
     def set_selected(self, selected: bool) -> None:
         self.setProperty("selected", "true" if selected else "false")
         self.style().unpolish(self)
@@ -1557,6 +1589,7 @@ class JobQueuePanel(QFrame):
         self._visible_projects: list[dict[str, Any]] = []
         self._selected_id: str | None = None
         self._cards: dict[str, JobRowCard] = {}
+        self._active_cancel_state: tuple[str | None, bool, str | None, str] = (None, True, None, "")
         self._filter_key = "all"
         self._cooldown_timer = QTimer(self)
         self._cooldown_timer.setInterval(1000)
@@ -1778,8 +1811,28 @@ class JobQueuePanel(QFrame):
         self.list_layout.addStretch()
         self.list_container.adjustSize()
         self.list_container.updateGeometry()
+        self._apply_active_cancel_state()
         self._sync_cooldown_timer()
         self.selection_changed.emit()
+
+    def set_active_job_cancel_state(
+        self,
+        project_id: str | None,
+        *,
+        enabled: bool,
+        text: str | None = None,
+        tooltip: str = "",
+    ) -> None:
+        self._active_cancel_state = (project_id, bool(enabled), text, tooltip or "")
+        self._apply_active_cancel_state()
+
+    def _apply_active_cancel_state(self) -> None:
+        pid, enabled, text, tooltip = self._active_cancel_state
+        if not pid:
+            return
+        card = self._cards.get(str(pid))
+        if card is not None:
+            card.set_cancel_state(enabled, text=text, tooltip=tooltip)
 
     def _sync_cooldown_timer(self) -> None:
         has_active_cooldown = any(card.remaining_cooldown_seconds() > 0.5 for card in self._cards.values())

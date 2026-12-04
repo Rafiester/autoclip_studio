@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -21,40 +21,9 @@ from ..dependencies import (
 from ..paths import APP_ROOT, LOG_DIR
 from ..speech_engine import SpeechSettings
 from ..worker import FunctionThread
-from .motion import prefers_reduced_motion
+from .motion import BusySpinner
 from .style import FlowLayout, configure_input
 from .theme import SPACING, theme_manager
-
-
-class _DependencySpinner(QWidget):
-    def __init__(self) -> None:
-        super().__init__()
-        self.setFixedSize(16, 16)
-        self._angle = 0
-        self._timer = QTimer(self, interval=40)
-        self._timer.timeout.connect(self._advance)
-
-    def _advance(self) -> None:
-        self._angle = (self._angle - 18) % 360
-        self.update()
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if not prefers_reduced_motion():
-            self._timer.start()
-
-    def hideEvent(self, event) -> None:
-        self._timer.stop()
-        super().hideEvent(event)
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(theme_manager().tokens["brand_accent"]), 2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.drawArc(QRectF(self.rect()).adjusted(2, 2, -2, -2), self._angle * 16, 265 * 16)
-        painter.end()
 
 
 class _LogViewerDialog(QDialog):
@@ -168,7 +137,7 @@ class DependencyManagerView(QWidget):
         loading_layout = QHBoxLayout(self._loading)
         loading_layout.setContentsMargins(0, 0, 0, 0)
         loading_layout.setSpacing(SPACING["sm"])
-        self._spinner = _DependencySpinner()
+        self._spinner = BusySpinner()
         loading_layout.addWidget(self._spinner)
         loading_layout.addWidget(QLabel("Checking dependencies...", objectName="muted"))
         loading_layout.addStretch()
