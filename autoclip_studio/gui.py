@@ -549,7 +549,7 @@ class MainWindow(QMainWindow):
         if self.project_workflows.widget(index) is self.manual_tab and self.manual_clipping is None:
             from .ui.manual_clipping.workspace import ManualClippingWorkspace
 
-            self.manual_clipping = ManualClippingWorkspace(settings_provider=lambda: self.settings)
+            self.manual_clipping = ManualClippingWorkspace()
             self.manual_clipping.tasks_idle.connect(self._finish_close)
             self.manual_clipping.export_requested.connect(self._queue_manual_export)
             layout = QVBoxLayout(self.manual_tab)
@@ -2036,15 +2036,10 @@ class MainWindow(QMainWindow):
             if project.source.display_aspect and project.source.rotation % 180:
                 aspect = ":".join(reversed(aspect.split(":")))
             options = ProjectOptions(
-                source=str(project.source.path), clip_count=len(project.clips),
-                captions=bool(project.editing.subtitles.enabled),
-                caption_template=project.editing.subtitles.style,
+                source=str(project.source.path), clip_count=len(project.clips), captions=False,
                 resolution=f"{width}x{height}", aspect_ratio=aspect,
                 face_tracking=False, output_dir=str(output_dir),
                 project_name=export.name.strip() or project.source.path.stem, highlight_mode="manual",
-                whisper_model=project.editing.subtitles.model or str(self.settings.data.get("whisper_model") or "large-v2"),
-                whisper_device=str(self.settings.data.get("whisper_device") or "auto"),
-                cache_enabled=self.settings.cache_enabled(),
                 manual_export=snapshot,
             )
             self.database.create_project(options.source, asdict(options))

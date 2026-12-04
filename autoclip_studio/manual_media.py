@@ -14,25 +14,6 @@ from .process import ProcessManager, find_media_tool
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".ts", ".mts", ".m2ts"}
 
 
-_GENERIC_AUDIO_HANDLERS = frozenset({
-    "soundhandler",
-    "core media audio",
-    "audiohandler",
-    "iso media file produced by google",
-})
-
-
-def _audio_track_title(stream: dict) -> str:
-    tags = stream.get("tags") or {}
-    title = str(tags.get("title") or "").strip()
-    if title:
-        return title
-    handler = str(tags.get("handler_name") or "").strip()
-    if handler and handler.casefold() not in _GENERIC_AUDIO_HANDLERS:
-        return handler
-    return ""
-
-
 def microseconds(value: object) -> int:
     try:
         return round(Decimal(str(value)) * 1_000_000)
@@ -86,19 +67,9 @@ def inspect_source(filename: Path, manager: ProcessManager) -> MediaSource:
     nominal = rational(video.get("r_frame_rate"))
     average = rational(video.get("avg_frame_rate"))
     rotation = next((int(item["rotation"]) for item in video.get("side_data_list", []) if "rotation" in item), 0)
-    audio = tuple(
-        AudioTrack(
-            int(s["index"]),
-            str(s.get("codec_name", "")),
-            int(s.get("sample_rate") or 0),
-            int(s.get("channels") or 0),
-            _audio_track_title(s),
-            str(s.get("tags", {}).get("language", "") or ""),
-            bool(s.get("disposition", {}).get("default")),
-            microseconds(s.get("start_time")) if "start_time" in s else origin,
-        )
-        for s in streams if s.get("codec_type") == "audio"
-    )
+    audio = tuple(AudioTrack(int(s["index"]), str(s.get("codec_name", "")), int(s.get("sample_rate") or 0),
+                             int(s.get("channels") or 0), s.get("tags", {}).get("title", ""))
+                  for s in streams if s.get("codec_type") == "audio")
     return MediaSource(
         path, (duration + 999) // 1000, int(video.get("width") or 0), int(video.get("height") or 0),
         float(nominal), stat.st_size, stat.st_mtime_ns, str(container.get("format_name", "")),

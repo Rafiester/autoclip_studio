@@ -44,7 +44,6 @@ class SpeechSettings:
     model_directory: str = ""
     executable: str = ""
     export_srt: bool = False
-    initial_prompt: str = ""
 
 
 @dataclass(frozen=True, slots=True)

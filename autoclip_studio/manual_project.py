@@ -7,8 +7,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .manual_subtitles import ManualSubtitleState, prune_stale_clip_subtitles
-
 
 @dataclass(frozen=True)
 class AudioTrack:
@@ -17,23 +15,6 @@ class AudioTrack:
     rate: int
     channels: int
     title: str = ""
-    language: str = ""
-    default: bool = False
-    start_us: int = 0
-
-    def display_label(self, position: int) -> str:
-        """Build a neutral, metadata-rich display label without guessing track role from order."""
-        base = self.title.strip() or f"Audio Track {position}"
-        details: list[str] = [f"stream #{self.index}"]
-        if self.language and self.language.lower() not in {"und", "unknown"}:
-            details.append(self.language)
-        if self.codec:
-            details.append(self.codec)
-        if self.channels:
-            details.append(f"{self.channels}ch")
-        if self.default:
-            details.append("default")
-        return f"{base} ({' · '.join(details)})"
 
 
 @dataclass(frozen=True)
@@ -75,36 +56,12 @@ class ClipRange:
 @dataclass
 class SubtitleSettings:
     enabled: bool = False
-    mode: str = "standard"  # standard | gaming | manual
     language: str = "auto"
-    model: str = ""
-    audio_track_index: int | None = None
-    track_speaker_indices: tuple[int, ...] = ()
-    speaker_id_mode: str = "off"  # off | manual | tracks | auto
     speaker_colors: bool = False
     dynamic_position: bool = False
     animation: str = "None"
     style: str = "Clean"
-    density: str = "Standard Phrase"
-    delivery: str = "burn_in"  # burn_in | external_srt | external_ass | burn_in_and_files
-    context_padding_ms: int = 1500
-    initial_prompt: str = ""
     review: bool = True
-    # Optional appearance overrides (empty / 0 / -1 / None = inherit preset)
-    font_family: str = ""
-    font_size: int = 0
-    text_color: str = ""
-    outline_width: float = -1.0
-    outline_color: str = ""
-    glow_intensity: float = -1.0
-    shadow_opacity: float = -1.0
-    shadow_offset: float = -1.0
-    alignment: str = ""
-    vertical_position: str = ""
-    horizontal_position: str = ""
-    max_width_pct: int = 0
-    uppercase: bool | None = None
-    word_emphasis: bool = True
 
 
 @dataclass
@@ -171,18 +128,6 @@ class EditingSettings:
         self.preset = name
         if defaults is not None:
             self.subtitles.style, self.subtitles.enabled = defaults
-            if name == "Gaming Comedy":
-                self.subtitles.mode = "gaming"
-                self.subtitles.speaker_colors = True
-                self.subtitles.dynamic_position = True
-                self.subtitles.animation = "Pop-In"
-                self.subtitles.density = "Short Phrase"
-            elif name == "Original / Clean Cut":
-                self.subtitles.mode = "standard"
-                self.subtitles.speaker_colors = False
-                self.subtitles.dynamic_position = False
-                self.subtitles.animation = "None"
-                self.subtitles.density = "Standard Phrase"
 
 
 @dataclass
@@ -192,7 +137,6 @@ class ManualProject:
     editing: EditingSettings = field(default_factory=EditingSettings)
     id: str = field(default_factory=lambda: uuid4().hex)
     created_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    subtitles: ManualSubtitleState = field(default_factory=ManualSubtitleState)
 
     def composition(self) -> tuple[tuple[ClipRange, int, int], ...]:
         """Return ranges and their half-open positions in the hard-cut composition."""
@@ -246,7 +190,6 @@ class SelectionState:
     def reset_source(self, source: MediaSource | None) -> None:
         self.project.source = source
         self.project.clips = ()
-        self.project.subtitles = ManualSubtitleState()
         self.active_id = None
         self.clear_marks()
         self.undo_stack.clear()
@@ -303,7 +246,6 @@ class SelectionState:
 
     def _restore(self, clips: tuple[ClipRange, ...]) -> None:
         self.project.clips = clips
-        prune_stale_clip_subtitles(self.project.subtitles, clips)
         if self.clip(self.active_id) is None:
             self.active_id = None
 

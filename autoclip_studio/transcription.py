@@ -333,7 +333,7 @@ def transcribe(media_path: Path, model_name: str, device_preference: str,
         reporter.device = "mlx"
         reporter.compute = "float16"
         try:
-            mlx_id = f"mlx-whisper:{version('mlx-whisper')}:{repo}:{(settings.vad, settings.word_timestamps, settings.initial_prompt)}"
+            mlx_id = f"mlx-whisper:{version('mlx-whisper')}:{repo}:{(settings.vad, settings.word_timestamps)}"
             cache_path = transcript_cache_path(media_path, model_name, language, identity=mlx_id) if cache else None
             if cache_path is not None and (cached := _get_cache(cache_path)):
                 log(f"Using cached MLX transcript ({len(cached.segments)} segments)")
@@ -418,7 +418,7 @@ def transcribe(media_path: Path, model_name: str, device_preference: str,
     if model_path:
         model_stat = (model_path / "model.bin").stat()
         engine_id += f":{model_path}:{model_stat.st_size}:{model_stat.st_mtime_ns}"
-    relevant_settings = (settings.vad, settings.word_timestamps, settings.initial_prompt) if settings.initial_prompt else (settings.vad, settings.word_timestamps)
+    relevant_settings = (settings.vad, settings.word_timestamps)
     requested_batch = settings.batch_size if settings.batch_size > 0 else (
         profile_limits.whisper_batch_size if profile_limits is not None else 0
     )
@@ -512,8 +512,6 @@ def _run_python(model_name: str | Path, media_path: Path, device: str, compute: 
         reporter.emit("Decoding audio and detecting speech", indeterminate=True)
         shared = dict(language=language, task="transcribe", beam_size=5, vad_filter=settings.vad,
                       word_timestamps=settings.word_timestamps, condition_on_previous_text=False)
-        if settings.initial_prompt.strip():
-            shared["initial_prompt"] = settings.initial_prompt.strip()
         if batch > 1:
             runner = BatchedInferencePipeline(model=model)
             iterator, info = runner.transcribe(str(media_path), batch_size=batch, **shared)
@@ -661,8 +659,6 @@ def _run_mlx_whisper(repo: str, media_path: Path, language: str | None, settings
         }
         if language:
             kwargs["language"] = language
-        if settings.initial_prompt.strip():
-            kwargs["initial_prompt"] = settings.initial_prompt.strip()
         with _MLX_INFERENCE_LOCK:
             orig_tqdm = mlx_tr.tqdm.tqdm
             orig_load_model = getattr(mlx_tr.ModelHolder, "get_model", None)
@@ -722,8 +718,6 @@ def _run_purfview(engine: Purfview, model: Path, model_name: str, media: Path, d
         ]
         if language:
             command += ["--language", language]
-        if settings.initial_prompt.strip() and "--initial_prompt" in engine.flags:
-            command += ["--initial_prompt", settings.initial_prompt.strip()]
         if batch > 1:
             command += ["--batched", "--batch_size", str(batch)]
         command.extend(flag for flag in ("--beep_off", "--print_progress") if flag in engine.flags)

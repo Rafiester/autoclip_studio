@@ -19,7 +19,6 @@ from ..vector_text import VectorLabel
 from .clips import SelectedClips
 from .editing import EditingSetup
 from .preview import ManualPreview
-from .subtitle_review import SubtitleReviewWorkspace
 from .timeline import ManualTimeline
 from .tasks import MediaTask
 from .timeline_media import TimelineMedia
@@ -29,9 +28,8 @@ class ManualClippingWorkspace(QStackedWidget):
     tasks_idle = Signal()
     export_requested = Signal(object)
 
-    def __init__(self, *, settings_provider=None) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self._settings_provider = settings_provider
         self.state = SelectionState()
         self.probe_task = MediaTask(self)
         self.probe_task.idle.connect(self.tasks_idle)
@@ -106,58 +104,10 @@ class ManualClippingWorkspace(QStackedWidget):
         if hasattr(self, "editing"):
             self.removeWidget(self.editing)
             self.editing.deleteLater()
-        if hasattr(self, "subtitle_review"):
-            self.subtitle_review.cancel_all()
-            self.removeWidget(self.subtitle_review)
-            self.subtitle_review.deleteLater()
-        default_model = "large-v2"
-        if callable(self._settings_provider):
-            try:
-                default_model = str(self._settings_provider().data.get("whisper_model") or "large-v2")
-            except Exception:
-                default_model = "large-v2"
-        self.editing = EditingSetup(self.state.project, default_whisper_model=default_model)
+        self.editing = EditingSetup(self.state.project)
         self.addWidget(self.editing)
         self.editing.back_requested.connect(lambda: self.setCurrentWidget(self.selection))
         self.editing.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
-        self.editing.subtitle_review_requested.connect(self._open_subtitle_review)
-        self.editing.preview_audio_track_requested.connect(self._preview_audio_track)
-
-        self.subtitle_review = SubtitleReviewWorkspace(self.state.project, settings_provider=self._settings_provider)
-        self.subtitle_review.tasks_idle.connect(self.tasks_idle)
-        self.subtitle_review.back_requested.connect(self._back_from_subtitle_review)
-        self.subtitle_review.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
-        self.subtitle_review.play_source_range_requested.connect(self._play_review_context)
-        self.addWidget(self.subtitle_review)
-
-    def _open_subtitle_review(self, auto_generate: bool = False) -> None:
-        self.preview.deactivate()
-        self.subtitle_review.refresh()
-        self.setCurrentWidget(self.subtitle_review)
-        if (
-            auto_generate
-            and not self.state.project.subtitles.events
-            and self.state.project.editing.subtitles.mode != "manual"
-            and self.state.project.source is not None
-            and self.state.project.source.audio
-        ):
-            self.subtitle_review.start_transcription(confirm_overwrite=False)
-
-    def _back_from_subtitle_review(self) -> None:
-        self.preview.pause()
-        self.editing.refresh_summary()
-        self.setCurrentWidget(self.editing)
-
-    def _preview_audio_track(self, combo_index: int) -> None:
-        if self.preview.player and 0 <= combo_index < len(self.preview.player.audioTracks()):
-            self.preview.player.setActiveAudioTrack(combo_index)
-            if self.state.project.clips:
-                clip = self.state.project.clips[0]
-                self.preview.preview_range(clip.start_ms, min(clip.end_ms, clip.start_ms + 4000))
-
-    def _play_review_context(self, start_ms: int, end_ms: int) -> None:
-        if self.preview.seekable:
-            self.preview.preview_range(start_ms, end_ms)
 
     def confirm_discard(self) -> bool:
         project = self.state.project
@@ -319,16 +269,11 @@ class ManualClippingWorkspace(QStackedWidget):
 
     @property
     def busy(self) -> bool:
-        return (
-            self.probe_task.busy or self.preview.frame_task.busy or self.timeline_media.busy
-            or (hasattr(self, "subtitle_review") and self.subtitle_review.busy)
-        )
+        return self.probe_task.busy or self.preview.frame_task.busy or self.timeline_media.busy
 
     def release_media(self) -> None:
         self.probe_task.cancel()
         self.timeline_media.set_source(None)
-        if hasattr(self, "subtitle_review"):
-            self.subtitle_review.cancel_all()
         self._loading = False
         self._replacement_error = ""
         self.preview.release()
@@ -396,12 +341,10 @@ class ManualClippingWorkspace(QStackedWidget):
                 self.project_path, project = pending
                 self._saved_record = project_record(project)
                 clips = project.clips
-                subtitles = project.subtitles
                 self.state.project = project
                 self._create_editing_setup()
                 self._set_source(source)
                 project.clips = clips
-                project.subtitles = subtitles
                 self.refresh()
             else:
                 self.project_path = self._saved_record = None

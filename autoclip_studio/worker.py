@@ -119,22 +119,7 @@ class PipelineWorker(QObject):
                 self.warning.emit(stage)
             last_stage = stage
 
-        speech_settings = None
-        if hasattr(self.pipeline, "settings") and self.pipeline.settings is not None:
-            try:
-                speech_settings = self.pipeline.settings.speech()
-            except Exception:
-                speech_settings = None
-        outputs = export_manual(
-            project,
-            Path(self.options.output_dir),
-            self.pipeline.manager,
-            progress,
-            speech_settings=speech_settings,
-            default_model=self.options.whisper_model,
-            device_preference=self.options.whisper_device,
-            cache_enabled=self.options.cache_enabled,
-        )
+        outputs = export_manual(project, Path(self.options.output_dir), self.pipeline.manager, progress)
         database.complete_manual_export(self.project_id, outputs)
         self.completed.emit(self.project_id, len(outputs))
 

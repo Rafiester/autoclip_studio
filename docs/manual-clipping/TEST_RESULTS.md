@@ -47,30 +47,3 @@ Windows source runtime with bundled FFmpeg/FFprobe. See PERFORMANCE.md for input
 | NOT RUN | Full repository suite, sustained large-file workloads, fresh packaging builds and physical audio-device listening | Targeted regression tests, verified audio streams and the native desktop smoke supply the available evidence. |
 
 Fixes found by tests include explicit multi-audio concat mapping, preroll for unindexed TS, cancellation assertions at real FFmpeg progress, asynchronous waveform reduction through the managed FFmpeg process, and source-video specs displayed on manual Queue rows. Generated manual rows display an unscored marker and do not enter the score average.
-
-
-## Phase 2 verification
-
-Windows source runtime, Python 3.12.16, PySide6 6.8.3, bundled FFmpeg 9.1, NVIDIA GeForce RTX 3050 6GB Laptop GPU, Purfview Faster-Whisper-XXL 1.1.1 (`small` model). Desktop scaling 125%.
-
-| Status | Command or scenario | Result |
-| --- | --- | --- |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_clipping.py tests/test_manual_media_export.py` (baseline on `1d71f18`) | 21 passed. |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -v tests/test_manual_subtitles.py` | 9 passed in 0.41s. Covers 3-domain timestamps, reordered/repeated/overlapping ranges, Phase 3 transition overlap hook, context padding & half-open boundary clipping, invalid durations, missing/scrambled word fallback, Indonesian slang & mixed ID-EN segmentation, non-destructive edits & undo/redo, speaker lifecycle/merge/reconcile, honest diarization unavailable fallback, 4 presets, font fallback disclosure, 3-speaker simultaneous lane avoidance across 16:9/9:16/1:1, ASS escaping, Phase 1 v1 migration, Phase 2 v2 round trip, bounded LRU cache, lossless burn-in guard, and SRT/ASS import/export. |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -v -s tests/test_manual_subtitles_real_media.py` | 3 passed in 43.18s. Verified real Purfview CUDA Whisper `small` on 65 s speech fixture processing ONLY 30.0 s selected ranges (0 unselected words leaked; 0.005 s warm cache hit; 2.741 s Both export with 4 videos + 8 SRT/ASS sidecars; 0.100 s exact single-frame preview), multi-track simultaneous 2-speaker MKV with Cyan + Green rendered pixel checks and 2 preserved export audio tracks, portrait 9:16 Gaming Comedy + EmphasisSpan + Text Shake, Queue/Database integration, Lossless + external SRT sidecar, Clean & Gaming Minimal rendered frames, and cancellation cleanup. |
-| PASS | `.\.venv\Scripts\python.exe -m tests.manual_clipping_phase2_ui_smoke` | Passed. Verified 2 Project tabs, connected Editing Setup & Subtitle Review across Dark, Light, and Narrow (0 horizontal scroll overflow) layouts, exact FFmpeg/libass frame preview, state retention returning to Editing Setup, and zero global typography mutation (`Poppins 13px Normal` preserved). |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_clipping.py tests/test_manual_media_export.py tests/test_dependencies.py tests/test_storage.py tests/test_captions.py tests/test_caption_positioning.py tests/test_caption_sync.py` | 51 passed, 1 skipped. Verified zero regressions across Phase 1 Manual Clipping, Dependency Manager (including optional diarization status), StorageService (`manual-transcripts`), and AI Auto Clipping podcast captions. |
-| PASS | Fresh-profile `.\.venv\Scripts\python.exe -m pytest -v tests/test_transcription_engines.py tests/test_local_and_srt.py tests/test_manual_clipping.py tests/test_manual_subtitles.py` + `compileall` | 28 passed in 54.16s; `compileall` exited 0. |
-| PASS | Fresh-profile `test_project_workspace.py` (6 passed), `test_queue_workspace.py` (5 passed), and `test_generated_clips_bulk.py` (3 passed) | 14 passed total across Project, Queue, and Generated Clips regression tests. |
-| PASS | `.\.venv\Scripts\python.exe -m tests.integration_smoke` | Existing AI Auto Clipping NVENC render + captions validated (1,501,361 bytes, 6.30 s). |
-| PASS | `.\.venv\Scripts\python.exe -m tests.manual_clipping_native_smoke` | Full Phase 1 native Windows smoke passed (playback, stepping, thumbnails, waveform, relink, Queue Both export, Clips, 1:00:10 long source seek, shutdown). |
-| BLOCKED | Native macOS Apple Silicon verification (MLX Whisper, AVFoundation, VideoToolbox) | Windows host only; requires Apple Silicon hardware. |
-| NOT RUN | Optional neural speaker diarization ONNX inference | No ONNX speaker-embedding model pre-installed on this host; honest unavailability status and graceful fallback verified. |
-| NOT RUN | Physical 18-minute / 1.8 GB 1080p60 gameplay file benchmark & fresh OneDir/macOS packaging builds | No 1.8 GB file in repository; packaging spec already bundles `autoclip_studio/assets` including OFL Poppins fonts. |
-| PRE-EXISTING ISSUE | Windows offscreen Qt typography & duplicate dist metadata | Carried forward unchanged from Phase 0/1 baseline (global typography untouched). |
-
-### Introduced defects caught and fixed during Phase 2 verification
-
-1. `importlib.util.find_spec("pyannote.audio")` raised `ModuleNotFoundError` when parent package `pyannote` was absent (`test_dependencies.py`); fixed in `manual_speakers.py` to probe `pyannote` first inside a guarded check.
-2. MP4 audio stream `-metadata:s:a title=...` is stored in `tags.handler_name` by FFmpeg rather than `tags.title`; updated `manual_media.py` to read `tags.title` and non-generic `tags.handler_name`.
-3. Narrow Subtitle Review layout overflowed horizontally at 780 px width, caption table squeezed text column, FlowLayout containers showed mismatched backgrounds on `SectionCard`, and preview mode pill overlapped upper-center captions; all four fixed and re-verified visually in Dark, Light, and Narrow captures.
