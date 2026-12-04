@@ -624,11 +624,11 @@ class PipelineStepperWidget(QFrame):
             title.setText(item.get("title", ""))
             title_color = t["text_disabled"] if state == "skipped" else t["text_primary"]
             title.setStyleSheet(
-                f"font-size: 11px; font-weight: 600; color: {title_color}; "
+                f"font-size: 11px; font-weight: 500; color: {title_color}; "
                 "border: none; background: transparent;"
             )
             sub.setText(item.get("subtitle", ""))
-            sub.setStyleSheet(f"font-size: 10px; font-weight: 600; color: {fg}; border: none; background: transparent;")
+            sub.setStyleSheet(f"font-size: 10px; font-weight: 500; color: {fg}; border: none; background: transparent;")
 
 
 class ActiveJobCard(QFrame):
@@ -1033,7 +1033,7 @@ class JobDetailsDialog(QDialog):
         err = redact(str(project.get("error") or "")).strip()
         if err:
             err_title = QLabel("Failure Details")
-            err_title.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {t['semantic_danger_fg']};")
+            err_title.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {t['semantic_danger_fg']};")
             layout.addWidget(err_title)
             err_box = QPlainTextEdit()
             err_box.setReadOnly(True)
@@ -1083,7 +1083,7 @@ class ErrorDetailsDialog(QDialog):
 
         headline = QLabel(summary.strip() or "Processing failed.")
         headline.setWordWrap(True)
-        headline.setStyleSheet("font-size: 14px; font-weight: 600;")
+        headline.setStyleSheet("font-size: 14px; font-weight: 500;")
         layout.addWidget(headline)
 
         self.details_view = QPlainTextEdit()
@@ -1279,7 +1279,7 @@ class JobRowCard(QFrame):
         title_lbl = QLabel(project_display_name(project))
         title_lbl.setMinimumWidth(0)
         title_lbl.setWordWrap(True)
-        title_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {t['text_primary']}; background: transparent;")
+        title_lbl.setStyleSheet(f"font-size: 13px; font-weight: 500; color: {t['text_primary']}; background: transparent;")
         title_lbl.setToolTip(src_detail or project_display_name(project))
 
         sub_parts = [src_type, project_media_summary(project), format_timestamp_short(project.get("created_at"))]
@@ -1402,7 +1402,7 @@ class JobRowCard(QFrame):
             self.toggle_err_btn = QPushButton("Show details")
             self.toggle_err_btn.setFlat(True)
             self.toggle_err_btn.setStyleSheet(
-                f"QPushButton {{ color: {t['brand_accent']}; font-size: 11px; font-weight: 600; border: none; padding: 2px 6px; }}"
+                f"QPushButton {{ color: {t['brand_accent']}; font-size: 11px; font-weight: 500; border: none; padding: 2px 6px; }}"
             )
             self.toggle_err_btn.clicked.connect(self._toggle_error_details)
             err_bar.addWidget(copy_err_btn)
@@ -1840,7 +1840,7 @@ class CollapsibleLogsPanel(QFrame):
         self.toggle_button.setFlat(True)
         self.toggle_button.setIcon(lucide_icon("chevron-right", theme_manager().tokens["text_secondary"], 14))
         self.toggle_button.setIconSize(QSize(14, 14))
-        self.toggle_button.setStyleSheet("text-align: left; font-weight: 600;")
+        self.toggle_button.setStyleSheet("text-align: left; font-weight: 500;")
         self.toggle_button.clicked.connect(self.toggle)
 
         self.count_badge = QLabel("0 entries", objectName="helperText")

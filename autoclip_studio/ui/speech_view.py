@@ -354,8 +354,8 @@ class _TranscriptionProfileCard(AnimatedProfileCard):
             }}
             QPushButton#transcriptionProfileCard:focus {{ border-color: {t['text_supporting']}; }}
             QPushButton#transcriptionProfileCard:checked:focus {{ border-color: {t['brand_accent']}; }}
-            QLabel#profileStatus {{ color: {status_tone}; font-weight: 500; }}
-            QLabel#profileModel {{ color: {t['text_primary']}; font-weight: 500; }}
+            QLabel#profileStatus {{ color: {status_tone}; font-weight: 400; }}
+            QLabel#profileModel {{ color: {t['text_primary']}; font-weight: 400; }}
             QFrame#profileSegment {{ background: {t['border_strong']}; border-radius: 2px; }}
             QFrame#profileSegment[filled="true"] {{ background: {t['text_supporting']}; }}
         """)

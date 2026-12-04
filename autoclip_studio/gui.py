@@ -354,6 +354,7 @@ class MainWindow(QMainWindow):
                 }}
                 QTabBar#projectWorkflows::tab:hover {{ background: {t['bg_hover']}; }}
                 QTabBar#projectWorkflows::tab:selected {{
+                    font-weight: 500;
                     color: {t['text_primary']};
                     border-bottom-color: {t['brand_accent']};
                 }}
@@ -930,7 +931,7 @@ class MainWindow(QMainWindow):
                     background: {t['brand_tint']};
                     border: 1px solid {t['brand_accent']};
                     color: {t['text_primary']};
-                    font-weight: 600;
+                    font-weight: 500;
                 }}
             """)
             yt_active = self.youtube_tab_btn.isChecked()

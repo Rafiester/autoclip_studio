@@ -35,7 +35,8 @@
 
 **RESOLVED — Owner visual approval received.**
 
-- A shared registration path loads the original bundled Poppins Regular, Medium, SemiBold, and Bold on Windows and macOS. The QApplication font and shared QSS supply the existing semantic roles. Monospace and video caption fonts remain separate.
+- A shared registration path loads bundled Poppins Light, Regular, Medium, SemiBold, and Bold on Windows and macOS. The QApplication font and shared QSS supply the existing semantic roles. Monospace and video caption fonts remain separate.
+- For the current weight hierarchy and native comparisons, see [Typography refinement](docs/typography-refinement/README.md).
 - The [Windows renderer](autoclip_studio/ui/vector_text.py) shapes text with `QTextLayout` and paints antialiased glyph outlines through a proxy style and custom controls. Editable inputs and monospace widgets use native text rendering. macOS keeps the native Qt text path.
 - The [WinForms setup wizard](packaging/launcher/SetupWizard.cs) scales its layout and fonts on DPI changes. It uses antialiased labels and buttons and loads bundled Poppins privately with a Segoe UI fallback. The launcher splash retains its separate WinForms rendering.
 

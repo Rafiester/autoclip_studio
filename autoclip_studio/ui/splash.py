@@ -207,7 +207,7 @@ class StartupSplashScreen(QWidget):
         self.open_logs_btn.setStyleSheet(
             f"background: {self._tokens['bg_elevated']}; color: {self._tokens['text_primary']};"
             f" border: 1px solid {self._tokens['border_strong']}; border-radius: 7px;"
-            f" padding: 6px 14px; font-weight: 600;"
+            f" padding: 6px 14px; font-weight: 500;"
         )
         self.open_logs_btn.clicked.connect(self._open_logs)
 
@@ -216,7 +216,7 @@ class StartupSplashScreen(QWidget):
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setStyleSheet(
             f"background: {self._tokens['brand_primary']}; color: {self._tokens['text_on_brand']};"
-            f" border: none; border-radius: 7px; padding: 6px 16px; font-weight: 600;"
+            f" border: none; border-radius: 7px; padding: 6px 16px; font-weight: 500;"
         )
         self.close_btn.clicked.connect(self.close)
 

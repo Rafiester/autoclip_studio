@@ -24,6 +24,7 @@ def test_poppins_bundled_fonts_and_license_present_and_loaded() -> None:
     _app()
     font_dir = Path(__file__).resolve().parent.parent / "autoclip_studio" / "assets" / "fonts" / "poppins"
     for filename in (
+        "Poppins-Light.ttf",
         "Poppins-Regular.ttf",
         "Poppins-Medium.ttf",
         "Poppins-SemiBold.ttf",
@@ -59,7 +60,7 @@ def test_native_font_roles_and_fractional_icon_pixels():
     _app()
     for theme in ("light", "dark"):
         theme_manager().apply(theme)
-        for name, style, size in (("pageTitle", "SemiBold", 26), ("cardTitle", "SemiBold", 15), ("muted", "Regular", 12)):
+        for name, style, size in (("pageTitle", "SemiBold", 26), ("cardTitle", "Medium", 15), ("muted", "Light", 12)):
             label = QLabel("AutoClip", objectName=name)
             label.ensurePolished()
             font = QFontInfo(label.font())

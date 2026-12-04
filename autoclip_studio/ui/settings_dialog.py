@@ -96,7 +96,7 @@ class _SettingsCategoryButton(QPushButton):
         text_w = max(0, self.width() - text_x - 10)
         font = QFont(self.font())
         font.setPixelSize(13)
-        font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Medium)
+        font.setWeight(QFont.Weight.Medium if active else QFont.Weight.Normal)
         painter.setFont(font)
         text_color = t["text_primary"] if (active or hovered) else t["text_secondary"]
         elided = elided_vector_text(font, self.spec.label, Qt.TextElideMode.ElideRight, text_w)

@@ -114,7 +114,7 @@ class StorageView(QWidget):
         pref_lay.setContentsMargins(14, 12, 14, 12)
         pref_lay.setSpacing(3)
         self.reuse_cache_check = QCheckBox("Reuse processing cache")
-        self.reuse_cache_check.setStyleSheet("font-weight: 500;")
+        self.reuse_cache_check.setStyleSheet("font-weight: 400;")
         self.reuse_cache_check.setChecked(bool(cache_enabled))
         self.reuse_cache_check.setAccessibleDescription(
             "Reuse downloaded videos and transcripts to speed up future projects."
@@ -144,7 +144,7 @@ class StorageView(QWidget):
             left_col.setSpacing(3)
 
             check = QCheckBox(title)
-            check.setStyleSheet("font-weight: 500;")
+            check.setStyleSheet("font-weight: 400;")
             check.setAccessibleDescription(detail)
             check.setToolTip(detail)
             check.toggled.connect(self._sync_actions)
@@ -169,7 +169,7 @@ class StorageView(QWidget):
 
         self.selected = _text("0 B selected", "muted")
         self.selected.setWordWrap(False)
-        self.selected.setStyleSheet("font-weight: 500;")
+        self.selected.setStyleSheet("font-weight: 400;")
         self.select_all = QPushButton("Select All Cache", objectName="subtle")
         self.select_all.clicked.connect(lambda: self._select(True))
         self.deselect_all = QPushButton("Deselect All", objectName="subtle")

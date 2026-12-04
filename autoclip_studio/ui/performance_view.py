@@ -181,17 +181,17 @@ class _ProfileOptionCard(QPushButton):
         self._icon_label.setPixmap(lucide_icon(self._icon_name, icon_color, 18).pixmap(QSize(18, 18)))
 
         self._title_label.setStyleSheet(
-            f"color: {t['text_primary']}; font-size: 14px; font-weight: 600; background: transparent; border: none;"
+            f"color: {t['text_primary']}; font-size: 14px; font-weight: 500; background: transparent; border: none;"
         )
         if self._rec_label is not None:
             self._rec_label.setStyleSheet(
                 f"color: {t['brand_accent']}; font-size: 12px; font-weight: 500; background: transparent; border: none;"
             )
         self._desc_label.setStyleSheet(
-            f"color: {t['text_secondary']}; font-size: 13px; font-weight: 400; background: transparent; border: none;"
+            f"color: {t['text_secondary']}; font-size: 13px; font-weight: 300; background: transparent; border: none;"
         )
         self._support_label.setStyleSheet(
-            f"color: {t['text_supporting']}; font-size: 12px; font-weight: 400; background: transparent; border: none;"
+            f"color: {t['text_supporting']}; font-size: 12px; font-weight: 300; background: transparent; border: none;"
         )
 
         if checked:
@@ -537,7 +537,7 @@ class PerformanceView(QWidget):
         )
         self._device_icon_label.setPixmap(lucide_icon("cpu", t["text_secondary"], 18).pixmap(QSize(18, 18)))
         self.device_name_label.setStyleSheet(
-            f"color: {t['text_primary']}; font-size: 14px; font-weight: 600;"
+            f"color: {t['text_primary']}; font-size: 14px; font-weight: 500;"
         )
         self._hw_divider.setStyleSheet(f"background: {t['border_subtle']}; border: none;")
         self._sync_hw_badge()
@@ -562,4 +562,4 @@ class PerformanceView(QWidget):
         for ico_lbl, icon_name in self._rm_icons:
             ico_lbl.setPixmap(lucide_icon(icon_name, t["text_secondary"], 16).pixmap(QSize(16, 16)))
         for title_lbl in self._rm_titles:
-            title_lbl.setStyleSheet(f"color: {t['text_primary']}; font-size: 13px; font-weight: 600;")
+            title_lbl.setStyleSheet(f"color: {t['text_primary']}; font-size: 13px; font-weight: 500;")

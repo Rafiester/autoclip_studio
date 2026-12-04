@@ -251,7 +251,7 @@ class ClipLibraryCard(QFrame):
             title_lbl.setWordWrap(True)
             title_lbl.setMinimumWidth(0)
             title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-            title_lbl.setStyleSheet(f"font-weight: 600; font-size: 13px; color: {t['text_primary']};")
+            title_lbl.setStyleSheet(f"font-weight: 500; font-size: 13px; color: {t['text_primary']};")
             root.addWidget(title_lbl)
 
             badges = QHBoxLayout()
@@ -287,7 +287,7 @@ class ClipLibraryCard(QFrame):
             title_lbl.setWordWrap(True)
             title_lbl.setMinimumWidth(0)
             title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-            title_lbl.setStyleSheet(f"font-weight: 600; font-size: 14px; color: {t['text_primary']};")
+            title_lbl.setStyleSheet(f"font-weight: 500; font-size: 14px; color: {t['text_primary']};")
 
             meta_col = QVBoxLayout()
             meta_col.setContentsMargins(0, 0, 0, 0)
@@ -585,7 +585,7 @@ class ClipLibraryPanel(QWidget):
         sel_top = QHBoxLayout()
         sel_top.setSpacing(6)
         self.selection_count_label = QLabel("0 selected")
-        self.selection_count_label.setStyleSheet("font-weight: 600;")
+        self.selection_count_label.setStyleSheet("font-weight: 500;")
         self.clear_selection_btn = QPushButton("Clear Selection")
         self.clear_selection_btn.clicked.connect(self.clear_checked)
         self.done_selection_btn = QPushButton("Done", objectName="primary")
@@ -1418,7 +1418,7 @@ class ClipDetailPlayerPanel(QFrame):
 
         # 5. Description
         desc_hdr = QLabel("Description", objectName="helperText")
-        desc_hdr.setStyleSheet("font-weight: 600; text-transform: uppercase;")
+        desc_hdr.setStyleSheet("font-weight: 500; text-transform: uppercase;")
         self.desc_label = QLabel("Select a clip from the library to inspect and play.", objectName="muted")
         self.desc_label.setWordWrap(True)
         self.desc_label.setMinimumWidth(0)
@@ -1427,7 +1427,7 @@ class ClipDetailPlayerPanel(QFrame):
 
         # 6. Why this clip was selected
         self.reason_hdr = QLabel("Why this clip was selected", objectName="helperText")
-        self.reason_hdr.setStyleSheet("font-weight: 600; text-transform: uppercase;")
+        self.reason_hdr.setStyleSheet("font-weight: 500; text-transform: uppercase;")
         self.reason_label = QLabel("", objectName="muted")
         self.reason_label.setWordWrap(True)
         self.reason_label.setMinimumWidth(0)

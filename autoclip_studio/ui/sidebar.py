@@ -178,7 +178,7 @@ class _NavItemButton(QPushButton):
             text_w = max(0, self.width() - text_x - right_reserve)
             font = QFont(self.font())
             font.setPixelSize(14)
-            font.setWeight(QFont.Weight.DemiBold if active else QFont.Weight.Medium)
+            font.setWeight(QFont.Weight.Medium if active else QFont.Weight.Normal)
             painter.setFont(font)
             text_color = t["text_primary"] if (active or hovered) else t["text_secondary"]
             elided = elided_vector_text(
@@ -588,7 +588,7 @@ class ThemePreviewCard(QPushButton):
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
         self.title_lbl = QLabel(title)
-        self.title_lbl.setStyleSheet("font-size: 13px; font-weight: 600; background: transparent;")
+        self.title_lbl.setStyleSheet("font-size: 13px; font-weight: 500; background: transparent;")
         self.sub_lbl = QLabel(subtitle, objectName="muted")
         text_col.addWidget(self.title_lbl)
         text_col.addWidget(self.sub_lbl)

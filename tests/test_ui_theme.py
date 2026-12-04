@@ -48,6 +48,7 @@ def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
     app = _app()
     font_dir = ASSETS_DIR / "fonts" / "poppins"
     for filename in (
+        "Poppins-Light.ttf",
         "Poppins-Regular.ttf",
         "Poppins-Medium.ttf",
         "Poppins-SemiBold.ttf",
@@ -60,7 +61,7 @@ def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
     family = load_bundled_fonts()
     assert family == expected_family
     styles = set(QFontDatabase.styles(family))
-    assert {"Regular", "Medium", "SemiBold", "Bold"}.issubset(styles)
+    assert {"Light", "Regular", "Medium", "SemiBold", "Bold"}.issubset(styles)
 
     theme_manager().apply("dark")
     container = QWidget()
@@ -84,18 +85,19 @@ def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
         w.ensurePolished()
 
     assert QFontInfo(body.font()).family() == expected_family
-    assert QFontInfo(body.font()).weight() == 400
+    assert QFontInfo(body.font()).weight() == 300
+    assert QFontInfo(body.font()).styleName() == "Light"
     assert QFontInfo(page_title.font()).family() == expected_family
     assert QFontInfo(page_title.font()).weight() == 600
     assert QFontInfo(page_title.font()).pixelSize() == 26
     assert QFontInfo(section_heading.font()).family() == expected_family
-    assert QFontInfo(section_heading.font()).weight() == 600
+    assert QFontInfo(section_heading.font()).weight() == 500
     assert QFontInfo(card_title.font()).family() == expected_family
-    assert QFontInfo(card_title.font()).weight() == 600
+    assert QFontInfo(card_title.font()).weight() == 500
     assert QFontInfo(helper.font()).family() == expected_family
     assert QFontInfo(helper.font()).pixelSize() == 12
     assert QFontInfo(primary_btn.font()).family() == expected_family
-    assert QFontInfo(primary_btn.font()).weight() == 600
+    assert QFontInfo(primary_btn.font()).weight() == 500
     assert QFontInfo(medium_lbl.font()).family() == expected_family
     assert QFontInfo(medium_lbl.font()).weight() == 500
     assert QFontInfo(bold_lbl.font()).family() == expected_family
@@ -142,7 +144,7 @@ def test_poppins_roles_survive_theme_switch_and_splash() -> None:
             manager.apply(appearance)
             label.ensurePolished()
             section_font = QFontInfo(label.font())
-            assert (section_font.family(), section_font.weight()) == ("Poppins", 600)
+            assert (section_font.family(), section_font.weight()) == ("Poppins", 500)
     finally:
         label.close()
         splash.close()

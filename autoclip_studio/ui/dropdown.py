@@ -170,7 +170,7 @@ class RichComboDelegate(QStyledItemDelegate):
         if is_rec:
             pill_font = QFont(option.font)
             pill_font.setPixelSize(10)
-            pill_font.setWeight(QFont.Weight.DemiBold)
+            pill_font.setWeight(QFont.Weight.Normal)
             fm_pill = unhinted_font_metrics(pill_font)
             pill_txt = "Recommended"
             rec_w = int(round(fm_pill.horizontalAdvance(pill_txt))) + 14
@@ -194,7 +194,7 @@ class RichComboDelegate(QStyledItemDelegate):
             title = title[: -len(f" · {desc}")]
 
         title_font = QFont(option.font)
-        title_font.setWeight(QFont.Weight.DemiBold if is_current else QFont.Weight.Medium)
+        title_font.setWeight(QFont.Weight.Medium if is_current else QFont.Weight.Normal)
         painter.setFont(title_font)
         title_color = QColor(t["text_primary"] if is_enabled else t["text_disabled"])
 

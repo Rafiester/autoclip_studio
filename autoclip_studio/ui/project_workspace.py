@@ -334,7 +334,7 @@ class ProjectChoices(QWidget):
             }}
             QPushButton#projectChoice:focus {{ border: 2px solid {t['brand_accent']}; }}
             QPushButton#projectChoice:checked:hover {{ background: {t['brand_tint_hover']}; }}
-            QLabel#projectChoiceTitle {{ color: {t['text_primary']}; font-weight: 600; background: transparent; }}
+            QLabel#projectChoiceTitle {{ color: {t['text_primary']}; font-weight: 500; background: transparent; }}
             QLabel#projectChoiceResolution {{ color: {t['text_primary']}; font-size: 12px; font-weight: 500; background: transparent; }}
             QLabel#projectChoiceDetail {{ color: {t['text_secondary']}; font-size: {TYPOGRAPHY['secondary'][0]}px; background: transparent; }}
         """)

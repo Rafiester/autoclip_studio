@@ -36,15 +36,15 @@ RADIUS: dict[str, int] = {
 # Typography scale (logical pixels)
 TYPOGRAPHY: dict[str, tuple[int, int]] = {
     "page_title": (26, 600),
-    "section_heading": (18, 600),
-    "card_heading": (15, 600),
-    "body": (13, 400),
-    "input_label": (13, 500),
+    "section_heading": (18, 500),
+    "card_heading": (15, 500),
+    "body": (13, 300),
+    "input_label": (13, 400),
     "input": (13, 400),
     "button": (13, 500),
     "secondary": (12, 400),
-    "helper": (12, 400),
-    "metric": (28, 600),
+    "helper": (12, 300),
+    "metric": (28, 500),
 }
 
 DARK_TOKENS: dict[str, str] = {
@@ -154,6 +154,7 @@ _UI_FONT_FAMILY: str | None = None
 _STYLESHEET_CACHE: dict[tuple[str, str], str] = {}
 
 _POPPINS_FONT_FILES: tuple[str, ...] = (
+    "Poppins-Light.ttf",
     "Poppins-Regular.ttf",
     "Poppins-Medium.ttf",
     "Poppins-SemiBold.ttf",
@@ -304,7 +305,16 @@ QLabel#sectionTitle, QLabel#cardTitle {{
     font-weight: {TYPOGRAPHY["card_heading"][1]};
     color: {t["text_primary"]};
 }}
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QComboBox QAbstractItemView,
+QAbstractSpinBox, QAbstractItemView, QCheckBox, QRadioButton, QTabBar::tab, QToolTip,
+QMenu::item, QProgressBar, QToolButton {{
+    font-weight: {TYPOGRAPHY["input"][1]};
+}}
+QTabBar::tab:selected {{
+    font-weight: {TYPOGRAPHY["button"][1]};
+}}
 QLabel#muted {{
+    font-weight: {TYPOGRAPHY["helper"][1]};
     font-size: {TYPOGRAPHY["secondary"][0]}px;
     color: {t["text_secondary"]};
 }}
@@ -315,7 +325,7 @@ QLabel#helperText {{
 }}
 QLabel#metricValue {{
     font-size: 28px;
-    font-weight: 600;
+    font-weight: 500;
     color: {t["text_primary"]};
 }}
 QFrame#divider {{
@@ -373,16 +383,16 @@ QLabel#projectNameLabel {{
 QLabel#videoPreviewStatus {{
     color: {t["brand_accent"]};
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 400;
 }}
 QLabel#videoPreviewTitle {{
     color: {t["text_primary"]};
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
 }}
 QLabel#videoPreviewChannel {{
     color: {t["text_primary"]};
-    font-weight: 500;
+    font-weight: 400;
 }}
 QLabel#videoPreviewDetail {{
     color: {t["text_secondary"]};
@@ -395,7 +405,7 @@ QFrame#videoPreviewBar {{
 QGroupBox {{
     margin-top: 14px;
     padding: 20px 18px 16px;
-    font-weight: 600;
+    font-weight: 500;
 }}
 QGroupBox::title {{
     subcontrol-origin: margin;
@@ -432,7 +442,7 @@ QPushButton#primary {{
     background: {t["brand_primary"]};
     border: 1px solid {t["brand_primary"]};
     color: {t["text_on_brand"]};
-    font-weight: 600;
+    font-weight: 500;
     padding: 0 18px;
     min-height: 34px;
 }}
@@ -500,7 +510,7 @@ QPushButton#nav {{
     min-height: 44px;
     max-height: 44px;
     font-size: 14px;
-    font-weight: 500;
+    font-weight: 400;
 }}
 QPushButton#nav:hover {{
     background: {t["bg_nav_hover"]};
@@ -509,7 +519,7 @@ QPushButton#nav:hover {{
 QPushButton#nav:checked, QPushButton#nav[parentActive="true"] {{
     background: {t["brand_tint"]};
     color: {t["text_primary"]};
-    font-weight: 600;
+    font-weight: 500;
 }}
 QPushButton#navChild {{
     text-align: left;
@@ -521,7 +531,7 @@ QPushButton#navChild {{
     min-height: 36px;
     max-height: 36px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 400;
 }}
 QPushButton#navChild:hover {{
     background: {t["bg_nav_hover"]};
@@ -530,7 +540,7 @@ QPushButton#navChild:hover {{
 QPushButton#navChild:checked {{
     background: {t["brand_tint"]};
     color: {t["brand_accent"]};
-    font-weight: 600;
+    font-weight: 500;
 }}
 QPushButton#themePreviewCard {{
     background: {t["bg_surface"]};
@@ -571,7 +581,7 @@ QPushButton#collapsibleHeader {{
     border-radius: 10px;
     padding: 10px 14px 10px 34px;
     text-align: left;
-    font-weight: 600;
+    font-weight: 500;
     color: {t["text_primary"]};
 }}
 QPushButton#collapsibleHeader:hover {{
@@ -589,7 +599,7 @@ QPushButton#projectAdvancedHeader {{
     border-radius: {RADIUS["lg"]}px;
     padding: {SPACING["sm"]}px {SPACING["md"]}px {SPACING["sm"]}px {SPACING["2xl"]}px;
     text-align: left;
-    font-weight: 600;
+    font-weight: 500;
 }}
 QPushButton#projectAdvancedHeader:hover {{
     background: {t["bg_nav_hover"]};
@@ -618,7 +628,7 @@ QLabel#speechBadgeSuccess, QLabel#speechBadgeWarning, QLabel#speechBadgeMuted, Q
     border-radius: 6px;
     padding: 2px 8px;
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 400;
 }}
 QLabel#speechBadgeSuccess {{
     background: rgba(34, 197, 94, 0.16);
@@ -880,7 +890,7 @@ QHeaderView::section {{
     border-bottom: 1px solid {t["border_subtle"]};
     padding: 9px 12px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
 }}
 
 /* Progress bars & Sliders */
@@ -933,7 +943,7 @@ QFrame#transferIndicator {{
 }}
 QLabel#transferStatus {{
     color: {t["text_primary"]};
-    font-weight: 600;
+    font-weight: 400;
 }}
 QLabel#transferSummary, QLabel#transferMetric, QLabel#transferPercent {{
     font-family: {mono_font};
@@ -954,14 +964,14 @@ QLabel#transferPercent {{
     min-width: 64px;
     color: {t["brand_accent"]};
     font-size: 16px;
-    font-weight: 600;
+    font-weight: 500;
 }}
 QLabel#transferPercentCompact {{
     font-family: {mono_font};
     min-width: 52px;
     color: {t["brand_accent"]};
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 500;
 }}
 QProgressBar#downloadTransfer {{
     background: {t["bg_elevated"]};
@@ -1003,7 +1013,7 @@ QLabel#captionTitle {{
     background: transparent;
     color: {t["text_primary"]};
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
 }}
 QLabel#captionDescription {{
     background: transparent;
@@ -1083,7 +1093,7 @@ QFrame#summaryPill {{
 }}
 QLabel#summaryValue {{
     font-size: 16px;
-    font-weight: 600;
+    font-weight: 500;
     color: {t["text_primary"]};
 }}
 QFrame#clipLibraryCard, QFrame#queueRowCard {{
@@ -1113,7 +1123,7 @@ QLabel#scorePill {{
     border-radius: 6px;
     padding: 3px 8px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 400;
     color: {t["text_primary"]};
 }}
 QLabel#statusChip {{
@@ -1122,28 +1132,28 @@ QLabel#statusChip {{
     padding: 4px 10px;
     min-height: 18px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 400;
     color: {t["text_secondary"]};
 }}
 QLabel#statusChip[tone="success"] {{
     background: {t["semantic_success_bg"]};
     color: {t["semantic_success"]};
-    font-weight: 600;
+    font-weight: 400;
 }}
 QLabel#statusChip[tone="warning"] {{
     background: {t["semantic_warning_bg"]};
     color: {t["semantic_warning"]};
-    font-weight: 600;
+    font-weight: 400;
 }}
 QLabel#statusChip[tone="danger"] {{
     background: {t["semantic_danger_bg"]};
     color: {t["semantic_danger_fg"]};
-    font-weight: 600;
+    font-weight: 400;
 }}
 QLabel#statusChip[tone="info"] {{
     background: {t["semantic_info_bg"]};
     color: {t["semantic_info"]};
-    font-weight: 600;
+    font-weight: 400;
 }}
 QPushButton#viewToggle {{
     background: {t["bg_elevated"]};
@@ -1198,13 +1208,13 @@ QPushButton#sourceTab {{
     padding: 0 16px;
     min-height: 34px;
     color: {t["text_secondary"]};
-    font-weight: 500;
+    font-weight: 400;
 }}
 QPushButton#sourceTab:checked {{
     background: {t["brand_tint"]};
     border-color: {t["brand_primary"]};
     color: {t["text_primary"]};
-    font-weight: 600;
+    font-weight: 500;
 }}
 QPushButton#filterTab {{
     background: transparent;
@@ -1213,7 +1223,7 @@ QPushButton#filterTab {{
     padding: 0 10px;
     min-height: 30px;
     color: {t["text_secondary"]};
-    font-weight: 500;
+    font-weight: 400;
 }}
 QPushButton#filterTab:hover {{
     background: {t["bg_elevated"]};
@@ -1223,7 +1233,7 @@ QPushButton#filterTab:checked {{
     background: {t["brand_tint"]};
     border-color: {t["brand_border_soft"]};
     color: {t["text_primary"]};
-    font-weight: 600;
+    font-weight: 500;
 }}
 QFrame#playerStage {{
     background: {t["bg_player"]};
