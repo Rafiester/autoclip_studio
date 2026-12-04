@@ -1012,6 +1012,36 @@ def inspect_all_dependencies(
                 detail, compatibility="Compatible",
             ))
 
+    from .manual_speakers import DIARIZATION_MODEL_DIR, inspect_diarization_backend
+
+    diar = inspect_diarization_backend()
+    diar_spec = DependencySpec(
+        id="speaker_diarization_optional",
+        name="Optional Speaker Diarization (Manual Clipping)",
+        version=diar.backend,
+        category="local_transcription",
+        install_path=str(DIARIZATION_MODEL_DIR),
+        download_url="",
+        sha256="",
+        download_size_bytes=None,
+        estimated_installed_bytes=0,
+        mandatory=False,
+        hardware_requirement="CPU (optional ONNX speaker embedding)",
+        integrity_method="runtime",
+        platforms=("windows", "macos"),
+        version_policy="optional",
+    )
+    statuses.append(DependencyStatus(
+        diar_spec,
+        "Ready" if diar.available else "Optional",
+        diar.backend if diar.available else "Not installed",
+        diar.model_path or str(DIARIZATION_MODEL_DIR),
+        directory_size(DIARIZATION_MODEL_DIR) if DIARIZATION_MODEL_DIR.is_dir() else 0,
+        False,
+        diar.detail,
+        compatibility="Compatible" if diar.available else "Optional",
+    ))
+
     return statuses
 
 

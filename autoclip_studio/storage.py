@@ -30,6 +30,7 @@ _VIDEO_NAME = r"[0-9]{2,}-[a-z0-9-]+\.mp4"
 _PROTECTED_STATES = {"queued", "processing", "paused", "analysis_failed", "auth_required", "rate_limited"}
 _PATTERNS = {
     "transcripts": ("transcripts", r"(?:[a-f0-9]{20}|[a-f0-9]{32})\.json"),
+    "manual-transcripts": ("transcripts", r"[a-f0-9]{32}\.json"),
     "youtube-subtitles": ("transcripts", r"[\w-]{11}_[\w-]+_(?:manual|auto)\.json"),
     "highlights": ("analysis", r"(?:[a-f0-9]{32}|smart-[a-f0-9]{64})\.json"),
     "tracking": ("analysis", r"[a-f0-9]{32}\.json"),
