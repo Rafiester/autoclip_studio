@@ -113,7 +113,7 @@ internal static class Launcher
             {
                 splashReadyEvent = new EventWaitHandle(false, EventResetMode.ManualReset, splashEventName);
                 splash = new SplashController(Root, DataRoot(), splashReadyEvent, splashStatusPath);
-                splash.UpdateStatus("Checking runtime environment…", 5);
+                splash.UpdateStatus("Searching for Brain Cells...", 5);
             }
 
             Log("Checking the checkout runtime");
@@ -132,7 +132,7 @@ internal static class Launcher
             {
                 Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_EVENT", splashEventName);
                 Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_STATUS", splashStatusPath);
-                splash.UpdateStatus("Starting AutoClip Studio…", 10);
+                splash.UpdateStatus("Brewing Digital Coffee...", 10);
             }
             Log("Launching source main.py");
             using (var application = job.Start(Pythonw, new[] { entry }, Root, LogPath))

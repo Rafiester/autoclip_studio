@@ -102,8 +102,8 @@ internal sealed class SplashController : IDisposable
 
 internal sealed class SplashForm : Form
 {
-    private const int SplashWidth = 520;
-    private const int SplashHeight = 320;
+    private const int SplashWidth = 440;
+    private const int SplashHeight = 204;
     private const int WmDpiChanged = 0x02E0;
 
     [DllImport("Gdi32.dll", EntryPoint = "CreateRoundRectRgn")]
@@ -128,16 +128,36 @@ internal sealed class SplashForm : Form
     private readonly bool _isDark;
     private readonly bool _reducedMotion;
     private readonly PrivateFontCollection _fonts = new PrivateFontCollection();
-    private FontFamily _fontFamily;
+    private FontFamily _lightFamily;
+    private FontFamily _regularFamily;
     private Image _logoImage;
 
     private readonly System.Windows.Forms.Timer _tickTimer;
     private double _phase;
-    private int? _percent;
-    private string _status = "Initializing application…";
+    private int? _percent = 0;
+    private float _displayProgress = 0f;
+    private string _status = "Waking Up the Beast...";
+    private int _altTick = 0;
+    private int _altIndex = 0;
     private bool _fadingOut;
     private long _pollCounter;
     private float _deviceScale = 1f;
+
+    private static readonly string[] AltMessages = new[]
+    {
+        "Deploying Tactical Brain Cells...",
+        "Bribing the Render Engine...",
+        "Calculating Questionable Decisions...",
+        "Turning Chaos Into Content...",
+        "Downloading More Patience...",
+        "Unpacking the Secret Sauce...",
+        "Summoning Unreasonable Power...",
+        "Performing Digital Witchcraft...",
+        "Warming Up the Clip Factory...",
+        "Making FFmpeg Behave...",
+        "Letting the CPU Cook...",
+        "Preparing Maximum Cinema...",
+    };
 
     public SplashForm(string root, string dataRoot, EventWaitHandle readyEvent, string statusPath)
     {
@@ -223,6 +243,20 @@ internal sealed class SplashForm : Form
         if (!_reducedMotion)
         {
             _phase = (_phase + 0.025) % 1.0;
+            float target = (_percent ?? 0) / 100f;
+            _displayProgress += (target - _displayProgress) * 0.22f;
+            if (Math.Abs(target - _displayProgress) < 0.005f)
+            {
+                _displayProgress = target;
+            }
+            if ((++_altTick % 156) == 0 && (_percent ?? 0) < 100)
+            {
+                _status = AltMessages[_altIndex++ % AltMessages.Length];
+            }
+        }
+        else
+        {
+            _displayProgress = (_percent ?? 0) / 100f;
         }
 
         if ((_pollCounter++ % 3) == 0 && !string.IsNullOrEmpty(_statusPath))
@@ -252,14 +286,16 @@ internal sealed class SplashForm : Form
                 {
                     _percent = null;
                 }
-                if (msgPart.Length > 0)
+                if (msgPart.Length > 0 && msgPart != _status)
                 {
                     _status = msgPart;
+                    _altTick = 0;
                 }
             }
-            else if (raw.Length > 0)
+            else if (raw.Length > 0 && raw != _status)
             {
                 _status = raw;
+                _altTick = 0;
             }
         }
         catch (IOException) { }
@@ -278,15 +314,34 @@ internal sealed class SplashForm : Form
                     _fonts.AddFontFile(ttf);
                 }
             }
-            if (_fonts.Families.Length > 0)
+            foreach (FontFamily fam in _fonts.Families)
             {
-                _fontFamily = _fonts.Families[0];
+                if (fam.Name.Equals("Poppins Light", StringComparison.OrdinalIgnoreCase))
+                {
+                    _lightFamily = fam;
+                }
+                else if (fam.Name.Equals("Poppins", StringComparison.OrdinalIgnoreCase))
+                {
+                    _regularFamily = fam;
+                }
+            }
+            if (_regularFamily == null && _fonts.Families.Length > 0)
+            {
+                _regularFamily = _fonts.Families[0];
+            }
+            if (_lightFamily == null)
+            {
+                _lightFamily = _regularFamily;
             }
         }
         catch (Exception) { }
-        if (_fontFamily == null)
+        if (_regularFamily == null)
         {
-            _fontFamily = FontFamily.GenericSansSerif;
+            _regularFamily = FontFamily.GenericSansSerif;
+        }
+        if (_lightFamily == null)
+        {
+            _lightFamily = _regularFamily;
         }
     }
 
@@ -321,95 +376,97 @@ internal sealed class SplashForm : Form
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
-        Color bg = _isDark ? Color.FromArgb(26, 28, 35) : Color.White;
-        Color elevated = _isDark ? Color.FromArgb(34, 36, 44) : Color.FromArgb(240, 242, 245);
-        Color border = _isDark ? Color.FromArgb(67, 70, 84) : Color.FromArgb(203, 208, 218);
+        Color bg = _isDark ? Color.FromArgb(24, 24, 29) : Color.White;
+        Color elevated = _isDark ? Color.FromArgb(39, 41, 50) : Color.FromArgb(240, 242, 245);
+        Color border = _isDark ? Color.FromArgb(56, 58, 68) : Color.FromArgb(203, 208, 218);
         Color textPrimary = _isDark ? Color.FromArgb(245, 245, 247) : Color.FromArgb(23, 24, 28);
-        Color textMuted = _isDark ? Color.FromArgb(160, 165, 178) : Color.FromArgb(102, 112, 133);
+        Color textMuted = _isDark ? Color.FromArgb(164, 168, 180) : Color.FromArgb(102, 112, 133);
         Color redPrimary = Color.FromArgb(229, 57, 53);
         Color redAccent = Color.FromArgb(255, 90, 79);
 
         g.Clear(bg);
-        using (var borderPen = new Pen(border, 1.5f))
+        using (var borderPen = new Pen(border, 1.2f))
         {
-            g.DrawPath(borderPen, RoundedRect(new RectangleF(0.8f, 0.8f, SplashWidth - 2.6f, SplashHeight - 2.6f), 14f));
+            g.DrawPath(borderPen, RoundedRect(new RectangleF(0.8f, 0.8f, SplashWidth - 2.4f, SplashHeight - 2.4f), 16f));
         }
 
-        // Version pill (top right)
-        using (var verFont = new Font(_fontFamily, 11, FontStyle.Regular, GraphicsUnit.Pixel))
-        using (var verBg = new SolidBrush(elevated))
-        using (var verPen = new Pen(border, 1f))
-        using (var verBrush = new SolidBrush(textMuted))
-        {
-            var verRect = new RectangleF(SplashWidth - 88f, 22f, 54f, 22f);
-            using (var gp = RoundedRect(verRect, 6f))
-            {
-                g.FillPath(verBg, gp);
-                g.DrawPath(verPen, gp);
-            }
-            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("v1.0.0", verFont, verBrush, verRect, sf);
-        }
-
-        // Subtle animated ring + official logo
+        // Centered logo ring + rounded emblem (56 px slot at y=26..82)
         float cx = SplashWidth / 2f;
-        float cy = 84f;
-        using (var ringPen = new Pen(Color.FromArgb(55, redPrimary), 2f))
+        float cy = 54f;
+        using (var ringPen = new Pen(Color.FromArgb(_reducedMotion ? 45 : 65, redPrimary), 2f))
         {
-            g.DrawEllipse(ringPen, cx - 30f, cy - 30f, 60f, 60f);
+            g.DrawEllipse(ringPen, cx - 26f, cy - 26f, 52f, 52f);
         }
         if (!_reducedMotion)
         {
-            using (var arcPen = new Pen(Color.FromArgb(200, redAccent), 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var arcPen = new Pen(Color.FromArgb(200, redAccent), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                g.DrawArc(arcPen, cx - 30f, cy - 30f, 60f, 60f, (float)(_phase * 360.0), 95f);
+                g.DrawArc(arcPen, cx - 26f, cy - 26f, 52f, 52f, (float)(_phase * 360.0), 95f);
             }
         }
         if (_logoImage != null)
         {
-            g.DrawImage(_logoImage, cx - 22f, cy - 22f, 44f, 44f);
+            Region oldLogoClip = g.Clip;
+            var logoRect = new RectangleF(cx - 19f, cy - 19f, 38f, 38f);
+            using (var logoPath = RoundedRect(logoRect, 10f))
+            {
+                g.SetClip(logoPath);
+                g.DrawImage(_logoImage, logoRect);
+            }
+            g.Clip = oldLogoClip;
         }
 
-        // Brand title & subtitle
+        // Application name in Poppins Light (300)
         var centerSf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
-        using (var titleFont = new Font(_fontFamily, 25, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var titleFont = new Font(_lightFamily, 22, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var titleBrush = new SolidBrush(textPrimary))
         {
-            g.DrawString("AutoClip Studio", titleFont, titleBrush, new RectangleF(32f, 128f, SplashWidth - 64f, 36f), centerSf);
-        }
-        using (var subFont = new Font(_fontFamily, 13, FontStyle.Regular, GraphicsUnit.Pixel))
-        using (var mutedBrush = new SolidBrush(textMuted))
-        {
-            g.DrawString("AI-powered video creation", subFont, mutedBrush, new RectangleF(32f, 166f, SplashWidth - 64f, 24f), centerSf);
-            g.DrawString(_status, subFont, mutedBrush, new RectangleF(36f, SplashHeight - 74f, SplashWidth - 72f, 22f), centerSf);
+            g.DrawString("AutoClip Studio", titleFont, titleBrush, new RectangleF(28f, 92f, SplashWidth - 56f, 32f), centerSf);
         }
 
-        // Thin animated red loading bar
-        var trackRect = new RectangleF(48f, SplashHeight - 40f, SplashWidth - 96f, 4.5f);
+        // Dynamic playful loading message (left) & percentage (right) in Poppins Regular (400)
+        float padX = 28f;
+        float rowW = SplashWidth - 2f * padX;
+        string pctText = ((_percent ?? 0)) + "%";
+        var leftSf = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+        var rightSf = new StringFormat
+        {
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+        using (var rowFont = new Font(_regularFamily, 12, FontStyle.Regular, GraphicsUnit.Pixel))
+        using (var mutedBrush = new SolidBrush(textMuted))
+        {
+            g.DrawString(_status, rowFont, mutedBrush, new RectangleF(padX, 142f, rowW - 48f, 20f), leftSf);
+            g.DrawString(pctText, rowFont, mutedBrush, new RectangleF(SplashWidth - padX - 48f, 142f, 48f, 20f), rightSf);
+        }
+
+        // Thin rounded solid red loading bar
+        var trackRect = new RectangleF(padX, 170f, rowW, 4f);
         using (var trackBg = new SolidBrush(elevated))
-        using (var trackPath = RoundedRect(trackRect, 2.2f))
+        using (var trackPath = RoundedRect(trackRect, 2f))
         {
             g.FillPath(trackBg, trackPath);
-            Region oldClip = g.Clip;
-            g.SetClip(trackPath);
-            RectangleF fillRect;
-            if (_percent.HasValue)
+            if (_displayProgress > 0f)
             {
-                float w = Math.Max(8f, trackRect.Width * (_percent.Value / 100f));
-                fillRect = new RectangleF(trackRect.X, trackRect.Y, w, trackRect.Height);
+                Region oldClip = g.Clip;
+                g.SetClip(trackPath);
+                float fillW = Math.Max(6f, trackRect.Width * Math.Max(0f, Math.Min(1f, _displayProgress)));
+                var fillRect = new RectangleF(trackRect.X, trackRect.Y, fillW, trackRect.Height);
+                using (var fillBrush = new SolidBrush(redPrimary))
+                using (var fillPath = RoundedRect(fillRect, 2f))
+                {
+                    g.FillPath(fillBrush, fillPath);
+                }
+                g.Clip = oldClip;
             }
-            else
-            {
-                float segW = trackRect.Width * 0.34f;
-                float travel = (trackRect.Width + segW) * (float)_phase - segW;
-                fillRect = new RectangleF(trackRect.X + travel, trackRect.Y, segW, trackRect.Height);
-            }
-            using (var grad = new LinearGradientBrush(trackRect, redPrimary, redAccent, LinearGradientMode.Horizontal))
-            using (var fillPath = RoundedRect(fillRect, 2.2f))
-            {
-                g.FillPath(grad, fillPath);
-            }
-            g.Clip = oldClip;
         }
     }
 
