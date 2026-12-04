@@ -88,7 +88,7 @@ Windows verification exercised Purfview CUDA inference and NVENC encoding in the
 | --- | --- | --- |
 | Platform | Windows 11, x86-64 | macOS 13 or newer, Apple Silicon |
 | Source runtime | Python 3.12 provisioned by the checkout setup, or a compatible environment | Native ARM64 Python 3.12 |
-| Media tools | FFmpeg and ffprobe via checkout setup or a packaged build | FFmpeg and ffprobe with libass support. The setup supports Homebrew's `ffmpeg-full`. |
+| Media tools | FFmpeg and ffprobe through Settings → Dependencies | FFmpeg and ffprobe with libass support. The setup supports Homebrew's `ffmpeg-full`. |
 | Optional hardware | Compatible NVIDIA GPU and drivers for CUDA or NVENC | Apple Silicon media hardware and the MLX runtime |
 
 YouTube imports and initial dependency or speech-model downloads need internet access. YouTube extraction may also need a supported JavaScript runtime, such as Deno. After setup, a local file can be processed offline with Smart Detection and an existing Whisper model or an external subtitle file. Keep enough free space for the source, cached models and rendered clips.
@@ -111,7 +111,7 @@ Open `dist\windows\AutoClip Studio.exe` and follow first-run setup if prompted. 
 & ".\dist\windows\AutoClip Studio.exe" --setup
 ```
 
-The setup wizard scales to the monitor’s DPI. The desktop app uses the bundled Poppins fonts and vector outlines for supported non-editable controls on Windows. Editable inputs use native Qt text rendering.
+First-time setup is available in Settings → Dependencies. The desktop app uses the bundled Poppins fonts and vector outlines for supported non-editable controls on Windows. Editable inputs use native Qt text rendering.
 
 Once the environment is ready in `runtime\venv`, you can also run `.\runtime\venv\Scripts\python.exe main.py`. An optional PyInstaller OneDir distribution builds to `dist\windows\standalone\AutoClipStudio\AutoClipStudio.exe` and the optional installer builds to `release\AutoClip-Studio-v1.0.0-Windows-x64-Setup.exe`.
 

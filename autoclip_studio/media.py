@@ -245,7 +245,7 @@ def yt_dlp_command() -> list[str]:
 
         python = venv_python_path(APP_ROOT)
         if not python.is_file():
-            raise FileNotFoundError("Install yt-dlp in Settings ? Dependencies.")
+            raise FileNotFoundError("Install yt-dlp in Settings → Dependencies.")
     command = [str(downloader)] if downloader else [str(python), "-m", "yt_dlp"]
     runtime = detect_js_runtime()
     if runtime:

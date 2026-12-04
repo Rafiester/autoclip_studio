@@ -349,7 +349,7 @@ def test_feature_dependency_checks_and_cloud_only_skip(monkeypatch) -> None:
     assert cloud_flag is True
     assert "Local transcription engine" not in cloud_items
 
-    for feature in ("youtube_download", "video_processing", "local_transcription", "face_tracking", "manual_export"):
+    for feature in ("youtube_download", "video_processing", "local_transcription", "face_tracking"):
         ok, msg, missing = deps.check_feature_dependencies(feature, cloud_only=False)
         assert not ok
         assert "Dependencies" in msg

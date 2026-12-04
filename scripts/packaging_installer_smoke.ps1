@@ -90,19 +90,36 @@ try {
     if (!$Ready) { throw 'Installed app did not reach the main window.' }
     if ($VerifyUI) {
         Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-        $Window = [Windows.Automation.AutomationElement]::FromHandle($App.MainWindowHandle)
+        $ProcessCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty, $App.Id)
+        $ClassCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty, 'MainWindow')
+        $MainCondition = New-Object Windows.Automation.AndCondition ($ProcessCondition, $ClassCondition)
+        $Window = $null
+        for ($Attempt = 0; $Attempt -lt 40 -and !$Window; $Attempt++) {
+            $Window = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $MainCondition)
+            if (!$Window) { Start-Sleep -Milliseconds 250 }
+        }
+        if (!$Window) { throw 'The main window was not accessible.' }
         $null = Wait-Control $Window 'YouTube Link'
         $null = Wait-Control $Window 'Local File'
         if (Find-Control $Window 'Manual Clipping') { throw 'Manual Clipping is visible.' }
         Invoke-Control $Window 'Settings'
         $null = Wait-Control $Window 'Save Changes'
-        Invoke-Control $Window 'Dependencies'
+        Invoke-Control $Window 'Project'
+        Invoke-Control $Window 'Open Dependencies'
         $InstallControl = Wait-Control $Window 'Install Missing Dependencies'
-        if (!$InstallControl.Current.IsEnabled) { throw 'Install control is disabled.' }
+        for ($Attempt = 0; $Attempt -lt 120 -and !$InstallControl.Current.IsEnabled; $Attempt++) {
+            Start-Sleep -Milliseconds 250
+        }
+        if (!$InstallControl.Current.IsEnabled) { throw 'Install control is disabled after dependency inspection.' }
         Write-Output 'Verified Project input controls, default General page, and Dependencies installation control.'
     }
     $App.Refresh()
-    if (!$App.CloseMainWindow() -or !$App.WaitForExit(15000) -or $App.ExitCode) {
+    if ($VerifyUI) {
+        $Window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    } elseif (!$App.CloseMainWindow()) {
+        throw 'Could not close the installed app window.'
+    }
+    if (!$App.WaitForExit(15000) -or $App.ExitCode) {
         throw 'Installed app did not close cleanly.'
     }
     if (!(Select-String -LiteralPath $Log -Pattern 'exited with code 0' -Quiet)) {

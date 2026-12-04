@@ -547,7 +547,8 @@ def update_yt_dlp(
 
     prev_ok, prev_ver = validate_yt_dlp(py)
     previous_version = prev_ver if prev_ok else ""
-    spec = f"yt-dlp=={target_version}" if target_version else "yt-dlp"
+    package = "yt-dlp[default]" if getattr(sys, "frozen", False) else "yt-dlp"
+    spec = f"{package}=={target_version}" if target_version else package
     res = _run_package_install([spec], upgrade=(target_version is None), root=root, python_exe=py, timeout=300)
     if res.returncode != 0:
         detail = redact((res.stderr or res.stdout or f"Exited with code {res.returncode}").strip())
@@ -557,7 +558,7 @@ def update_yt_dlp(
     if not ok:
         rollback_note = ""
         if previous_version:
-            rb = _run_package_install([f"yt-dlp=={previous_version}"], upgrade=False, root=root, python_exe=py, timeout=300)
+            rb = _run_package_install([f"{package}=={previous_version}"], upgrade=False, root=root, python_exe=py, timeout=300)
             rollback_note = (
                 f" Rolled back to yt-dlp {previous_version}."
                 if rb.returncode == 0

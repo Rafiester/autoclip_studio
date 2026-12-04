@@ -919,6 +919,25 @@ def ensure_ffmpeg() -> str:
     return "installed"
 
 
+def _install_packaged_js_runtime() -> tuple[str, str]:
+    toolchain = json.loads(TOOLCHAIN.read_text(encoding="utf-8"))
+    pin = toolchain["deno_macos_arm64" if sys.platform == "darwin" else "deno"]
+    name = "deno.exe" if os.name == "nt" else "deno"
+    target = TOOLS / "package" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix="deno-") as directory:
+        archive = Path(directory) / "deno.zip"
+        download(pin["url"], archive, pin["sha256"], component="js_runtime",
+                 stage_id="media_tools", stage_index=5, stage_start=77, stage_end=79)
+        executable = Path(directory) / name
+        with zipfile.ZipFile(archive) as payload, payload.open(name) as source, executable.open("wb") as output:
+            shutil.copyfileobj(source, output)
+        executable.chmod(0o755)
+        run(executable, "--version", capture=True, timeout=10)
+        executable.replace(target)
+    return "deno", str(target)
+
+
 def _install_packages_selectively(specs: list[str], uv_path: Path | None) -> None:
     if not specs:
         return
@@ -1075,6 +1094,14 @@ def ensure_runtime(
         _, specs_to_install = missing_or_outdated_requirements(
             include_dev=tests, installed_map=installed_map, cloud_only=use_cloud,
         )
+        if FROZEN:
+            needs_ytdlp = any(spec.startswith("yt-dlp>=") for spec in specs_to_install)
+            specs_to_install = [
+                spec.replace("yt-dlp", "yt-dlp[default]", 1) if spec.startswith("yt-dlp>=") else spec
+                for spec in specs_to_install
+            ]
+            if not needs_ytdlp and "yt-dlp-ejs" not in installed_map:
+                specs_to_install.append(f"yt-dlp[default]=={installed_map['yt-dlp']}")
         if specs_to_install:
             pkg_names = ", ".join(s.split("==")[0].split(">=")[0] for s in specs_to_install)
             _emit("progress", id="python_packages", stage_id="core_packages", stage_index=4, stage_total=8,
@@ -1118,11 +1145,19 @@ def ensure_runtime(
         counts["required_validated"] += 1
 
         js_rt = _detect_js_runtime()
+        js_installed = False
+        if FROZEN and not js_rt:
+            try:
+                js_rt = _install_packaged_js_runtime()
+                js_installed = True
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile, RuntimeError) as exc:
+                optional_notices.append(f"Optional Deno installation failed ({_redact(str(exc))}).")
         if js_rt:
             _emit("progress", id="js_runtime", stage_id="media_tools", stage_index=5, stage_total=8,
-                  state="Reused Existing Installation", version=js_rt[0], detail=f"{js_rt[0]} ({js_rt[1]})",
+                  state="Ready" if js_installed else "Reused Existing Installation",
+                  version=js_rt[0], detail=f"{js_rt[0]} ({js_rt[1]})",
                   component_percent=100, overall_percent=79, overall_mode="estimated")
-            counts["reused"] += 1
+            counts["installed" if js_installed else "reused"] += 1
         else:
             _emit("progress", id="js_runtime", stage_id="media_tools", stage_index=5, stage_total=8,
                   state="Skipped", detail="No Deno/Node.js found (optional for YouTube EJS)",
