@@ -84,8 +84,14 @@ def main() -> int:
 
         from autoclip_studio.gui import run
 
+        open_dependencies = "--open-dependencies" in sys.argv or "--setup" in sys.argv
         LOG.info("AutoClip Studio starting")
-        result = run(app=app, splash=splash, on_window_ready=attach_main_window)
+        result = run(
+            app=app,
+            splash=splash,
+            on_window_ready=attach_main_window,
+            open_dependencies=open_dependencies,
+        )
         LOG.info("AutoClip Studio exited with code %s", result)
         return result
     except Exception as error:

@@ -16,10 +16,11 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
-import cv2
-import numpy as np
+if TYPE_CHECKING:
+    import cv2
+    import numpy as np
 
 from .auto_director import (
     REFRAME_STYLES,
@@ -224,6 +225,8 @@ class _FaceDetector:
     """YuNet 5-point landmark detector when available, with multi-orientation Haar fallback."""
 
     def __init__(self) -> None:
+        import cv2
+
         self._yunet = None
         self.backend = "opencv-haar-multi"
         yunet_path = find_yunet_model()
@@ -242,6 +245,8 @@ class _FaceDetector:
             self._profile = cv2.CascadeClassifier(base + "haarcascade_profileface.xml")
 
     def detect(self, frame_bgr: np.ndarray, scale: float) -> list[FaceDetection]:
+        import cv2
+
         h, w = frame_bgr.shape[:2]
         inv = 1.0 / max(1e-6, scale)
         if self._yunet is not None:
@@ -345,6 +350,8 @@ def extract_audio_vad_envelope(
     transcript: Transcript | None = None,
 ) -> tuple[np.ndarray, float]:
     """Extract normalized speech-band audio energy envelope [0..1] for [start, end] using PyAV."""
+    import numpy as np
+
     duration = max(0.1, end - start)
     n_bins = max(1, int(math.ceil(duration / bin_seconds)))
     envelope = np.zeros(n_bins, dtype=np.float32)
@@ -417,6 +424,9 @@ def extract_audio_vad_envelope(
 
 
 def _extract_roi_patch(gray: np.ndarray, box: tuple[float, float, float, float], scale: float) -> np.ndarray | None:
+    import cv2
+    import numpy as np
+
     h, w = gray.shape[:2]
     x0 = max(0, min(w - 1, int(round(box[0] * scale))))
     y0 = max(0, min(h - 1, int(round(box[1] * scale))))
@@ -439,6 +449,9 @@ def _mouth_and_upper_boxes(det: FaceDetection) -> tuple[tuple[float, float, floa
 
 
 def _is_scene_cut(prev_small: np.ndarray | None, curr_small: np.ndarray) -> bool:
+    import cv2
+    import numpy as np
+
     if prev_small is None or prev_small.shape != curr_small.shape:
         return False
     mad = float(np.mean(np.abs(curr_small.astype(np.float32) - prev_small.astype(np.float32))))
@@ -454,6 +467,9 @@ def _is_scene_cut(prev_small: np.ndarray | None, curr_small: np.ndarray) -> bool
 
 def _content_saliency_center_x(gray: np.ndarray, src_width: int) -> float:
     """Fallback horizontal focus for no-face B-roll frames based on edge/detail density."""
+    import cv2
+    import numpy as np
+
     edges = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     col_energy = np.mean(np.abs(edges), axis=0)
     total = float(col_energy.sum())
@@ -552,6 +568,9 @@ def _refine_exact_cut_frame(
     """Pinpoint the exact native-FPS frame of a detected scene cut inside [prev_frame_idx+1, curr_frame_idx]."""
     if curr_frame_idx - prev_frame_idx <= 1:
         return curr_frame_idx
+    import cv2
+    import numpy as np
+
     cap = cv2.VideoCapture(str(source))
     if not cap.isOpened():
         return curr_frame_idx
@@ -600,6 +619,9 @@ def _analyze_clip_frames(
             if seg.end >= start - 0.5 and seg.start <= end + 0.5:
                 turn_times.append(seg.start - start)
                 turn_times.append(seg.end - start)
+
+    import cv2
+    import numpy as np
 
     detector = _FaceDetector()
     capture = cv2.VideoCapture(str(source))
@@ -842,6 +864,8 @@ def _summarize_track_boxes(
     window_samples: int = 1,
 ) -> list[tuple[float, float, float, float]]:
     """Aggregate persistent frame detections per track into steady shot-level face zones."""
+    import numpy as np
+
     if not mapped_by_tid:
         return []
     max_len = max(len(rects) for rects in mapped_by_tid.values())
@@ -1024,6 +1048,8 @@ def _build_scene_adaptive_plan(
         )
 
         if use_split:
+            import numpy as np
+
             # Median participant positions keep split-screen rock-steady with left host on top, right on bottom.
             med_left = FaceDetection(
                 float(np.median([f.x for f in left_faces])),

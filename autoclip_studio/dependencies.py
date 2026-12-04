@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 import re
@@ -65,6 +66,15 @@ CATEGORY_LABELS: dict[str, str] = {
 
 ALLOW_NEWER_PACKAGES = {"yt-dlp", "yt-dlp-ejs", "mlx-whisper"}
 NON_STARTUP_PACKAGES = {"pytest"}
+CLOUD_SKIPPABLE_PACKAGES = {"faster-whisper", "mlx-whisper"}
+GUI_BOOTSTRAP_PACKAGES: tuple[str, ...] = (
+    "PySide6",
+    "requests",
+    "keyring",
+    "platformdirs",
+    "psutil",
+    "pywin32",
+)
 _REQ_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*(==|>=|~=)\s*([^\s;]+)$")
 _PRERELEASE_RE = re.compile(r"(?:a|b|rc|dev|alpha|beta)\d*$", re.IGNORECASE)
 
@@ -772,12 +782,19 @@ def inspect_all_dependencies(
                         "MLX Whisper Apple Silicon acceleration ready", compatibility="Compatible",
                     ))
                 except importlib.metadata.PackageNotFoundError:
-                    statuses.append(DependencyStatus(
-                        spec, "Missing" if pinfo.is_apple_silicon else "Optional", "—", spec.install_path, 0, False,
-                        "Install mlx-whisper for Apple Silicon acceleration",
-                        compatibility="Incompatible" if pinfo.is_apple_silicon else "Optional",
-                        can_repair=pinfo.is_apple_silicon,
-                    ))
+                    if cloud_only:
+                        statuses.append(DependencyStatus(
+                            spec, "Optional", "Skipped (Cloud-only)", spec.install_path, 0, False,
+                            "Skipped Apple Silicon local engine while Cloud-only mode is enabled",
+                            compatibility="Optional", can_install=True,
+                        ))
+                    else:
+                        statuses.append(DependencyStatus(
+                            spec, "Missing" if pinfo.is_apple_silicon else "Optional", "—", spec.install_path, 0, False,
+                            "Install mlx-whisper for Apple Silicon acceleration",
+                            compatibility="Incompatible" if pinfo.is_apple_silicon else "Optional",
+                            can_repair=pinfo.is_apple_silicon,
+                        ))
             continue
 
         elif spec.id == "pyside6":
@@ -803,6 +820,8 @@ def inspect_all_dependencies(
             checked_count = 0
             for pkg, (op, exp) in req_specs.items():
                 if pkg.lower() in NON_STARTUP_PACKAGES:
+                    continue
+                if cloud_only and pkg.lower() in CLOUD_SKIPPABLE_PACKAGES:
                     continue
                 checked_count += 1
                 try:
@@ -945,6 +964,12 @@ def inspect_all_dependencies(
                 statuses.append(DependencyStatus(
                     spec, "Ready", f"faster-whisper {fw_ver}", str(_venv_site_packages(APP_ROOT) / "faster_whisper"), 0, False,
                     "Python Faster-Whisper ready", compatibility="Pinned",
+                ))
+            elif cloud_only:
+                statuses.append(DependencyStatus(
+                    spec, "Optional", "Skipped (Cloud-only)", spec.install_path, 0, False,
+                    "Skipped local transcription engine while Cloud-only mode is enabled",
+                    compatibility="Optional", can_install=True,
                 ))
             else:
                 statuses.append(DependencyStatus(
@@ -1148,3 +1173,131 @@ def download_whisper_model_checked(name: str, speech_settings: SpeechSettings | 
         if not enough:
             raise RuntimeError(f"Insufficient disk space for {name}: need {format_bytes(est)}, have {format_bytes(free)}.")
     return download_speech_model(name, speech_settings or SpeechSettings())
+
+
+def _tool_available(name: str) -> bool:
+    exe = bundled_binary(name, root=APP_ROOT)
+    if exe is not None and exe.is_file():
+        return True
+    return shutil.which(name) is not None
+
+
+def _module_available(module_name: str) -> bool:
+    return importlib.util.find_spec(module_name) is not None
+
+
+def _local_speech_engine_available(speech_settings: SpeechSettings | None = None) -> bool:
+    settings = speech_settings or SpeechSettings()
+    exe = find_executable(settings.executable)
+    if exe is not None and exe.is_file():
+        return True
+    if _module_available("faster_whisper"):
+        return True
+    pinfo = detect_platform()
+    if pinfo.system == "macos" and pinfo.is_apple_silicon and _module_available("mlx_whisper"):
+        return True
+    return False
+
+
+def has_missing_dependencies(
+    *,
+    cloud_only: bool = False,
+    speech_settings: SpeechSettings | None = None,
+    whisper_model: str = DEFAULT_TRANSCRIPTION_MODEL,
+) -> tuple[bool, list[str]]:
+    """Fast file-level dependency probe without subprocesses, model loads, or network calls."""
+    missing: list[str] = []
+    if not (_tool_available("ffmpeg") and _tool_available("ffprobe")):
+        missing.append("FFmpeg & FFprobe")
+    if not (_module_available("yt_dlp") or _tool_available("yt-dlp")):
+        missing.append("yt-dlp")
+    for mod, label in (("av", "PyAV"), ("cv2", "OpenCV"), ("numpy", "NumPy")):
+        if not _module_available(mod):
+            missing.append(label)
+    if not cloud_only:
+        settings = speech_settings or SpeechSettings()
+        if not _local_speech_engine_available(settings):
+            missing.append("Local transcription engine")
+        else:
+            model_name = whisper_model or DEFAULT_TRANSCRIPTION_MODEL
+            exe = find_executable(settings.executable)
+            model_path = find_model(model_name, settings, exe)
+            if not (model_path and complete_model(model_path)):
+                missing.append(f"Whisper model ({model_name})")
+    return bool(missing), missing
+
+
+def check_feature_dependencies(
+    feature: str,
+    *,
+    cloud_only: bool = False,
+    speech_settings: SpeechSettings | None = None,
+) -> tuple[bool, str, list[str]]:
+    """Validate lazily required dependencies for a specific feature action.
+
+    Returns (ok, user_message, missing_items).
+    """
+    settings = speech_settings or SpeechSettings()
+    missing: list[str] = []
+
+    if feature == "youtube_download":
+        if not (_module_available("yt_dlp") or _tool_available("yt-dlp")):
+            missing.append("yt-dlp")
+        if not _tool_available("ffmpeg"):
+            missing.append("FFmpeg")
+        if missing:
+            return (
+                False,
+                "YouTube downloading requires "
+                + ", ".join(missing)
+                + ". Open Settings → Dependencies to install missing components.",
+                missing,
+            )
+        return True, "", []
+
+    if feature in {"video_processing", "manual_export"}:
+        if not (_tool_available("ffmpeg") and _tool_available("ffprobe")):
+            missing.append("FFmpeg & FFprobe")
+        for mod, label in (("av", "PyAV"), ("cv2", "OpenCV"), ("numpy", "NumPy")):
+            if not _module_available(mod):
+                missing.append(label)
+        if missing:
+            return (
+                False,
+                "Video processing and clip export require "
+                + ", ".join(missing)
+                + ". Open Settings → Dependencies to install missing components.",
+                missing,
+            )
+        return True, "", []
+
+    if feature == "face_tracking":
+        for mod, label in (("cv2", "OpenCV"), ("numpy", "NumPy")):
+            if not _module_available(mod):
+                missing.append(label)
+        if missing:
+            return (
+                False,
+                "Smart Reframing / face tracking requires "
+                + ", ".join(missing)
+                + ". Open Settings → Dependencies to install them.",
+                missing,
+            )
+        return True, "", []
+
+    if feature == "local_transcription":
+        if not _tool_available("ffmpeg"):
+            missing.append("FFmpeg")
+        if not _local_speech_engine_available(settings):
+            missing.append("Local transcription engine (Faster-Whisper)")
+        if missing:
+            return (
+                False,
+                "Local transcription requires "
+                + ", ".join(missing)
+                + ". Open Settings → Dependencies to install local transcription components or enable Cloud-only mode.",
+                missing,
+            )
+        return True, "", []
+
+    return True, "", []

@@ -32,7 +32,7 @@ def build_launcher(icon: Path) -> Path:
         "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll",
         "/reference:System.IO.Compression.dll", "/reference:System.IO.Compression.FileSystem.dll",
         "/reference:System.Web.Extensions.dll",
-        launcher / "Launcher.cs", launcher / "SetupWizard.cs", launcher / "SplashForm.cs", launcher / "WindowsJob.cs",
+        launcher / "Launcher.cs", launcher / "SplashForm.cs", launcher / "WindowsJob.cs",
     )
     try:
         executable.replace(output)

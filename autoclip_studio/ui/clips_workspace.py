@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 from typing import Callable
 
-import cv2
 from PySide6.QtCore import QRect, QRectF, QSignalBlocker, QSize, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPainterPath, QResizeEvent, QShortcut
 from PySide6.QtMultimedia import QAudioDevice, QAudioOutput, QMediaDevices, QMediaPlayer
@@ -39,6 +38,10 @@ def probe_clip_metrics(path_str: str) -> tuple[int, int, int]:
     if key in _PROBE_CACHE:
         return _PROBE_CACHE[key]
     width = height = 0
+    try:
+        import cv2
+    except ImportError:
+        return (0, 0, int(stat.st_size))
     cap = cv2.VideoCapture(str(path))
     try:
         if cap.isOpened():

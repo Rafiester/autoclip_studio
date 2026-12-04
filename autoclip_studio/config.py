@@ -560,6 +560,25 @@ class SettingsStore:
             # Gaming Mode and manual thermal threshold overrides from legacy settings files.
             return PerformanceSettings(profile=profile)
 
+    def cloud_only(self) -> bool:
+        with self._lock:
+            deps = self.data.get("dependencies", {})
+            if isinstance(deps, dict):
+                return bool(deps.get("cloud_only", False))
+            return False
+
+    def set_cloud_only(self, enabled: bool, *, debounced: bool = False) -> None:
+        with self._lock:
+            deps = self.data.get("dependencies")
+            if not isinstance(deps, dict):
+                deps = dict(DEFAULTS["dependencies"])
+                self.data["dependencies"] = deps
+            deps["cloud_only"] = bool(enabled)
+        if debounced:
+            self.save_debounced()
+        else:
+            self.save()
+
     def api_key(self, provider: str) -> str:
         try:
             return keyring.get_password(SERVICE_NAME, provider) or ""

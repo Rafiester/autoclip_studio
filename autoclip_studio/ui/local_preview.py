@@ -13,7 +13,11 @@ from PySide6.QtWidgets import (
 from ..media import probe
 from ..process import ProcessManager
 from ..thumbnails import extract_frame_at
-from cv2 import error as OpenCVError
+try:
+    from cv2 import error as OpenCVError
+except ImportError:
+    class OpenCVError(Exception):
+        pass
 
 from .source_preview import SourcePreviewCard, duration_text, source_aspect
 from .theme import SPACING

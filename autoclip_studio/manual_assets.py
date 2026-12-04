@@ -18,12 +18,12 @@ import math
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 from uuid import uuid4
 import wave
 
-import cv2
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from .media import probe
 from .paths import ASSETS_DIR, CACHE_DIR, DATA_ROOT
@@ -110,6 +110,9 @@ def _sha256_file(path: Path) -> str:
 
 def _generate_speed_lines_png(out_path: Path, *, dark: bool) -> tuple[int, int]:
     """Generate a clean 1280x720 transparent RGBA anime speed-line burst keeping center clear."""
+    import cv2
+    import numpy as np
+
     w, h = 1280, 720
     img = np.zeros((h, w, 4), dtype=np.uint8)
     cx, cy = w / 2.0, h / 2.0
@@ -132,6 +135,9 @@ def _generate_speed_lines_png(out_path: Path, *, dark: bool) -> tuple[int, int]:
 
 def _generate_arrow_png(out_path: Path) -> tuple[int, int]:
     """Generate a crisp 256x256 bold red pointing arrow with white outline on transparent alpha."""
+    import cv2
+    import numpy as np
+
     s = 256
     img = np.zeros((s, s, 4), dtype=np.uint8)
     pts = np.array([
@@ -146,6 +152,9 @@ def _generate_arrow_png(out_path: Path) -> tuple[int, int]:
 
 def _generate_circle_highlight_png(out_path: Path) -> tuple[int, int]:
     """Generate a 256x256 bright red/yellow spotlight ring with transparent center."""
+    import cv2
+    import numpy as np
+
     s = 256
     img = np.zeros((s, s, 4), dtype=np.uint8)
     cv2.circle(img, (128, 128), 104, (255, 255, 255, 220), thickness=18, lineType=cv2.LINE_AA)
@@ -157,6 +166,9 @@ def _generate_circle_highlight_png(out_path: Path) -> tuple[int, int]:
 
 def _generate_mark_png(out_path: Path, symbol: str, bgr: tuple[int, int, int]) -> tuple[int, int]:
     """Generate a 256x256 bold reaction badge ('!' or '?') with transparent background."""
+    import cv2
+    import numpy as np
+
     s = 256
     img = np.zeros((s, s, 4), dtype=np.uint8)
     font = cv2.FONT_HERSHEY_DUPLEX
@@ -172,6 +184,9 @@ def _generate_mark_png(out_path: Path, symbol: str, bgr: tuple[int, int, int]) -
 
 def _generate_cursor_png(out_path: Path) -> tuple[int, int]:
     """Generate a 192x192 crisp pointer cursor with dark outline and white fill."""
+    import cv2
+    import numpy as np
+
     s = 192
     img = np.zeros((s, s, 4), dtype=np.uint8)
     pts = np.array([
@@ -185,6 +200,8 @@ def _generate_cursor_png(out_path: Path) -> tuple[int, int]:
 
 
 def _write_stereo_wav(out_path: Path, mono: np.ndarray, sample_rate: int = 48000) -> int:
+    import numpy as np
+
     clipped = np.clip(mono, -0.95, 0.95)
     pcm = (clipped * 32767.0).astype(np.int16)
     stereo = np.column_stack((pcm, pcm)).ravel()
@@ -199,6 +216,8 @@ def _write_stereo_wav(out_path: Path, mono: np.ndarray, sample_rate: int = 48000
 
 def _generate_bundled_sfx(sfx_dir: Path) -> dict[str, tuple[Path, int]]:
     """Synthesize original CC0-1.0 comedic/gaming SFX WAVs at 48 kHz stereo using NumPy."""
+    import numpy as np
+
     sr = 48000
     rng = np.random.default_rng(314159)
     results: dict[str, tuple[Path, int]] = {}
@@ -522,6 +541,9 @@ class AssetLibrary:
             if size > MAX_IMAGE_BYTES:
                 raise ValueError("Image asset exceeds the 25 MiB limit.")
             # Verify real decoded image content (never trust extension alone!)
+            import cv2
+            import numpy as np
+
             buf = np.fromfile(str(resolved), dtype=np.uint8)
             img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
             if img is None or img.size == 0:
@@ -683,6 +705,9 @@ class AssetLibrary:
         if out.is_file() and out.stat().st_size > 0:
             return out
         try:
+            import cv2
+            import numpy as np
+
             if asset.kind in {"image", "graphic"}:
                 buf = np.fromfile(str(asset.path), dtype=np.uint8)
                 img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)

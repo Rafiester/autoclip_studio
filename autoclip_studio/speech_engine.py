@@ -338,13 +338,27 @@ def find_model(name: str, settings: SpeechSettings, executable: Path | None = No
             if complete_model(candidate):
                 return candidate.resolve()
         if root.is_dir():
-            from faster_whisper.utils import download_model
             try:
-                candidate = Path(download_model(name, cache_dir=str(root), local_files_only=True))
-            except (ValueError, OSError):
-                continue
-            if complete_model(candidate):
-                return candidate
+                from faster_whisper.utils import download_model
+            except ImportError:
+                download_model = None
+            if download_model is not None:
+                try:
+                    candidate = Path(download_model(name, cache_dir=str(root), local_files_only=True))
+                except (ValueError, OSError):
+                    continue
+                if complete_model(candidate):
+                    return candidate
+            else:
+                for repo_dir in (
+                    root / f"models--Systran--faster-whisper-{name}",
+                    root / f"models--mobiuslabsgatti--faster-whisper-{name}",
+                ):
+                    snaps = repo_dir / "snapshots"
+                    if snaps.is_dir():
+                        for snap in snaps.iterdir():
+                            if snap.is_dir() and complete_model(snap):
+                                return snap.resolve()
     return None
 
 
@@ -352,7 +366,12 @@ def download_speech_model(name: str, settings: SpeechSettings) -> Path:
     existing = find_model(name, settings, find_executable(settings.executable))
     if existing:
         return existing
-    from faster_whisper.utils import download_model
+    try:
+        from faster_whisper.utils import download_model
+    except ImportError as exc:
+        raise RuntimeError(
+            "Faster-Whisper is not installed yet. Install missing dependencies in Settings → Dependencies first."
+        ) from exc
     return Path(download_model(name, cache_dir=str(model_cache_root())))
 
 

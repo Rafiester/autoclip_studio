@@ -6,11 +6,14 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cv2
-import numpy as np
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath
+
+if TYPE_CHECKING:
+    import cv2
+    import numpy as np
 
 from .captions import TEMPLATES, TEMPLATE_DEFAULT, template_font
 
@@ -49,12 +52,17 @@ def max_thumbnail_workers(profile: str) -> int:
 
 
 def _bgr_to_qimage(frame_bgr: np.ndarray) -> QImage:
+    import cv2
+
     rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
     h, w, ch = rgb.shape
     return QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
 
 
 def _qimage_to_bgr(image: QImage) -> np.ndarray:
+    import cv2
+    import numpy as np
+
     rgb = image.convertToFormat(QImage.Format.Format_RGB888)
     w, h = rgb.width(), rgb.height()
     ptr = rgb.constBits()
@@ -68,6 +76,9 @@ def score_frame(
     cascade: cv2.CascadeClassifier | None = None,
 ) -> tuple[float, np.ndarray, bool]:
     """Score a candidate frame locally for sharpness, exposure, contrast, motion, and faces."""
+    import cv2
+    import numpy as np
+
     gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
     mean = float(np.mean(gray))
     std = float(np.std(gray))
@@ -105,10 +116,14 @@ class ThumbnailFrameReader:
     """An OpenCV capture owned by one caller or worker thread."""
 
     def __init__(self, path: Path) -> None:
+        import cv2
+
         self.path = path
         self._capture = cv2.VideoCapture(str(path))
 
     def read(self, timestamp: float) -> QImage:
+        import cv2
+
         capture = self._capture
         if not capture.isOpened():
             raise RuntimeError(f"Could not open video for frame extraction: {self.path}")
@@ -139,6 +154,8 @@ def extract_frame_at(clip_path: Path, timestamp: float) -> QImage:
 
 
 def _save_preview_and_raw(frame_bgr: np.ndarray, raw_path: Path, preview_path: Path, preview_width: int = 360) -> None:
+    import cv2
+
     raw_path.parent.mkdir(parents=True, exist_ok=True)
     ok_raw, buf_raw = cv2.imencode(".jpg", frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
     if not ok_raw:
@@ -195,6 +212,8 @@ def generate_clip_thumbnail(
         frame_bgr = _qimage_to_bgr(image)
         _save_preview_and_raw(frame_bgr, raw_path, preview_path)
         return ThumbnailResult(preview_path, raw_path, timestamp, cache_key, 100.0)
+
+    import cv2
 
     capture = cv2.VideoCapture(str(clip_path))
     try:

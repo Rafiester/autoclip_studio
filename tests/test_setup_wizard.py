@@ -206,13 +206,13 @@ def test_system_info_cli_and_macos_launcher_source_contracts(tmp_path: Path) -> 
 
     launcher_m = (ROOT / "packaging" / "macos" / "Launcher.m").read_text(encoding="utf-8")
     for token in (
-        "AutoClip Studio Setup",
+        "BootstrapLauncherDelegate",
         "fonts/poppins",
-        "system_compatibility",
-        "final_validation",
-        "Launch Application",
-        "Open Log",
-        "Copy Diagnostics",
+        "--check-gui",
+        "--bootstrap-gui",
+        "--open-dependencies",
+        "AutoClip Studio",
         "RedactSecrets",
     ):
         assert token in launcher_m
+    assert "SetupWizard" not in launcher_m

@@ -108,6 +108,15 @@ def ensure_runtime_directories() -> Path:
 # Packages where newer stable versions installed by the user must ALWAYS be preserved.
 ALLOW_NEWER_PACKAGES = {"yt-dlp", "yt-dlp-ejs", "mlx-whisper"}
 NON_STARTUP_PACKAGES = {"pytest"}
+CLOUD_SKIPPABLE_PACKAGES = {"faster-whisper", "mlx-whisper"}
+GUI_BOOTSTRAP_PACKAGES = {
+    "pyside6",
+    "requests",
+    "keyring",
+    "platformdirs",
+    "psutil",
+    "pywin32",
+}
 
 STAGES: tuple[tuple[str, str, int, int], ...] = (
     ("system_compatibility", "System Compatibility", 0, 5),
@@ -718,14 +727,22 @@ def missing_or_outdated_requirements(
     *,
     include_dev: bool = False,
     installed_map: dict[str, str] | None = None,
+    gui_only: bool = False,
+    cloud_only: bool = False,
 ) -> tuple[list[str], list[str]]:
     installed = installed_map if installed_map is not None else _installed_versions_in_venv()
     problems: list[str] = []
     to_install: list[str] = []
     for name, op, expected, raw_spec in _parse_requirements():
         key = name.lower()
-        if not include_dev and key in NON_STARTUP_PACKAGES:
-            continue
+        if gui_only:
+            if key not in GUI_BOOTSTRAP_PACKAGES:
+                continue
+        else:
+            if not include_dev and key in NON_STARTUP_PACKAGES:
+                continue
+            if cloud_only and key in CLOUD_SKIPPABLE_PACKAGES:
+                continue
         cur = installed.get(key)
         if cur is None:
             problems.append(f"{name} is missing")
@@ -738,6 +755,30 @@ def missing_or_outdated_requirements(
                 problems.append(f"{name} {expected} is required (installed {cur})")
                 to_install.append(raw_spec)
     return problems, to_install
+
+
+def check_gui() -> list[str]:
+    """Validate ONLY Python 3.11-3.12, venv executable, and minimal GUI dependencies."""
+    problems: list[str] = []
+    if not PYTHONW.is_file() or not PYTHON.is_file():
+        problems.append("The project's Python interpreter is missing")
+        return problems
+    try:
+        py_ok = run(
+            PYTHON,
+            "-c",
+            "import sys; print((3, 11) <= sys.version_info[:2] < (3, 13))",
+            capture=True,
+            timeout=15,
+        ).strip()
+        if py_ok != "True":
+            problems.append("Python 3.11 or 3.12 is required in runtime/venv")
+    except (OSError, subprocess.SubprocessError):
+        problems.append("Failed to probe project Python runtime")
+        return problems
+    pkg_problems, _ = missing_or_outdated_requirements(gui_only=True)
+    problems.extend(pkg_problems)
+    return problems
 
 
 def check(*, include_dev: bool = False) -> list[str]:
@@ -1012,13 +1053,16 @@ def ensure_runtime(
               name="Virtual Environment", state="Completed", detail=f"{VENV_DIR.name} validated", overall_percent=26, overall_mode="estimated")
 
         # Stage 4: Core Application Dependencies
+        use_cloud = bool(cloud_only or _user_cloud_only_setting())
         _emit("stage", stage_id="core_packages", stage_index=4, stage_total=8,
               name="Core Application Dependencies", state="Checking", detail="Inspecting requirements.txt packages",
               overall_percent=27, overall_mode="estimated")
         _emit("progress", id="python_packages", stage_id="core_packages", stage_index=4, stage_total=8,
               state="Checking", detail="Checking PySide6 and core Python packages", overall_percent=28, overall_mode="estimated")
         installed_map = _installed_versions_in_venv(PYTHON)
-        _, specs_to_install = missing_or_outdated_requirements(include_dev=tests, installed_map=installed_map)
+        _, specs_to_install = missing_or_outdated_requirements(
+            include_dev=tests, installed_map=installed_map, cloud_only=use_cloud,
+        )
         if specs_to_install:
             pkg_names = ", ".join(s.split("==")[0].split(">=")[0] for s in specs_to_install)
             _emit("progress", id="python_packages", stage_id="core_packages", stage_index=4, stage_total=8,
@@ -1127,12 +1171,18 @@ def ensure_runtime(
               name="Transcription & Optional Models", state="Checking",
               detail="Checking local Whisper engine & cached models", overall_percent=89, overall_mode="estimated")
         fw_ver = installed_map.get("faster-whisper", "")
-        _emit("progress", id="whisper_engine", stage_id="transcription_models", stage_index=7, stage_total=8,
-              state="Reused Existing Installation" if fw_ver else "Ready", version=fw_ver,
-              detail=f"faster-whisper {fw_ver or 'ready'}", component_percent=100, overall_percent=91, overall_mode="estimated")
-        counts["required_validated"] += 1
+        if use_cloud and not fw_ver:
+            _emit("progress", id="whisper_engine", stage_id="transcription_models", stage_index=7, stage_total=8,
+                  state="Skipped", version="Skipped (Cloud-only)",
+                  detail="Skipped local transcription engine while Cloud-only mode is enabled",
+                  component_percent=100, overall_percent=91, overall_mode="estimated")
+            counts["skipped"] += 1
+        else:
+            _emit("progress", id="whisper_engine", stage_id="transcription_models", stage_index=7, stage_total=8,
+                  state="Reused Existing Installation" if fw_ver else "Ready", version=fw_ver,
+                  detail=f"faster-whisper {fw_ver or 'ready'}", component_percent=100, overall_percent=91, overall_mode="estimated")
+            counts["required_validated"] += 1
 
-        use_cloud = bool(cloud_only or _user_cloud_only_setting())
         yunet_path = MODELS / "face_detection_yunet_2023mar.onnx"
         if yunet_path.is_file():
             _emit("progress", id="yunet_asd_model", stage_id="transcription_models", stage_index=7, stage_total=8,
@@ -1189,8 +1239,10 @@ def ensure_runtime(
               name="Final Validation", state="Verifying",
               detail="Running final runtime, import, and media validation",
               overall_percent=97, overall_mode="estimated")
-        run(PYTHON, __file__, "--check", timeout=30)
-        run(PYTHON, "-c", "import PySide6, cv2, av, yt_dlp, autoclip_studio; print('IMPORTS_OK')", timeout=30)
+        if use_cloud:
+            run(PYTHON, "-c", "import PySide6, cv2, av, yt_dlp, autoclip_studio; print('IMPORTS_OK')", timeout=30)
+        else:
+            run(PYTHON, "-c", "import PySide6, cv2, av, yt_dlp, faster_whisper, autoclip_studio; print('IMPORTS_OK')", timeout=30)
         counts["required_validated"] += 1
 
         duration = round(time.monotonic() - started_at, 2)
@@ -1216,10 +1268,72 @@ def ensure_runtime(
         return summary
 
 
+def bootstrap_gui() -> dict[str, Any]:
+    """Provision ONLY Python 3.12, runtime/venv, and minimal GUI packages so MainWindow opens cleanly.
+
+    Heavy optional dependencies (FFmpeg, yt-dlp, faster-whisper, PyAV, OpenCV, models) are intentionally
+    left uninstalled here so the user can inspect and install them inside Settings -> Dependencies.
+    """
+    global _LAST_OVERALL
+    _LAST_OVERALL = 0.0
+    started_at = time.monotonic()
+    with _bootstrap_lock():
+        ensure_runtime_directories()
+        _emit("stage", stage_id="system_compatibility", stage_index=1, stage_total=3,
+              name="Preparing Application UI", state="Checking", detail="Checking permissions and disk space",
+              overall_percent=5, overall_mode="estimated")
+        sys_info = _detect_system_info()
+        if not sys_info["permissions_ok"]:
+            raise RuntimeError(f"Insufficient write permissions in {ROOT} or {_data_root()}.")
+        free_mb = sys_info["disk_free_bytes"] / (1024 * 1024)
+        if not PYTHONW.is_file() and free_mb < 200:
+            raise RuntimeError(f"Insufficient disk space ({free_mb:.0f} MB free; at least 200 MB required).")
+
+        uv_bin = _find_uv()
+        try:
+            py_info = run(PYTHON, "-c", "import sys; print((3, 11) <= sys.version_info[:2] < (3, 13))",
+                          capture=True, timeout=15).strip()
+            usable = py_info == "True"
+        except (OSError, subprocess.SubprocessError):
+            usable = False
+
+        if not usable or not PYTHONW.is_file():
+            _emit("stage", stage_id="python_runtime", stage_index=2, stage_total=3,
+                  name="Python Runtime", state="Installing", detail="Preparing Python 3.12 runtime...",
+                  overall_percent=20, overall_mode="stage")
+            uv_bin = ensure_uv()
+            _run_streaming_install(
+                [uv_bin, "venv", "--allow-existing", "--managed-python", "--python", "3.12", VENV_DIR],
+                component="python_venv", stage_id="python_runtime", stage_index=2,
+                stage_start=25.0, stage_end=50.0, expected_items=2, timeout=300,
+            )
+
+        _emit("stage", stage_id="core_packages", stage_index=3, stage_total=3,
+              name="Qt GUI Runtime", state="Checking", detail="Checking essential Qt UI packages...",
+              overall_percent=55, overall_mode="estimated")
+        installed_map = _installed_versions_in_venv(PYTHON)
+        _, specs_to_install = missing_or_outdated_requirements(gui_only=True, installed_map=installed_map)
+        if specs_to_install:
+            if uv_bin is None:
+                uv_bin = ensure_uv()
+            _emit("stage", stage_id="core_packages", stage_index=3, stage_total=3,
+                  name="Qt GUI Runtime", state="Installing", detail="Installing minimal Qt UI packages...",
+                  overall_percent=65, overall_mode="estimated")
+            _install_packages_selectively(specs_to_install, uv_bin)
+
+        run(PYTHON, "-c", "import PySide6, autoclip_studio; print('GUI_OK')", timeout=30)
+        duration = round(time.monotonic() - started_at, 2)
+        summary = {"ok": True, "mode": "gui_bootstrap", "duration_seconds": duration}
+        _emit("complete", allow_complete=True, overall_percent=100, **summary)
+        return summary
+
+
 def main() -> int:
     global _JSON_PROGRESS
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Validate the current environment without installing.")
+    parser.add_argument("--check", action="store_true", help="Validate the full environment without installing.")
+    parser.add_argument("--check-gui", action="store_true", help="Validate only Python runtime and minimal GUI packages.")
+    parser.add_argument("--bootstrap-gui", action="store_true", help="Provision only Python runtime and minimal GUI packages.")
     parser.add_argument("--system-info", action="store_true", help="Print detected platform & hardware JSON.")
     parser.add_argument("--json-progress", action="store_true", help="Emit structured JSON progress lines.")
     parser.add_argument("--local-whisper", action="store_true", help="Ensure default Whisper large-v3-turbo model.")
@@ -1231,12 +1345,20 @@ def main() -> int:
     if options.system_info:
         print(json.dumps(_detect_system_info(), ensure_ascii=False))
         return 0
+    if options.check_gui:
+        problems = check_gui()
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        return int(bool(problems))
     if options.check:
         problems = check()
         for problem in problems:
             print(problem, file=sys.stderr)
         return int(bool(problems))
     try:
+        if options.bootstrap_gui:
+            bootstrap_gui()
+            return 0
         ensure_runtime(
             tests=(not options.no_tests and not options.json_progress),
             local_whisper=options.local_whisper,

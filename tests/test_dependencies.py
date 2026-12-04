@@ -311,3 +311,146 @@ def test_dependency_manager_loads_on_demand_without_blocking_settings(tmp_path: 
         wait_for(lambda: not view.busy)
         window.settings_dialog.close()
         window.close()
+
+
+def test_optional_imports_are_lazy_for_minimal_gui_bootstrap(monkeypatch) -> None:
+    import importlib
+    import sys
+
+    blocked = ("cv2", "numpy", "av", "yt_dlp", "faster_whisper")
+    for mod_name in blocked:
+        monkeypatch.setitem(sys.modules, mod_name, None)
+
+    for target in (
+        "autoclip_studio.smart_reframe",
+        "autoclip_studio.thumbnails",
+        "autoclip_studio.tracking",
+        "autoclip_studio.manual_assets",
+        "autoclip_studio.manual_speakers",
+        "autoclip_studio.manual_ai_director.context_builder",
+        "autoclip_studio.ui.clips_workspace",
+        "autoclip_studio.ui.local_preview",
+        "autoclip_studio.pipeline",
+        "autoclip_studio.gui",
+    ):
+        module = importlib.import_module(target)
+        assert importlib.reload(module) is not None
+
+
+def test_feature_dependency_checks_and_cloud_only_skip(monkeypatch) -> None:
+    monkeypatch.setattr(deps, "_tool_available", lambda _name: False)
+    monkeypatch.setattr(deps, "_module_available", lambda _mod: False)
+    monkeypatch.setattr(deps, "find_executable", lambda *_a: None)
+    monkeypatch.setattr(deps, "find_model", lambda *_a: None)
+
+    missing_flag, missing_items = deps.has_missing_dependencies(cloud_only=False)
+    assert missing_flag is True
+    assert "FFmpeg & FFprobe" in missing_items
+    assert "Local transcription engine" in missing_items
+
+    cloud_flag, cloud_items = deps.has_missing_dependencies(cloud_only=True)
+    assert cloud_flag is True
+    assert "Local transcription engine" not in cloud_items
+
+    for feature in ("youtube_download", "video_processing", "local_transcription", "face_tracking", "manual_export"):
+        ok, msg, missing = deps.check_feature_dependencies(feature, cloud_only=False)
+        assert not ok
+        assert "Dependencies" in msg
+        assert missing
+
+    monkeypatch.setattr(deps, "_tool_available", lambda _name: True)
+    monkeypatch.setattr(deps, "_module_available", lambda _mod: True)
+    assert deps.check_feature_dependencies("youtube_download")[0] is True
+    assert deps.check_feature_dependencies("video_processing")[0] is True
+    assert deps.check_feature_dependencies("local_transcription")[0] is True
+
+
+def test_missing_dependency_banner_and_stream_progress_rows(tmp_path: Path, monkeypatch) -> None:
+    app = _app()
+    from autoclip_studio.config import SettingsStore
+    from autoclip_studio.database import Database
+    from autoclip_studio.gui import MainWindow
+
+    monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "banner.db"))
+    settings = SettingsStore(tmp_path / "settings.json")
+    monkeypatch.setattr(settings, "api_key", lambda *_args: "")
+    monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: settings)
+    monkeypatch.setattr("autoclip_studio.gui.has_missing_dependencies", lambda **_k: (True, ["FFmpeg & FFprobe", "yt-dlp"]))
+    spec = deps.load_manifest()[0][0]
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.detect_package_manager", lambda: deps.PackageManagerInfo("uv", "uv", "python", True, True, "uv"))
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.inspect_all_dependencies", lambda **_k: [
+        deps.DependencyStatus(spec, "Missing", "—", "", 0, False, "Missing test package", compatibility="Incompatible", can_repair=True),
+    ])
+    monkeypatch.setattr("autoclip_studio.ui.dependency_view.inspect_whisper_models", lambda *_a: [])
+
+    window = MainWindow()
+    try:
+        window.show()
+        window._check_missing_dependencies_async()
+        for _ in range(100):
+            if window.missing_deps_banner.isVisible():
+                break
+            QTest.qWait(10)
+        assert window.missing_deps_banner.isVisible()
+
+        # Dismiss hides banner cleanly without marking dependencies installed
+        window.missing_deps_dismiss_btn.click()
+        assert not window.missing_deps_banner.isVisible()
+        assert window._deps_banner_dismissed is True
+
+        # Clicking Settings still defaults to General; Open Dependencies navigates to Dependencies
+        dlg = window.open_settings(modal=False)
+        assert dlg.active_category == "settings.general"
+        dlg.close()
+        window.open_settings("settings.dependencies", modal=False)
+        assert dlg.active_category == "settings.dependencies"
+
+        for _ in range(100):
+            if not window.dependency_view.busy:
+                break
+            QTest.qWait(10)
+
+        view = window.dependency_view
+        assert not view.stage_card.isVisible()
+        assert not view.diag_body.isVisible()
+        row = view._rows[spec.id]
+        assert not row.row_bar.isVisible()
+
+        view._on_stream_event({
+            "event": "progress",
+            "id": spec.id,
+            "stage_id": "virtual_env",
+            "stage_index": 3,
+            "stage_total": 8,
+            "state": "Downloading",
+            "detail": "Downloading uv.zip",
+            "component_percent": 45.0,
+            "overall_percent": 20.0,
+            "downloaded": 450000,
+            "total": 1000000,
+            "speed_bps": 125000.0,
+            "eta_seconds": 4.4,
+        })
+        assert row.row_bar.isVisible()
+        assert row.row_bar.value() == 45
+
+        view._on_stream_event({
+            "event": "progress",
+            "id": spec.id,
+            "stage_index": 3,
+            "stage_total": 8,
+            "state": "Ready",
+            "detail": "Verified",
+            "component_percent": 100.0,
+        })
+        assert not row.row_bar.isVisible()
+
+        view.cloud_only_check.setChecked(True)
+        for _ in range(100):
+            if not view.busy:
+                break
+            QTest.qWait(10)
+        assert settings.cloud_only() is True
+    finally:
+        window.settings_dialog.close()
+        window.close()

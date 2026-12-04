@@ -27,6 +27,7 @@ from .captions import TEMPLATE_DEFAULT, TEMPLATES
 from .clip_cleanup import delete_clips_transaction, open_clip_file, reveal_in_file_manager
 from .config import SettingsStore, credential_store_name
 from .database import Database
+from .dependencies import check_feature_dependencies, has_missing_dependencies
 from .diagnostics import LOG, SUCCESS, log_error, redact
 from .download_state import cleanup_workspace, download_coordinator, format_cooldown
 from .media import DownloadProgress, is_youtube_url, youtube_id, youtube_source_error
@@ -45,7 +46,7 @@ from .transcription import SpeechProgress
 from .ui.caption_library import CaptionLibrary
 from .ui.clips_view import ExportThumbnailDialog, FramePickerDialog, ThumbnailTaskRunner
 from .ui.clips_workspace import ClipDeleteDialog, ClipDetailPlayerPanel, ClipLibraryPanel
-from .ui.components import ResponsivePanes
+from .ui.components import ResponsivePanes, make_button
 from .ui.dependency_view import DependencyManagerView
 from .ui.dropdown import configure_rich_combo, set_combo_item_meta
 from .ui.download_view import DownloadView
@@ -134,6 +135,8 @@ class MainWindow(QMainWindow):
         self._hydrating_ui = True
         self._loading_provider_form = False
         self._model_load_seq = 0
+        self._deps_banner_dismissed = False
+        self._deps_check_thread: FunctionThread | None = None
         self.thumb_runner = ThumbnailTaskRunner(self.settings.performance().profile, self)
         self.thumb_runner.completed.connect(self._on_thumbnail_ready)
         self.thumb_runner.failed.connect(self._on_thumbnail_failed)
@@ -287,10 +290,129 @@ class MainWindow(QMainWindow):
         )
         self.settings_dialog.finished.connect(self._on_settings_closed)
 
+        content_host = QWidget()
+        content_layout = QVBoxLayout(content_host)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+        self.missing_deps_banner = self._build_missing_deps_banner()
+        self.missing_deps_banner.hide()
+        content_layout.addWidget(self.missing_deps_banner)
+        content_layout.addWidget(self.stack, 1)
+
         layout.addWidget(sidebar_gutter)
-        layout.addWidget(self.stack, 1)
+        layout.addWidget(content_host, 1)
         self.setCentralWidget(root)
         self.show_page(self.PAGE_PROJECT)
+
+    def _build_missing_deps_banner(self) -> QWidget:
+        wrapper = QWidget()
+        outer = QVBoxLayout(wrapper)
+        outer.setContentsMargins(SPACING["lg"], SPACING["ms"], SPACING["lg"], 0)
+        outer.setSpacing(0)
+
+        card = QFrame(objectName="missingDepsBanner", parent=wrapper)
+        row = QHBoxLayout(card)
+        row.setContentsMargins(SPACING["md"], SPACING["sm"], SPACING["md"], SPACING["sm"])
+        row.setSpacing(SPACING["ms"])
+
+        self.missing_deps_icon = QLabel(card)
+        self.missing_deps_icon.setFixedSize(18, 18)
+        self.missing_deps_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.missing_deps_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+        self.missing_deps_title = QLabel(
+            "Some required components are missing. Install dependencies to start processing videos.",
+            objectName="missingDepsTitle",
+            parent=card,
+        )
+        self.missing_deps_title.setWordWrap(True)
+        self.missing_deps_detail = QLabel("", objectName="missingDepsDetail", parent=card)
+        self.missing_deps_detail.setWordWrap(True)
+        text_col.addWidget(self.missing_deps_title)
+        text_col.addWidget(self.missing_deps_detail)
+        row.addLayout(text_col, 1)
+
+        self.missing_deps_open_btn = make_button("Open Dependencies", variant="primary", parent=card)
+        self.missing_deps_open_btn.setObjectName("depRowAction")
+        self.missing_deps_open_btn.clicked.connect(lambda: self.open_settings("settings.dependencies"))
+
+        self.missing_deps_dismiss_btn = make_button("Dismiss", variant="ghost", parent=card)
+        self.missing_deps_dismiss_btn.setObjectName("depRowAction")
+        self.missing_deps_dismiss_btn.clicked.connect(self._dismiss_missing_deps_banner)
+
+        row.addWidget(self.missing_deps_open_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.missing_deps_dismiss_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        outer.addWidget(card)
+        return wrapper
+
+    @Slot()
+    def _dismiss_missing_deps_banner(self) -> None:
+        self._deps_banner_dismissed = True
+        self.missing_deps_banner.hide()
+
+    def _check_missing_dependencies_async(self) -> None:
+        if self.closing or self._deps_check_thread is not None:
+            return
+        cloud_only = self.settings.cloud_only()
+        speech = self.settings.speech()
+        whisper_model = str(self.settings.data.get("whisper_model") or DEFAULT_TRANSCRIPTION_MODEL)
+        thread = FunctionThread(
+            lambda: has_missing_dependencies(cloud_only=cloud_only, speech_settings=speech, whisper_model=whisper_model),
+            self,
+        )
+        self._deps_check_thread = thread
+        thread.succeeded.connect(self._on_missing_deps_checked)
+        thread.finished.connect(self._cleanup_deps_check_thread)
+        thread.start()
+
+    @Slot(object)
+    def _on_missing_deps_checked(self, payload: object) -> None:
+        if self.closing or not isinstance(payload, tuple) or len(payload) != 2:
+            return
+        any_missing, missing_items = payload
+        if not any_missing:
+            self.missing_deps_banner.hide()
+            return
+        if self._deps_banner_dismissed:
+            return
+        preview = ", ".join(str(item) for item in list(missing_items)[:4])
+        if len(missing_items) > 4:
+            preview += f" (+{len(missing_items) - 4} more)"
+        self.missing_deps_detail.setText(f"Missing: {preview}" if preview else "")
+        self.missing_deps_banner.show()
+
+    @Slot()
+    def _cleanup_deps_check_thread(self) -> None:
+        thread = self._deps_check_thread
+        self._deps_check_thread = None
+        if thread is not None:
+            thread.deleteLater()
+
+    @Slot()
+    def _on_dependencies_changed(self) -> None:
+        self._check_missing_dependencies_async()
+
+    def _require_feature_dependencies(self, feature: str) -> bool:
+        ok, message, _ = check_feature_dependencies(
+            feature,
+            cloud_only=self.settings.cloud_only(),
+            speech_settings=self.settings.speech(),
+        )
+        if ok:
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Missing Dependencies")
+        box.setText(message)
+        open_btn = box.addButton("Open Dependencies", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            self.open_settings("settings.dependencies")
+        return False
 
     def _on_sidebar_collapsed_changed(self, collapsed: bool) -> None:
         if hasattr(self, "sidebar_compact_check"):
@@ -331,7 +453,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "project_config_shortcut"):
             self._style_project_actions()
         if hasattr(self, "dependency_view"):
-            self.dependency_view.refresh_theme()
+            self.dependency_view.apply_theme(resolved)
+        if hasattr(self, "missing_deps_icon"):
+            t_banner = self._theme.tokens
+            self.missing_deps_icon.setPixmap(
+                lucide_icon("alert-circle", t_banner["semantic_warning"], 16).pixmap(QSize(16, 16))
+            )
         if hasattr(self, "queue_overview"):
             self.queue_overview.apply_theme(resolved)
         if hasattr(self, "active_job_card"):
@@ -1249,12 +1376,15 @@ class MainWindow(QMainWindow):
         return outer
 
     def _dependencies_page(self) -> QWidget:
-        outer, page = self._page("Dependency Manager", "Inspect, repair, update yt-dlp, and manage runtimes and models")
+        outer, page = self._page("Dependency Manager", "System compatibility, runtimes, tools, and offline Whisper models")
         self.dependency_view = DependencyManagerView(
             self.settings.speech,
             is_job_active=lambda: self.worker_thread is not None,
+            settings_store=self.settings,
+            on_cloud_only_changed=lambda _enabled: self._check_missing_dependencies_async(),
         )
         self.dependency_view.idle.connect(self._finish_close)
+        self.dependency_view.dependencies_changed.connect(self._on_dependencies_changed)
         page.addWidget(self.dependency_view, 1)
         return outer
 
@@ -1768,6 +1898,10 @@ class MainWindow(QMainWindow):
         if self.min_duration.value() > self.max_duration.value():
             QMessageBox.warning(self, "Invalid duration", "Minimum duration cannot exceed maximum duration.")
             return
+        if youtube and not self._require_feature_dependencies("youtube_download"):
+            return
+        if not self._require_feature_dependencies("video_processing"):
+            return
 
         srt_path = ""
         srt_offset = 0.0
@@ -1808,6 +1942,13 @@ class MainWindow(QMainWindow):
             elif box.clickedButton() is switch_btn:
                 self._select_highlight_mode("smart")
                 self.generate()
+            return
+        needs_local_asr = (
+            not srt_path
+            and not self.settings.cloud_only()
+            and not self.use_yt_subtitles_check.isChecked()
+        )
+        if needs_local_asr and not self._require_feature_dependencies("local_transcription"):
             return
         self.settings.flush()
         whisper_model = str(self.settings.data.get("whisper_model") or DEFAULT_TRANSCRIPTION_MODEL)
@@ -1879,6 +2020,8 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _queue_manual_export(self, project) -> None:
+        if not self._require_feature_dependencies("manual_export"):
+            return
         from .manual_export import LOSSLESS, output_dimensions, validate_export
         from .ui.clips_workspace import format_aspect_ratio
         from .manual_files import project_record
@@ -1922,6 +2065,10 @@ class MainWindow(QMainWindow):
     ) -> bool:
         if self.worker_thread is not None or self.storage_view.cleaning or self.closing:
             self._log("WARNING", f"Skipped duplicate start for {project_id}: another job is already running.")
+            return False
+        if is_youtube_url(options.source) and not self._require_feature_dependencies("youtube_download"):
+            return False
+        if not self._require_feature_dependencies("video_processing"):
             return False
         vid = youtube_id(options.source) if is_youtube_url(options.source) else ""
         if download_coordinator().is_download_active(project_id=project_id, video_id=vid or ""):
@@ -3320,6 +3467,10 @@ class MainWindow(QMainWindow):
                 self.settings_dialog.close()
             if hasattr(self, "thumb_runner"):
                 self.thumb_runner.shutdown()
+            if hasattr(self, "dependency_view") and self.dependency_view.busy:
+                self.dependency_view.request_cancel()
+            if self._deps_check_thread is not None and self._deps_check_thread.isRunning():
+                self._deps_check_thread.wait(1000)
             self.youtube_preview.cancel()
             self.local_preview.cancel()
             if self.worker:
@@ -3342,6 +3493,7 @@ def run(
     splash: object | None = None,
     stage_cb: Callable[[str, float], None] | None = None,
     on_window_ready: Callable[[MainWindow], None] | None = None,
+    open_dependencies: bool = False,
 ) -> int:
     from .ui.splash import (
         StartupSplashScreen,
@@ -3384,9 +3536,12 @@ def run(
         _report("Ready to create.", 1.0)
         window.show()
         app.processEvents()
-        # Warm up deferred hardware detection quietly after first frame appears
+        # Warm up deferred hardware detection and check missing dependencies quietly after first frame appears
         from PySide6.QtCore import QTimer
+        QTimer.singleShot(250, window._check_missing_dependencies_async)
         QTimer.singleShot(350, window.speech_settings.ensure_loaded)
+        if open_dependencies:
+            QTimer.singleShot(100, lambda: window.open_settings("settings.dependencies"))
         if has_native_splash:
             signal_native_launcher_ready()
         if isinstance(splash, StartupSplashScreen):

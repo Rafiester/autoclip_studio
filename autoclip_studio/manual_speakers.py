@@ -16,7 +16,8 @@ import importlib.util
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Sequence
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from .manual_subtitles import (
     CAPTION_LANES,
@@ -153,6 +154,8 @@ def ensure_track_speaker(
 
 
 def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    import numpy as np
+
     na = float(np.linalg.norm(a))
     nb = float(np.linalg.norm(b))
     if na <= 1e-8 or nb <= 1e-8:
@@ -167,6 +170,8 @@ def _agglomerative_cosine_cluster(
     max_speakers: int = 6,
 ) -> tuple[list[int], dict[int, np.ndarray]]:
     """Deterministic greedy-agglomerative cosine clustering over L2-normalized embeddings."""
+    import numpy as np
+
     if not embeddings:
         return [], {}
     clusters: list[list[int]] = [[i] for i in range(len(embeddings))]
@@ -205,6 +210,7 @@ def _agglomerative_cosine_cluster(
 
 def _load_wav_mono_f32(wav_path: Path) -> tuple[np.ndarray, int]:
     import wave
+    import numpy as np
 
     with wave.open(str(wav_path), "rb") as wf:
         rate = wf.getframerate()
@@ -221,6 +227,8 @@ def _load_wav_mono_f32(wav_path: Path) -> tuple[np.ndarray, int]:
 
 def _compute_log_fbank_80(audio: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
     """Compute 80-bin log Mel filterbank features using NumPy for ONNX speaker embedding models."""
+    import numpy as np
+
     frame_len = int(round(0.025 * sample_rate))
     frame_step = int(round(0.010 * sample_rate))
     n_fft = 512
@@ -285,6 +293,7 @@ def diarize_clip_segments(
         return DiarizationResult(segments=(), assigned=False, backend=status.backend)
 
     try:
+        import numpy as np
         import onnxruntime as ort
 
         audio, rate = _load_wav_mono_f32(wav_path)

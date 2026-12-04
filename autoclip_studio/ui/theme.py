@@ -1038,16 +1038,22 @@ QPushButton#captionSelect[selected="true"] {{
 }}
 
 /* Scrollbars */
+QAbstractScrollArea::corner {{
+    background: transparent;
+    border: none;
+}}
 QScrollBar:vertical {{
-    width: 12px;
-    background: {t["bg_elevated"]};
-    border-radius: 6px;
-    margin: 2px 0;
-    padding: 2px;
+    width: 10px;
+    background: {t["bg_app"]};
+    border: none;
+    border-radius: 5px;
+    margin: 2px 1px;
+    padding: 1px;
 }}
 QScrollBar::handle:vertical {{
     background: {t["border_strong"]};
     min-height: 36px;
+    border: none;
     border-radius: 4px;
 }}
 QScrollBar::handle:vertical:hover {{
@@ -1057,20 +1063,25 @@ QScrollBar::handle:vertical:pressed {{
     background: {t["text_secondary"]};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
     background: transparent;
+    border: none;
     height: 0px;
+    width: 0px;
 }}
 QScrollBar:horizontal {{
-    height: 12px;
-    background: {t["bg_elevated"]};
-    border-radius: 6px;
-    margin: 0 2px;
-    padding: 2px;
+    height: 10px;
+    background: {t["bg_app"]};
+    border: none;
+    border-radius: 5px;
+    margin: 1px 2px;
+    padding: 1px;
 }}
 QScrollBar::handle:horizontal {{
     background: {t["border_strong"]};
     min-width: 36px;
+    border: none;
     border-radius: 4px;
 }}
 QScrollBar::handle:horizontal:hover {{
@@ -1080,8 +1091,11 @@ QScrollBar::handle:horizontal:pressed {{
     background: {t["text_secondary"]};
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::left-arrow:horizontal, QScrollBar::right-arrow:horizontal,
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
     background: transparent;
+    border: none;
+    height: 0px;
     width: 0px;
 }}
 
@@ -1255,6 +1269,125 @@ QPushButton#iconButton::menu-indicator {{
     subcontrol-origin: padding;
     subcontrol-position: right center;
     right: 6px;
+}}
+
+/* Dependency Manager & Missing Dependency Banner */
+QFrame#missingDepsBanner {{
+    background: {t["bg_surface"]};
+    border: 1px solid {t["border_strong"]};
+    border-radius: 10px;
+}}
+QLabel#missingDepsTitle {{
+    background: transparent;
+    color: {t["text_primary"]};
+    font-size: 13px;
+    font-weight: 400;
+}}
+QLabel#missingDepsDetail {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: 12px;
+    font-weight: 300;
+}}
+QFrame#depListSurface {{
+    background: {t["bg_surface"]};
+    border: 1px solid {t["border_subtle"]};
+    border-radius: 12px;
+}}
+QWidget#depRow {{
+    background: transparent;
+}}
+QFrame#depRowDivider {{
+    background: {t["border_subtle"]};
+    max-height: 1px;
+    min-height: 1px;
+    border: none;
+}}
+QFrame#depStageCard {{
+    background: {t["bg_elevated"]};
+    border: 1px solid {t["border_subtle"]};
+    border-radius: 10px;
+}}
+QLabel#depSectionLabel {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: 12px;
+    font-weight: 400;
+}}
+QLabel#depRowTitle {{
+    background: transparent;
+    color: {t["text_primary"]};
+    font-size: 13px;
+    font-weight: 400;
+}}
+QLabel#depRowSubtitle {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: 12px;
+    font-weight: 300;
+}}
+QLabel#depLightValue {{
+    background: transparent;
+    color: {t["text_primary"]};
+    font-size: 13px;
+    font-weight: 400;
+}}
+QLabel#depLightMuted {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: 12px;
+    font-weight: 300;
+}}
+QLabel#depKindBadge {{
+    background: {t["bg_elevated"]};
+    border: 1px solid {t["border_subtle"]};
+    border-radius: 5px;
+    padding: 1px 6px;
+    color: {t["text_supporting"]};
+    font-size: 11px;
+    font-weight: 300;
+}}
+QLabel#depStageTitle {{
+    background: transparent;
+    color: {t["text_primary"]};
+    font-size: 13px;
+    font-weight: 400;
+}}
+QLabel#depStageMetrics {{
+    background: transparent;
+    font-family: {mono_font};
+    color: {t["text_secondary"]};
+    font-size: 11px;
+    font-weight: 400;
+}}
+QProgressBar#depOverallBar {{
+    background: {t["bg_surface"]};
+    border: none;
+    border-radius: 3px;
+    height: 6px;
+    max-height: 6px;
+}}
+QProgressBar#depOverallBar::chunk {{
+    background: {t["brand_primary"]};
+    border-radius: 3px;
+}}
+QProgressBar#depRowBar {{
+    background: {t["bg_elevated"]};
+    border: none;
+    border-radius: 2px;
+    height: 4px;
+    max-height: 4px;
+}}
+QProgressBar#depRowBar::chunk {{
+    background: {t["brand_accent"]};
+    border-radius: 2px;
+}}
+QPushButton#depRowAction {{
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 400;
 }}
 
 /* Menus & Tooltips */

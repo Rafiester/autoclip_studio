@@ -5,8 +5,6 @@ import json
 from pathlib import Path
 from typing import Callable
 
-import cv2
-
 from .paths import CACHE_DIR
 from .process import ProcessManager
 from .smart_reframe import CropKeyframe, analyze_smart_reframe, keyframes_to_crop_x_expression
@@ -27,6 +25,8 @@ def track_faces(source: Path, start: float, end: float, crop_width: int,
                 sample_interval: float = 0.75,
                 cache_enabled: bool = False) -> list[tuple[float, float]]:
     """Backward-compatible face tracking entry point backed by Smart Reframing."""
+    import cv2
+
     capture = cv2.VideoCapture(str(source))
     try:
         if not capture.isOpened():

@@ -191,25 +191,19 @@ internal static class Launcher
 
         try
         {
-            if (option == "" && hasFullCheckout)
+            if ((option == "" || option == "--setup") && hasFullCheckout)
             {
                 splashReadyEvent = new EventWaitHandle(false, EventResetMode.ManualReset, splashEventName);
                 splash = new SplashController(Root, DataRoot(), splashReadyEvent, splashStatusPath);
                 splash.UpdateStatus("Searching for Brain Cells...", 5);
             }
 
-            Log("Checking the checkout runtime");
-            bool ready = IsReady(job);
+            Log("Checking the checkout GUI runtime");
+            bool guiReady = IsGuiReady(job);
             if (stop.WaitOne(0)) return 0;
-            if (option == "--setup" || !ready)
+            if (!guiReady)
             {
-                if (splash != null)
-                {
-                    splash.UpdateStatus("Opening First-Time Setup...", 10);
-                    Thread.Sleep(400);
-                    splash.DismissImmediate();
-                }
-                if (!RunSetupDialog(job, stop, activation, runtimeRoot)) return 1;
+                if (!EnsureGuiBootstrap(job, stop, runtimeRoot, splash)) return 1;
                 if (stop.WaitOne(0)) return 0;
             }
 
@@ -219,10 +213,11 @@ internal static class Launcher
             {
                 Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_EVENT", splashEventName);
                 Environment.SetEnvironmentVariable("AUTOCLIP_SPLASH_STATUS", splashStatusPath);
-                splash.UpdateStatus("Brewing Digital Coffee...", 10);
+                splash.UpdateStatus("Brewing Digital Coffee...", 12);
             }
             Log("Launching source main.py");
-            using (var application = job.Start(ResolveVenvPython(true), new[] { entry }, Root, LogPath))
+            string[] entryArgs = option == "--setup" ? new[] { entry, "--open-dependencies" } : new[] { entry };
+            using (var application = job.Start(ResolveVenvPython(true), entryArgs, Root, LogPath))
             {
                 while (!application.Wait(100))
                 {
@@ -273,59 +268,41 @@ internal static class Launcher
         }
     }
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-
-    private static bool RunSetupDialog(WindowsJob job, EventWaitHandle stop, EventWaitHandle activation, string runtimeRoot)
+    private static bool IsGuiReady(WindowsJob job)
     {
-        IntPtr previousDpiContext = IntPtr.Zero;
-        bool switchedDpi = false;
-        try
+        string pythonExe = ResolveVenvPython(false);
+        if (!File.Exists(pythonExe))
         {
-            // Match SplashController's Per-Monitor v2 context before creating the setup window.
-            previousDpiContext = SetThreadDpiAwarenessContext(new IntPtr(-4));
-            switchedDpi = previousDpiContext != IntPtr.Zero;
+            Log("The project-local Python environment is missing at " + pythonExe);
+            return false;
         }
-        catch (EntryPointNotFoundException) { }
-        catch (MissingMethodException) { }
-        try
+        try { return Run(job, pythonExe, SetupScript, "--check-gui") == 0; }
+        catch (System.ComponentModel.Win32Exception error)
         {
-            using (var wizard = new SetupWizardForm(Root, ResolveVenvPython(false), SetupScript, runtimeRoot, job, stop, Log))
-            using (var focus = new System.Windows.Forms.Timer { Interval = 120 })
-            {
-                focus.Tick += delegate
-                {
-                    if (!activation.WaitOne(0)) return;
-                    if (wizard.WindowState == FormWindowState.Minimized)
-                        wizard.WindowState = FormWindowState.Normal;
-                    wizard.Activate();
-                };
-                focus.Start();
-                return wizard.ShowDialog() == DialogResult.OK;
-            }
-        }
-        finally
-        {
-            if (switchedDpi)
-            {
-                try { SetThreadDpiAwarenessContext(previousDpiContext); }
-                catch (EntryPointNotFoundException) { }
-                catch (MissingMethodException) { }
-            }
+            Log(error.Message);
+            return false;
         }
     }
 
-    private static void Install(WindowsJob job)
+    private static bool EnsureGuiBootstrap(WindowsJob job, EventWaitHandle stop, string runtimeRoot, SplashController splash)
     {
-        string runtimeRoot = ResolveRuntimeRoot();
-        EnsureRuntimeDirectories(runtimeRoot);
+        Log("Bootstrapping essential GUI runtime headlessly");
+        if (splash != null) splash.UpdateStatus("Preparing Python runtime...", 15);
         string uv = EnsureUv(runtimeRoot);
+        if (stop.WaitOne(0)) return false;
+
+        if (splash != null) splash.UpdateStatus("Preparing Qt GUI runtime...", 35);
         string pythonExe = ResolveVenvPython(false);
         bool supported = File.Exists(pythonExe) && Run(job, pythonExe, "-c",
             "import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] < (3,13) else 1)") == 0;
-        int status = supported ? Run(job, pythonExe, SetupScript) :
-            Run(job, uv, "run", "--no-project", "--managed-python", "--python", "3.12", "--", "python", SetupScript);
-        if (status != 0) throw new InvalidOperationException("AutoClip Studio setup failed. Check the launcher log for details.");
+        int status = supported
+            ? Run(job, pythonExe, SetupScript, "--bootstrap-gui", "--no-tests")
+            : Run(job, uv, "run", "--no-project", "--managed-python", "--python", "3.12", "--", "python", SetupScript, "--bootstrap-gui", "--no-tests");
+        if (stop.WaitOne(0)) return false;
+        if (status != 0)
+            throw new InvalidOperationException("AutoClip Studio could not prepare its UI runtime. Check the launcher log for details.");
+        if (splash != null) splash.UpdateStatus("Starting AutoClip Studio...", 80);
+        return true;
     }
 
     private static string EnsureUv(string runtimeRoot)

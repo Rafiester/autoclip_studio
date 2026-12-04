@@ -17,9 +17,6 @@ import re
 import subprocess
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-import cv2
-import numpy as np
-
 from ..manual_assets import AssetLibrary
 from ..manual_editing_plan import (
     EFFECT_REGISTRY,
@@ -180,6 +177,8 @@ def extract_clip_audio_features(
     ]
     manager.check_cancelled()
     try:
+        import numpy as np
+
         proc = subprocess.run(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=False,
         )
@@ -388,6 +387,7 @@ def sample_candidate_frames(
         return []
 
     import av
+    import cv2
 
     frames: list[SampledFrame] = []
     with av.open(str(source.path)) as container:
