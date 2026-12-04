@@ -1,15 +1,17 @@
-﻿"""Manual Clipping selection workspace and its internal Editing Setup step."""
+"""Manual Clipping selection workspace and its internal Editing Setup step."""
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractButton, QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QFileDialog, QFrame, QLineEdit, QMessageBox,
+    QAbstractButton, QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QFileDialog, QFrame, QInputDialog, QLineEdit, QMessageBox,
     QPlainTextEdit, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from ...manual_project import MediaSource, SelectionState, timestamp
+from ...manual_files import load_project, project_record, save_project, source_signature
+from ...manual_media import VIDEO_EXTENSIONS, inspect_source
+from ...manual_project import ManualProject, MediaSource, SelectionState, parse_timestamp, timestamp
 from ..components import make_button, sync_button_icon
 from ..style import FlowLayout
 from ..theme import SPACING, SectionCard, theme_manager
@@ -18,13 +20,23 @@ from .clips import SelectedClips
 from .editing import EditingSetup
 from .preview import ManualPreview
 from .timeline import ManualTimeline
+from .tasks import MediaTask
+from .timeline_media import TimelineMedia
 
 
 class ManualClippingWorkspace(QStackedWidget):
+    tasks_idle = Signal()
+    export_requested = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
         self.state = SelectionState()
+        self.probe_task = MediaTask(self)
+        self.probe_task.idle.connect(self.tasks_idle)
         self._loading = False
+        self.project_path = None
+        self._saved_record = None
+        self._pending_project = None
         self._replacement_error = ""
         self._source_position = 0
         self.selection = QWidget()
@@ -33,7 +45,11 @@ class ManualClippingWorkspace(QStackedWidget):
         root.setSpacing(SPACING["sm"])
 
         self.preview = ManualPreview()
+        self.preview.frame_task.idle.connect(self.tasks_idle)
         self.timeline = ManualTimeline(self.state)
+        self.timeline_media = TimelineMedia(self.timeline, self)
+        self.timeline_media.thumbs.idle.connect(self.tasks_idle)
+        self.timeline_media.wave.idle.connect(self.tasks_idle)
         self.clips = SelectedClips()
         self.scroll = QScrollArea()
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -61,19 +77,18 @@ class ManualClippingWorkspace(QStackedWidget):
         root.addWidget(self.scroll, 1)
         root.addWidget(self._actions())
         self.addWidget(self.selection)
-        self.editing = EditingSetup(self.state.project)
-        self.addWidget(self.editing)
-        self.editing.back_requested.connect(lambda: self.setCurrentWidget(self.selection))
+        self._create_editing_setup()
 
         self.preview.browse_requested.connect(self._browse)
         self.preview.file_dropped.connect(self.open_video)
         self.preview.source_ready.connect(self._loaded)
         self.preview.source_failed.connect(self._failed)
-        self.preview.position_changed.connect(self.timeline.set_position)
+        self.preview.position_changed.connect(self._playhead_changed)
         self.preview.availability_changed.connect(self.refresh)
         self.timeline.canvas.seek_requested.connect(self.preview.seek)
         self.timeline.canvas.marks_changed.connect(self._draw_marks)
         self.timeline.canvas.clip_activated.connect(self._activate_clip)
+        self.timeline.canvas.edit_requested.connect(self._edit_handle)
         self.clips.activated.connect(self._activate_clip)
         self.clips.edit_requested.connect(self._edit_clip)
         self.clips.preview_requested.connect(self._preview_clip)
@@ -85,6 +100,105 @@ class ManualClippingWorkspace(QStackedWidget):
         theme_manager().theme_changed.connect(self._theme)
         self.refresh()
 
+    def _create_editing_setup(self) -> None:
+        if hasattr(self, "editing"):
+            self.removeWidget(self.editing)
+            self.editing.deleteLater()
+        self.editing = EditingSetup(self.state.project)
+        self.addWidget(self.editing)
+        self.editing.back_requested.connect(lambda: self.setCurrentWidget(self.selection))
+        self.editing.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
+
+    def confirm_discard(self) -> bool:
+        project = self.state.project
+        if project.source is None or project_record(project) == self._saved_record:
+            return True
+        if self._saved_record is None and not project.clips:
+            return True
+        answer = QMessageBox.question(
+            self, "Save Manual Clipping changes?", "Save this project before replacing or closing it?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self._save()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def _save(self, *, save_as: bool = False) -> bool:
+        project = self.state.project
+        if project.source is None or self._loading:
+            return False
+        path = self.project_path
+        if path is None or save_as:
+            suggestion = path or project.source.path.with_suffix(".autoclip.json")
+            filename, _ = QFileDialog.getSaveFileName(self, "Save Manual Clipping project", str(suggestion),
+                                                      "Manual Clipping project (*.autoclip.json)")
+            if not filename:
+                return False
+            path = Path(filename)
+        try:
+            save_project(path, project)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Cannot save project", str(error))
+            return False
+        self.project_path = path
+        self._saved_record = project_record(project)
+        self.source_info.setToolTip(f"Project saved to {path}")
+        return True
+
+    def _new_project(self) -> None:
+        if self._loading or not self.confirm_discard():
+            return
+        self.release_media()
+        self.project_path = self._saved_record = self._pending_project = None
+        self.state.project = ManualProject()
+        self._create_editing_setup()
+        self._set_source(None)
+        self.source_info.setText("No source video")
+
+    def _open_project(self) -> None:
+        if self._loading or self.probe_task.busy:
+            return
+        filename, _ = QFileDialog.getOpenFileName(self, "Open Manual Clipping project", "",
+                                                  "Manual Clipping project (*.autoclip.json *.json)")
+        if not filename or not self.confirm_discard():
+            return
+        path = Path(filename)
+        try:
+            loaded = load_project(path)
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "Cannot open project", str(error))
+            return
+        source = loaded.source.path
+        if not source.is_absolute():
+            source = path.parent / source
+        if not source.is_file():
+            source_name, _ = QFileDialog.getOpenFileName(
+                self, f"Locate {source.name}", str(path.parent), "Local video (*)")
+            if not source_name:
+                return
+            source = Path(source_name)
+        self._pending_project = (path, loaded)
+        self._begin_import(source)
+
+    def _inspect_loaded_project(self, source: MediaSource) -> None:
+        if self._pending_project:
+            _, project = self._pending_project
+            if any(clip.end_ms > source.duration_ms for clip in project.clips):
+                self._probe_failed("The replacement video is too short for the saved selections.")
+                return
+            if source_signature(project.source) != source_signature(source):
+                accepted = QMessageBox.question(
+                    self, "Confirm source relink",
+                    "The source metadata changed. Keep the saved selections on this video?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                if accepted != QMessageBox.StandardButton.Yes:
+                    self._probe_failed("Source relink was cancelled.")
+                    return
+        self.preview.load(source)
+
     def _source_toolbar(self) -> QWidget:
         toolbar = SectionCard(vector_text=True)
         self.source_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
@@ -95,9 +209,11 @@ class ManualClippingWorkspace(QStackedWidget):
         actions = QWidget()
         row = self._flow(actions, on_card=True)
         self.source_button = self._button(row, "Open Video", self._browse, icon_name="folder-open")
-        for label in ("Open Project", "Save Project"):
-            self._button(row, label, None, tooltip="Manual project files are planned for a later phase.")
-        self.source_layout.addWidget(actions, 1)
+        self.new_button = self._button(row, "New Project", self._new_project)
+        self.open_button = self._button(row, "Open Project", self._open_project)
+        self.save_button = self._button(row, "Save Project", self._save)
+        self.save_as_button = self._button(row, "Save As", lambda: self._save(save_as=True))
+        self.source_layout.addWidget(actions, 2)
         toolbar.body_layout().addLayout(self.source_layout)
         return toolbar
 
@@ -151,50 +267,68 @@ class ManualClippingWorkspace(QStackedWidget):
         self.preview.deactivate()
         super().hideEvent(event)
 
+    @property
+    def busy(self) -> bool:
+        return self.probe_task.busy or self.preview.frame_task.busy or self.timeline_media.busy
+
     def release_media(self) -> None:
+        self.probe_task.cancel()
+        self.timeline_media.set_source(None)
         self._loading = False
         self._replacement_error = ""
         self.preview.release()
 
     def _browse(self) -> None:
         source = self.state.project.source
+        formats = " ".join(f"*{extension}" for extension in sorted(VIDEO_EXTENSIONS))
         path, _ = QFileDialog.getOpenFileName(self, "Open local video", str(source.path.parent) if source else "",
-                                               "Video files (*.mp4 *.mkv *.mov *.webm *.avi *.m4v);;All files (*)")
+                                               f"Video files ({formats});;All files (*)")
         if path:
             self.open_video(path)
 
     def open_video(self, filename: str) -> None:
-        if self._loading:
+        if self._loading or self.probe_task.busy:
             return
         path = Path(filename)
         source = self.state.project.source
         if source and source.path == path:
             return
-        if self.state.project.clips or self.state.start_ms is not None or self.state.end_ms is not None:
-            answer = QMessageBox.question(self, "Replace source video?",
-                                          "Replacing the source clears its selections and selection history.",
-                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                          QMessageBox.StandardButton.Cancel)
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        if not self.confirm_discard():
+            return
+        self._begin_import(path)
+
+    def _begin_import(self, path: Path) -> None:
         self._loading = True
         self._source_position = self.preview.position
         self.source_info.setText(f"Opening {path.name}…")
         self.refresh()
-        self.preview.load(path)
+        self.probe_task.start("Manual source inspection", lambda manager: inspect_source(path, manager),
+                              self._inspect_loaded_project, self._probe_failed)
+
+    def _probe_failed(self, message: str) -> None:
+        self._pending_project = None
+        self._loading = False
+        self.source_info.setText(f"Could not open video. {message}")
+        self.refresh()
 
     def _set_source(self, source: MediaSource | None) -> None:
         self.state.reset_source(source)
         self.timeline.set_duration(source.duration_ms if source else 0)
+        self.timeline_media.set_source(source)
         self.refresh()
 
     def _loaded(self, source: MediaSource) -> None:
         self._loading = False
-        resolution = f"{source.width} × {source.height}" if source.width and source.height else "Unknown resolution"
+        width, height = (source.height, source.width) if source.rotation % 180 else (source.width, source.height)
+        resolution = f"{width} × {source.height}" if source.width and source.height else "Unknown resolution"
         fps = f"{source.nominal_fps:.3g} fps" if source.nominal_fps else "Unknown FPS"
         size = f"{source.size_bytes / 1024 ** 2:,.1f}\u00a0MB" if source.size_bytes else "Unknown file size"
         details = f"{source.path.name}  ·  {timestamp(source.duration_ms)}  ·  {resolution}  ·  {fps}  ·  {size}"
-        self.source_info.setToolTip(str(source.path))
+        self.source_info.setToolTip(
+            f"{source.path}\n{source.container} · {source.codec} · SAR {source.sample_aspect or 'unknown'}"
+            f" · {len(source.audio)} audio track(s)\n"
+            f"Frame rates {source.nominal_rate or '?'} nominal / {source.average_rate or '?'} average"
+        )
         if self._replacement_error:
             message, self._replacement_error = self._replacement_error, ""
             self.source_info.setText(f"Could not replace video. {message}\n{details}")
@@ -202,9 +336,26 @@ class ManualClippingWorkspace(QStackedWidget):
             self.refresh()
         else:
             self.source_info.setText(details)
-            self._set_source(source)
+            pending, self._pending_project = self._pending_project, None
+            if pending:
+                self.project_path, project = pending
+                self._saved_record = project_record(project)
+                clips = project.clips
+                self.state.project = project
+                self._create_editing_setup()
+                self._set_source(source)
+                project.clips = clips
+                self.refresh()
+            else:
+                self.project_path = self._saved_record = None
+                if self.state.project.source is not None:
+                    old_editing = self.state.project.editing
+                    self.state.project = ManualProject(editing=old_editing)
+                    self._create_editing_setup()
+                self._set_source(source)
 
     def _failed(self, message: str) -> None:
+        self._pending_project = None
         previous = self.state.project.source
         if self._loading and previous and not self._replacement_error:
             self._replacement_error = message
@@ -215,13 +366,17 @@ class ManualClippingWorkspace(QStackedWidget):
         self._loading = False
         self.source_info.setToolTip("")
         self.source_info.setText(f"Could not open video. {message}")
-        self._set_source(None)
+        self.refresh()
         self.setCurrentWidget(self.selection)
 
     def _restore_source(self) -> None:
         source = self.state.project.source
         if self._loading and self._replacement_error and source:
-            self.preview.load(source.path)
+            self.preview.load(source)
+
+    def _playhead_changed(self, position_ms: int) -> None:
+        self.timeline.canvas.inspected_frame_ms = position_ms if self.preview.frame else None
+        self.timeline.set_position(position_ms)
 
     def _activate_clip(self, clip_id: str) -> None:
         self.state.active_id = clip_id or None
@@ -232,13 +387,34 @@ class ManualClippingWorkspace(QStackedWidget):
         if clip:
             self.preview.preview_range(clip.start_ms, clip.end_ms)
 
-    def _edit_clip(self) -> None:
-        clip = self.state.clip(self.state.active_id)
+    def _edit_handle(self, clip_id: str) -> None:
+        clip = self.state.clip(clip_id)
         if clip:
             self.state.edit_range(clip)
-            self.preview.pause()
-            self.preview.seek(clip.start_ms)
             self.refresh()
+
+    def _edit_clip(self) -> None:
+        clip = self.state.clip(self.state.active_id)
+        if not clip:
+            return
+        self.preview.pause()
+        values = []
+        for label, current in (("Start", clip.start_ms), ("End (exclusive)", clip.end_ms)):
+            value, accepted = QInputDialog.getText(self, "Edit clip range", label, text=timestamp(current))
+            if not accepted:
+                return
+            try:
+                values.append(parse_timestamp(value))
+            except ValueError as error:
+                QMessageBox.warning(self, "Invalid time", str(error))
+                return
+        start, end = values
+        if not 0 <= start < end <= self.state.project.source.duration_ms:
+            QMessageBox.warning(self, "Invalid range", "Set Start before End and keep both within the source duration.")
+            return
+        self.state.edit_range(clip)
+        self.state.start_ms, self.state.end_ms = start, end
+        self._commit()
 
     def _remove_clip(self) -> None:
         if self.state.active_id:
@@ -247,6 +423,10 @@ class ManualClippingWorkspace(QStackedWidget):
             self.refresh()
 
     def _clear_clips(self) -> None:
+        if (self.state.project.clips
+                and QMessageBox.question(self, "Clear selections?", "Remove all committed clips?")
+                != QMessageBox.StandardButton.Yes):
+            return
         self.state.clear_clips()
         self.preview.pause()
         self.refresh()
@@ -299,8 +479,13 @@ class ManualClippingWorkspace(QStackedWidget):
         self.source_button.setText("Replace Video" if state.project.source else "Open Video")
         for button in (self.source_button, self.preview.empty.browse_btn):
             button.setEnabled(not self._loading)
+        self.new_button.setEnabled(not self._loading)
+        self.open_button.setEnabled(not self._loading)
+        self.save_button.setEnabled(state.project.source is not None and not self._loading)
+        self.save_as_button.setEnabled(self.save_button.isEnabled())
         self.timeline.canvas.seekable = seekable
         self.timeline.canvas.update()
+        self.clips.setEnabled(not self._loading)
         self.clips.refresh(clips, state.active_id, state.project.total_ms, seekable)
         self.mark_in.setEnabled(seekable)
         self.mark_out.setEnabled(seekable)
@@ -325,23 +510,37 @@ class ManualClippingWorkspace(QStackedWidget):
             range_status = "This source does not support seeking"
         else:
             range_status = "Open a video to start selecting"
+        ordered = sorted(clips, key=lambda clip: clip.start_ms)
+        latest_end = 0
+        for clip in ordered:
+            if clip.start_ms < latest_end:
+                range_status += " · Overlapping ranges will repeat footage"
+                break
+            latest_end = max(latest_end, clip.end_ms)
         self.selection_summary.setText(f"{range_status}  ·  {len(clips)} committed  ·  {timestamp(state.project.total_ms)} selected")
 
     def eventFilter(self, watched, event) -> bool:
-        if event.type() != QEvent.Type.KeyPress or not self.isVisible() or self.currentWidget() is not self.selection:
+        if event.type() != QEvent.Type.KeyPress or not self.isVisible():
             return False
+        page = self.currentWidget()
         focus = QApplication.focusWidget()
-        if focus is None or not self.selection.isAncestorOf(focus) or QApplication.activeModalWidget():
+        if focus is None or not page.isAncestorOf(focus) or QApplication.activeModalWidget():
             return False
         editor = focus
-        while editor is not self.selection:
+        while editor is not page:
             if isinstance(editor, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox)):
                 return False
             editor = editor.parentWidget()
         if (isinstance(focus, QAbstractButton)
                 and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             return False
-        if event.matches(QKeySequence.StandardKey.Undo):
+        if event.matches(QKeySequence.StandardKey.Save):
+            action = self.save_button
+        elif page is not self.selection:
+            return False
+        elif event.key() == Qt.Key.Key_E and event.modifiers() == Qt.KeyboardModifier.ControlModifier:
+            action = self.proceed
+        elif event.matches(QKeySequence.StandardKey.Undo):
             action = self.undo
         elif event.matches(QKeySequence.StandardKey.Redo):
             action = self.redo
@@ -353,6 +552,8 @@ class ManualClippingWorkspace(QStackedWidget):
                 Qt.Key.Key_Return: self.add_clip,
                 Qt.Key.Key_Enter: self.add_clip,
                 Qt.Key.Key_Delete: self.clips.remove,
+                Qt.Key.Key_Left: self.preview.frame_back,
+                Qt.Key.Key_Right: self.preview.frame_next,
             }.get(event.key())
             if self.preview.source:
                 if event.key() == Qt.Key.Key_K:

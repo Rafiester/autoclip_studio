@@ -1,17 +1,16 @@
 ﻿# Handover
 
-Read STATUS.md and this directory, inspect Git status and the implementation, and resume from the verified checkpoint. Do not restart completed Phase 0 work. Phase 1 requires separate authorization.
+Read STATUS.md and this directory, inspect Git state and actual source, and continue from the verified checkpoint. Preserve Phase 0 and Phase 1 behavior. Phase 2 requires separate authorization.
 
-## Source map
+## Implementation map
 
-- autoclip_studio/gui.py mounts MainWindow.project_tabs, project_workflows and ManualClippingWorkspace. It releases the Manual source on shutdown.
-- autoclip_studio/manual_project.py defines ManualProject, MediaSource, ClipRange, EditingSettings and SelectionState.
-- autoclip_studio/ui/manual_clipping/ contains the workspace, Qt playback adapter, timeline, selected clips and Editing Setup. Manual state lives in the workspace.
-- tests/test_manual_clipping.py covers range and settings contracts and Project integration. tests/manual_clipping_native_smoke.py uses the source entry point with isolated settings, SQLite and synthetic videos. Run it with the project Python on a desktop session.
-- This directory includes the architecture, contracts, recorded decisions, test matrix, test results, phase report and app captures.
+- autoclip_studio/gui.py keeps both Project tabs and submits a serialized ManualProject snapshot into the existing Queue.
+- autoclip_studio/manual_project.py owns the millisecond selection and composition contract. manual_files.py provides version 1 project JSON and source signature checks.
+- autoclip_studio/manual_media.py handles metadata, PTS-driven frame inspection and managed FFmpeg waveform processing. Stable Qt playback and source controls live in ui/manual_clipping. tasks.py and timeline_media.py own cancellable single-flight work and the thumbnail cache.
+- autoclip_studio/manual_export.py implements precise and keyframe-limited stream-copy extraction. Verified part videos can be assembled in selection order without repeated encoding in Both mode.
+- worker.py and database.py execute and persist Manual jobs in the existing lifecycle. ui/queue_workspace.py and ui/clips_workspace.py expose manual stages, media metadata and unscored outputs.
+- tests/test_manual_media_export.py and tests/manual_clipping_native_smoke.py exercise local synthetic media and the real source application. Use the existing project Python and media tools. No new runtime dependencies.
 
-## Verification and continuation
+TEST_RESULTS.md records commands, completed checks, baseline problems and open platform checks. PERFORMANCE.md records measured workloads. MEDIA_PIPELINE.md and CONTRACTS.md are the implementation reference for exact timing and file behavior.
 
-Commands and outcomes are in TEST_RESULTS.md. Keep the seven pre-existing untracked roadmap documents out of implementation commits. Existing Windows typography is owner-approved and the global rendering configuration is outside this feature.
-
-For separately authorized Phase 1, start with a presentation-timestamp and seek interface using the existing process discovery and playback patterns. Add constant- and variable-frame-rate fixture checks before wiring exact frame steps or snapping. Preserve millisecond range boundaries as the editable project clock and keep frame IDs and later export offsets explicit. Read CONTRACTS.md for output order, transition overlap and subtitle offset conventions.
+For Phase 2, build cue mapping with half-open source ranges, stable UUIDs and composed offsets before connecting subtitle generation. Keep transitions and contextual effects as future transforms with explicit timing behavior. This host has Windows evidence only. Verify the Apple Silicon bundle and hardware path before claiming cross-platform acceptance.

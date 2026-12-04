@@ -256,7 +256,7 @@ class ClipLibraryCard(QFrame):
 
             badges = QHBoxLayout()
             badges.setSpacing(6)
-            score_lbl = QLabel(f"★ {score}", objectName="scorePill")
+            score_lbl = QLabel("Manual" if score < 0 else f"★ {score}", objectName="scorePill")
             status_lbl = QLabel(status_text, objectName="statusChip")
             status_lbl.setProperty("tone", status_tone)
             badges.addWidget(score_lbl)
@@ -297,7 +297,7 @@ class ClipLibraryCard(QFrame):
             top_pills.setContentsMargins(0, 0, 0, 0)
             top_pills.setSpacing(4)
             top_pills.addStretch()
-            score_lbl = QLabel(f"★ {score}", objectName="scorePill")
+            score_lbl = QLabel("Manual" if score < 0 else f"★ {score}", objectName="scorePill")
             dur_lbl = QLabel(_format_duration(duration), objectName="statusChip")
             for pill in (score_lbl, dur_lbl):
                 pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -736,10 +736,11 @@ class ClipLibraryPanel(QWidget):
         ]
         total = len(source)
         total_dur = sum(float(c.get("duration") or 0.0) for c in source)
-        avg_score = round(sum(int(c.get("score") or 0) for c in source) / total) if total else 0
+        scores = [int(c.get("score") or 0) for c in source if int(c.get("score") or 0) >= 0]
+        avg_score = round(sum(scores) / len(scores)) if scores else 0
         self.summary_count.findChild(QLabel, "summaryValue").setText(str(total))
         self.summary_duration.findChild(QLabel, "summaryValue").setText(_format_duration(total_dur))
-        self.summary_score.findChild(QLabel, "summaryValue").setText(f"{avg_score}/100" if total else "—")
+        self.summary_score.findChild(QLabel, "summaryValue").setText(f"{avg_score}/100" if scores else "—")
         has_any = len(self._all_clips) > 0
         self.export_all_btn.setEnabled(has_any)
         self.select_clips_btn.setEnabled(has_any)
@@ -1672,12 +1673,13 @@ class ClipDetailPlayerPanel(QFrame):
         ai_score = self._current_clip.get("ai_score")
         replay_score = self._current_clip.get("replay_score")
         mode_raw = str(self._current_clip.get("detection_mode") or "ai")
-        mode_names = {"hybrid": "Hybrid", "most_replayed": "Most Replayed", "ai": "AI Analysis", "smart": "Smart Detection"}
+        mode_names = {"hybrid": "Hybrid", "most_replayed": "Most Replayed", "ai": "AI Analysis", "smart": "Smart Detection", "manual": "Manual Clipping"}
         score_label = "Highlight Score" if mode_raw == "smart" else ("Combined" if replay_score is not None else "Score")
-        self.score_badge.setText(f"{score_label} {score}/100")
+        self.score_badge.setText("Not scored" if mode_raw == "manual" else f"{score_label} {score}/100")
+        self.score_bar.setVisible(mode_raw != "manual")
         self.score_bar.setValue(max(0, min(100, score)))
         self.ai_score_chip.setText(f"AI: {int(ai_score)}/100" if ai_score is not None else f"AI: {score}/100")
-        self.ai_score_chip.setVisible(mode_raw != "smart")
+        self.ai_score_chip.setVisible(mode_raw not in {"smart", "manual"})
         if replay_score is not None:
             self.replay_score_chip.setText(f"Replay: {int(replay_score)}/100")
             self.replay_score_chip.show()

@@ -11,3 +11,14 @@
 | Regression | Queue, Clips, Settings, provider configuration, dependency manager, settings persistence, existing player, typography and startup | Existing pytest suite and native smoke |
 | Cross-platform | Native Apple Silicon playback, fullscreen and UI comparison | Run on an Apple Silicon host |
 | Deferred | Real cutting, file persistence, rendered effects, subtitles, AI directing and export | Disabled actions or labeled configuration |
+
+## Phase 1 additions
+
+| Coverage | Fixture or check |
+| --- | --- |
+| Source clock | Fractional MOV frame rates, VFR portrait with a nonzero Matroska start, TS input preroll, MP4/M4V/WebM, corrupt file, audio and no-audio |
+| Timeline | Native playback, frame inspection, optional amplitude envelope, thumbnails, dark and light layouts and zoom/scroll regression |
+| Persistence | Atomic round trip, UUID and output order, malformed range rejection, source-overwrite protection, native relink after rename |
+| Export | All modes with color-coded order, 240 decoded frames for 10 s at 24 fps, multi-audio map, offset audio, keyframe-limited copy and unsupported mode rejection |
+| Job lifecycle | Persisted snapshot, actual unwritable target, successful retry, cancelled FFmpeg processing, cleanup, database and native Queue/Clips |
+| Hardware | Native NVIDIA run, compatibility-oriented CPU encode, and real FFmpeg error followed by software fallback |

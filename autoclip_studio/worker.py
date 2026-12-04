@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from .diagnostics import log_error, redact
 from .media import DownloadError
 from .models import ProjectOptions
+from .manual_export import export_manual
+from .manual_files import project_from_record
 from .pipeline import Pipeline
 from .process import CancelledError, PausedError
 from .providers import ProviderError
@@ -71,6 +74,9 @@ class PipelineWorker(QObject):
     @Slot()
     def run(self) -> None:
         try:
+            if self.options.manual_export is not None:
+                self._manual_export()
+                return
             clips = self.pipeline.run(self.project_id, self.options, self.progress.emit,
                                       resume_analysis=self.resume_analysis, explicit_retry=self.explicit_retry,
                                       warning=self.warning.emit,
@@ -80,11 +86,36 @@ class PipelineWorker(QObject):
         except PausedError:
             self.paused.emit(self.project_id, "Download paused (partial files preserved)")
         except CancelledError:
+            if self.options.manual_export is not None:
+                self.pipeline.database.update_project(self.project_id, status="cancelled", stage="Cancelled",
+                                                      error="Processing cancelled")
             self.failed.emit(self.project_id, "Processing cancelled")
         except Exception as error:
-            self.failed.emit(self.project_id, _format_exception_message(error))
+            message = _format_exception_message(error)
+            if self.options.manual_export is not None:
+                self.pipeline.database.update_project(self.project_id, status="failed", stage="Export failed",
+                                                      error=message)
+            self.failed.emit(self.project_id, message)
         finally:
             self.finished.emit()
+
+    def _manual_export(self) -> None:
+        database = self.pipeline.database
+        database.update_project(self.project_id, status="processing", progress=0, error="", stage="Preparing export")
+        project = project_from_record(self.options.manual_export)
+        last_stage = None
+
+        def progress(percent: int, stage: str) -> None:
+            nonlocal last_stage
+            database.update_project(self.project_id, progress=percent, stage=stage)
+            self.progress.emit(percent, stage)
+            if stage != last_stage and "CPU encoding" in stage:
+                self.warning.emit(stage)
+            last_stage = stage
+
+        outputs = export_manual(project, Path(self.options.output_dir), self.pipeline.manager, progress)
+        database.complete_manual_export(self.project_id, outputs)
+        self.completed.emit(self.project_id, len(outputs))
 
     @Slot()
     def pause(self) -> None:

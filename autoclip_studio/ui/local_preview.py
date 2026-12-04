@@ -100,8 +100,9 @@ class LocalVideoDropZone(QFrame):
     file_dropped = Signal(str)
     browse_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, extensions: set[str] | None = None) -> None:
         super().__init__(parent)
+        self.extensions = LOCAL_VIDEO_EXTENSIONS if extensions is None else extensions
         self.setAcceptDrops(True)
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(0, 0, 0, 0)
@@ -113,7 +114,7 @@ class LocalVideoDropZone(QFrame):
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
-                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in LOCAL_VIDEO_EXTENSIONS:
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in self.extensions:
                     event.acceptProposedAction()
                     return
         event.ignore()
@@ -122,7 +123,7 @@ class LocalVideoDropZone(QFrame):
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 path = Path(url.toLocalFile())
-                if path.is_file() and path.suffix.lower() in LOCAL_VIDEO_EXTENSIONS:
+                if path.is_file() and path.suffix.lower() in self.extensions:
                     self.file_dropped.emit(str(path))
                     event.acceptProposedAction()
                     return

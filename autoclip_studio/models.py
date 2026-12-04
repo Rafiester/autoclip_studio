@@ -119,6 +119,7 @@ class ProjectOptions:
     use_youtube_subtitles: bool = False
     youtube_subtitle_language: str = ""
     youtube_preview_failed: bool = False
+    manual_export: dict[str, Any] | None = None
 
     @property
     def output_size(self) -> tuple[int, int]:

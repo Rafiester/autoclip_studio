@@ -1,12 +1,13 @@
-﻿"""Editing Setup stores options locally and summarizes the planned output."""
+"""Editing Setup stores options locally and summarizes the planned output."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from ...manual_project import EDITING_PRESETS, ManualProject, timestamp
+from ...manual_export import LOSSLESS, validate_export
+from ...manual_project import EditingSettings, ManualProject, timestamp
 from ..components import make_button
 from ..dropdown import configure_rich_combo
 from ..style import configure_form_layout, configure_input
@@ -16,6 +17,7 @@ from ..vector_text import VectorItemDelegate, VectorLabel
 
 class EditingSetup(QWidget):
     back_requested = Signal()
+    export_requested = Signal()
 
     def __init__(self, project: ManualProject) -> None:
         super().__init__()
@@ -57,80 +59,34 @@ class EditingSetup(QWidget):
         self.cards.addWidget(summary)
 
         output = self._form("Output mode")
-        self._choice(output, "Output", settings.export, "mode", {
+        self.output_mode = self._choice(output, "Output", settings.export, "mode", {
             "Combine all selected clips": "combined",
             "Export clips individually": "individual",
             "Export both versions": "both",
-        }).currentIndexChanged.connect(self._transition_changed)
-
-        presets = self._form("Editing preset")
-        preset = self._choice(presets, "Preset", settings, "preset", EDITING_PRESETS.keys(),
-                              changed=self._select_preset)
-
-        subtitles = self._form("Subtitles")
-        self.subtitle_enabled = self._check(subtitles, "Enable automatic subtitles", settings.subtitles, "enabled")
-        self._choice(subtitles, "Language", settings.subtitles, "language", {
-            "Auto detect": "auto", "Indonesian": "id", "English": "en",
         })
-        self._check(subtitles, "Speaker-colored subtitles", settings.subtitles, "speaker_colors")
-        self._check(subtitles, "Dynamic positioning", settings.subtitles, "dynamic_position")
-        self._choice(subtitles, "Animation", settings.subtitles, "animation", ("None", "Scale emphasis"))
-        self.subtitle_style = self._choice(subtitles, "Style preset", settings.subtitles, "style",
-                                           ("Clean", "Gaming Comedy"))
-        self._check(subtitles, "Review subtitles before rendering", settings.subtitles, "review")
-        subtitles.addRow(VectorLabel("Subtitle preview and review will be available in Phase 2.",
-                                     objectName="muted", wordWrap=True))
-
-        transitions = self._form("Transitions")
-        self.transition_kind = self._choice(transitions, "Between clips", settings.transitions, "kind",
-                                            ("Hard Cut", "Crossfade", "Fade Through Black"))
-        self.transition_kind.currentIndexChanged.connect(self._transition_changed)
-        self.transition_duration = QDoubleSpinBox()
-        self.transition_duration.setRange(0.05, 5)
-        self.transition_duration.setDecimals(2)
-        self.transition_duration.setSingleStep(0.05)
-        self.transition_duration.setSuffix(" s")
-        self.transition_duration.setValue(settings.transitions.duration_ms / 1000)
-        self.transition_duration.valueChanged.connect(self._set_transition_duration)
-        transitions.addRow("Duration", configure_input(self.transition_duration))
-        self.apply_all = self._check(transitions, "Apply to all clip boundaries", settings.transitions, "apply_to_all")
-        self.apply_all.toggled.connect(self.refresh_summary)
-        transitions.addRow(VectorLabel("Transitions apply to combined output. Per-boundary settings are planned.",
-                                       objectName="muted", wordWrap=True))
-
-        effects = self._form("Effects")
-        for name in ("Punch-in Zoom", "Screen Shake", "Grayscale", "Sepia", "Red Rage", "Flash",
-                     "Anime Speed Lines", "Spotlight Zoom", "Meme Overlay", "Freeze Frame"):
-            box = QCheckBox(name)
-            box.toggled.connect(lambda enabled, effect=name: self._set_effect(effect, enabled))
-            effects.addRow(box)
 
         audio = self._form("Audio")
-        self._check(audio, "Preserve original audio", settings.audio, "preserve_original")
-        self._check(audio, "Audio enhancement", settings.audio, "enhance")
-        self._check(audio, "Contextual sound effects", settings.audio, "contextual_sounds")
-        self._choice(audio, "Sound effect intensity", settings.audio, "sound_intensity", ("Low", "Medium", "High"))
-        audio.addRow(VectorLabel("Microphone and voice chat tracks and background music are planned.",
+        preserve = QCheckBox("Preserve all source audio tracks")
+        preserve.setChecked(settings.audio.preserve_original)
+        preserve.toggled.connect(self._preserve_audio)
+        audio.addRow(preserve)
+        audio.addRow(VectorLabel("The preview track picker changes playback only.", objectName="muted", wordWrap=True))
+
+        export = self._form("Clean Cut export")
+        export.addRow(VectorLabel("Hard cuts · Original aspect ratio, source resolution and frame timing",
                                  objectName="muted", wordWrap=True))
-
-        director = self._form("AI Comedy Director")
-        self._check(director, "Enable AI contextual editing", settings.director, "enabled")
-        self._choice(director, "Editing intensity", settings.director, "intensity", ("Low", "Medium", "High"))
-        self._choice(director, "Effect frequency", settings.director, "effect_frequency", ("Low", "Medium", "High"))
-        self._choice(director, "Humor style", settings.director, "humor_style", ("Contextual", "Deadpan", "High energy"))
-        self._check(director, "Review editing plan before rendering", settings.director, "review")
-        director.addRow(VectorLabel("The director will use the AI provider configured in Settings.",
-                                    objectName="muted", wordWrap=True))
-
-        export = self._form("Export")
-        self._choice(export, "Aspect ratio", settings.export, "aspect_ratio", ("Original", "16:9", "9:16", "1:1"))
-        self._choice(export, "Resolution", settings.export, "resolution", ("Source", "720p", "1080p", "2160p"))
-        self._choice(export, "Frame rate", settings.export, "fps", ("Source", "30", "60"))
-        self._choice(export, "Codec", settings.export, "codec", ("H.264",))
-        self._choice(export, "Hardware acceleration", settings.export, "acceleration", ("Auto", "CPU"))
-        self._choice(export, "Export method", settings.export, "precision", ("Precise", "Lossless when compatible"))
+        self.encoding = self._choice(export, "Hardware acceleration", settings.export, "acceleration", ("Auto", "CPU"))
+        method = self._choice(export, "Export method", settings.export, "precision", {
+            "Precise · H.264": "Precise",
+            "Fast / Lossless · Keyframe-dependent": LOSSLESS,
+        })
+        method.setToolTip("Lossless keeps the encoded streams and requires a compatible source and start keyframe.")
+        name = QLineEdit(settings.export.name)
+        name.setPlaceholderText("Source name")
+        name.textChanged.connect(lambda value: setattr(settings.export, "name", value))
+        export.addRow("Output name", name)
         self.folder = QLineEdit(settings.export.folder)
-        self.folder.textChanged.connect(lambda path: setattr(settings.export, "folder", path))
+        self.folder.textChanged.connect(self._folder_changed)
         folder_picker = make_button("Browse")
         folder_picker.clicked.connect(self._browse_folder)
         folder_field = QHBoxLayout()
@@ -145,15 +101,18 @@ class EditingSetup(QWidget):
         footer_layout.setContentsMargins(0, 0, 0, 0)
         footer_layout.setSpacing(SPACING["xs"])
         footer_layout.addWidget(VectorLabel(
-            "These settings are kept in this session. Editing and export will be enabled in later phases.",
+            "Subtitles, transitions, effects and the AI Director become available in later phases.",
             objectName="muted", wordWrap=True))
-        generate = make_button("Generate Edited Video", variant="primary",
-                               tooltip="The Manual Clipping processing engine is planned for later phases.")
-        generate.setEnabled(False)
-        footer_layout.addWidget(generate, alignment=Qt.AlignmentFlag.AlignRight)
+        self.export_message = VectorLabel(objectName="muted", wordWrap=True)
+        footer_layout.addWidget(self.export_message)
+        self.reset = make_button("Use Clean Cut")
+        self.reset.clicked.connect(self._reset_clean_cut)
+        footer_layout.addWidget(self.reset)
+        self.generate = make_button("Generate Edited Video", variant="primary")
+        self.generate.clicked.connect(self.export_requested)
+        footer_layout.addWidget(self.generate, alignment=Qt.AlignmentFlag.AlignRight)
         root.addWidget(footer)
-        preset.setAccessibleName("Editing preset")
-        self._transition_changed()
+        self.refresh_summary()
 
     def _form(self, title: str) -> QFormLayout:
         card = SectionCard(title, vector_text=True)
@@ -162,47 +121,36 @@ class EditingSetup(QWidget):
         self.cards.addWidget(card)
         return form
 
-    @staticmethod
-    def _choice(form, label, target, attr, choices, *, changed=None) -> QComboBox:
+    def _choice(self, form, label, target, attr, choices) -> QComboBox:
         combo = configure_rich_combo(QComboBox())
         entries = choices.items() if isinstance(choices, dict) else ((name, name) for name in choices)
         for name, value in entries:
             combo.addItem(name, value)
         combo.setCurrentIndex(combo.findData(getattr(target, attr)))
-        if changed is None:
-            changed = lambda value: setattr(target, attr, value)
-        combo.currentIndexChanged.connect(lambda: changed(combo.currentData()))
+        def update_choice() -> None:
+            setattr(target, attr, combo.currentData())
+            self.refresh_summary()
+
+        combo.currentIndexChanged.connect(update_choice)
         form.addRow(label, configure_input(combo))
         return combo
 
-    @staticmethod
-    def _check(form, label, target, attr) -> QCheckBox:
-        checkbox = QCheckBox(label)
-        checkbox.setChecked(getattr(target, attr))
-        checkbox.toggled.connect(lambda enabled: setattr(target, attr, enabled))
-        form.addRow(checkbox)
-        return checkbox
-
-    def _select_preset(self, name: str) -> None:
-        settings = self.project.editing
-        settings.select_preset(name)
-        self.subtitle_enabled.setChecked(settings.subtitles.enabled)
-        self.subtitle_style.setCurrentText(settings.subtitles.style)
-
-    def _set_effect(self, effect: str, enabled: bool) -> None:
-        settings = self.project.editing.effects
-        settings.enabled = (*settings.enabled, effect) if enabled else tuple(
-            name for name in settings.enabled if name != effect)
-
-    def _set_transition_duration(self, seconds: float) -> None:
-        self.project.editing.transitions.duration_ms = round(seconds * 1000)
+    def _preserve_audio(self, enabled: bool) -> None:
+        self.project.editing.audio.preserve_original = enabled
         self.refresh_summary()
 
-    def _transition_changed(self) -> None:
-        enabled = (self.project.editing.transitions.kind != "Hard Cut"
-                   and self.project.editing.export.mode != "individual")
-        self.transition_duration.setEnabled(enabled)
-        self.apply_all.setEnabled(enabled)
+    def _folder_changed(self, path: str) -> None:
+        self.project.editing.export.folder = path
+        self.refresh_summary()
+
+    def _reset_clean_cut(self) -> None:
+        settings = self.project.editing
+        defaults = EditingSettings()
+        for attr in ("preset", "subtitles", "effects", "director", "transitions"):
+            setattr(settings, attr, getattr(defaults, attr))
+        settings.audio.enhance = settings.audio.contextual_sounds = False
+        for attr in ("aspect_ratio", "resolution", "fps", "codec"):
+            setattr(settings.export, attr, getattr(defaults.export, attr))
         self.refresh_summary()
 
     def _browse_folder(self) -> None:
@@ -212,6 +160,17 @@ class EditingSetup(QWidget):
 
     def refresh_summary(self) -> None:
         project = self.project
+        validated = False
+        try:
+            validate_export(project)
+        except ValueError as error:
+            message = str(error)
+        else:
+            message = "Adds a local export to the Queue."
+            validated = True
+        self.export_message.setText(message)
+        self.generate.setEnabled(validated)
+        self.reset.setVisible(message.startswith(("Choose Original", "Choose a supported")))
         source = project.source.path.name if project.source else "No source"
         estimate = project.estimated_combined_ms()
         if project.editing.export.mode == "individual":
@@ -219,6 +178,7 @@ class EditingSetup(QWidget):
         else:
             duration = f"Estimated combined duration   {timestamp(estimate) if estimate is not None else 'Unavailable'}"
         self.summary.setText(f"{source}\n{len(project.clips)} clips   ·   {timestamp(project.total_ms)} selected\n{duration}")
+        self.order.setFixedHeight(max(30, min(88, len(project.clips) * 23 + 4)))
         self.order.clear()
         for index, clip in enumerate(project.clips, start=1):
             self.order.addItem(f"{index}. {clip.name}   ·   {timestamp(clip.duration_ms)}")
