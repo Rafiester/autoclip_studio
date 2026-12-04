@@ -1,0 +1,150 @@
+{
+  "prompt_version": "4.0.0",
+  "policy_version": "4.0.0",
+  "response_schema_version": 1,
+  "intensity_budgets": {
+    "subtle": {
+      "visual_fx_per_min": 4,
+      "overlays_per_min": 1,
+      "sfx_per_min": 3,
+      "max_concurrent_visual_fx": 1,
+      "max_concurrent_sfx": 1,
+      "min_same_effect_spacing_ms": 3000,
+      "max_consecutive_zooms": 1,
+      "max_continuous_shake_ms": 700,
+      "max_sfx_gain_db": -6.0,
+      "max_zoom_scale": 1.25
+    },
+    "balanced": {
+      "visual_fx_per_min": 10,
+      "overlays_per_min": 3,
+      "sfx_per_min": 8,
+      "max_concurrent_visual_fx": 2,
+      "max_concurrent_sfx": 2,
+      "min_same_effect_spacing_ms": 1800,
+      "max_consecutive_zooms": 2,
+      "max_continuous_shake_ms": 1200,
+      "max_sfx_gain_db": -2.0,
+      "max_zoom_scale": 1.5
+    },
+    "energetic": {
+      "visual_fx_per_min": 16,
+      "overlays_per_min": 6,
+      "sfx_per_min": 12,
+      "max_concurrent_visual_fx": 3,
+      "max_concurrent_sfx": 2,
+      "min_same_effect_spacing_ms": 1200,
+      "max_consecutive_zooms": 3,
+      "max_continuous_shake_ms": 1800,
+      "max_sfx_gain_db": 0.0,
+      "max_zoom_scale": 1.8
+    }
+  },
+  "example_valid_response": {
+    "schema_version": 1,
+    "composition_revision": 1,
+    "analysis_status": "complete",
+    "moments": [
+      {
+        "id": "moment_001",
+        "clip_id": "30000000000000000000000000000002",
+        "category": "unexpected_reaction",
+        "quality_label": "strong_match",
+        "uncertain": false,
+        "evidence_segment_ids": [
+          "seg_023"
+        ],
+        "reason": "Teammate reveals enemy right behind player after calm setup.",
+        "editing_decisions": [
+          {
+            "type": "visual_effect",
+            "effect_id": "punch_zoom",
+            "start_ms": 3000,
+            "duration_ms": 500,
+            "params": {
+              "scale": 1.25,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5
+            }
+          },
+          {
+            "type": "caption_override",
+            "caption_id": "seg_023",
+            "animation": "Pop-In",
+            "emphasis_words": [
+              "BELAKANG",
+              "ANJIR"
+            ],
+            "uppercase": true
+          },
+          {
+            "type": "audio_effect",
+            "asset_id": "sfx_comedy_impact",
+            "start_ms": 3000,
+            "gain_db": -6.0,
+            "ducking_enabled": false
+          },
+          {
+            "type": "overlay",
+            "asset_id": "gfx_exclamation",
+            "start_ms": 3000,
+            "duration_ms": 800,
+            "mode": "annotation",
+            "x_norm": 0.22,
+            "y_norm": 0.28,
+            "scale": 0.2
+          }
+        ]
+      }
+    ],
+    "transitions": [
+      {
+        "from_clip_id": "30000000000000000000000000000002",
+        "to_clip_id": "30000000000000000000000000000003",
+        "transition_type": "fade_black",
+        "duration_ms": 400,
+        "reason": "Dramatic dip into fail clip"
+      }
+    ],
+    "warnings": []
+  },
+  "example_no_edit_response": {
+    "schema_version": 1,
+    "composition_revision": 1,
+    "analysis_status": "no_edits",
+    "moments": [],
+    "transitions": [],
+    "warnings": []
+  },
+  "example_rejected_invalid_response": {
+    "schema_version": 1,
+    "analysis_status": "complete",
+    "unexpected_exec_field": "os.system('calc')",
+    "moments": [
+      {
+        "id": "bad_001",
+        "clip_id": "30000000000000000000000000000002",
+        "category": "punchline",
+        "evidence_segment_ids": [
+          "nonexistent_segment"
+        ],
+        "reason": "Rejected: fake evidence, unknown effect, external URL",
+        "editing_decisions": [
+          {
+            "type": "overlay",
+            "asset_id": "https://example.invalid/meme.png",
+            "start_ms": 1000,
+            "duration_ms": 500
+          },
+          {
+            "type": "visual_effect",
+            "effect_id": "custom_shader_hack",
+            "start_ms": 1000,
+            "duration_ms": 500
+          }
+        ]
+      }
+    ],
+    "transitions": []
+  }
+}

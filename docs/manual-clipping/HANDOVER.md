@@ -1,40 +1,44 @@
 # Handover
 
-Read `STATUS.md`, `PHASE_3.md`, `EFFECT_ENGINE.md`, `TRANSITION_ENGINE.md`, `EDITING_PLAN_SCHEMA.md`, `ASSET_LIBRARY.md`, `AUDIO_EFFECT_ENGINE.md`, `RENDER_PIPELINE.md`, `CAPABILITY_CATALOG.md`, `CONTRACTS.md`, `TEST_RESULTS.md`, and `PERFORMANCE.md`, inspect Git state and actual source, and continue from the verified Phase 3 checkpoint. Preserve Phase 0–3 behavior. Phase 4 (AI Comedy Director) requires separate authorization.
+All five planned phases (Phases 0–4) of AutoClip Studio's Manual Clipping and Automated Editing feature are complete and verified on Windows. Read `FINAL_ACCEPTANCE_REPORT.md`, `STATUS.md`, `PHASE_4.md`, `AI_DIRECTOR_ARCHITECTURE.md`, `AI_DIRECTOR_PRIVACY.md`, `TEST_RESULTS.md`, `PERFORMANCE.md`, and `KNOWN_LIMITATIONS.md` for full verification details.
 
-## Implementation map (Phase 0–3)
+## Implementation map (Phases 0–4)
 
-- `autoclip_studio/manual_project.py`: Millisecond selection, extended `AudioTrack` metadata, Phase 2 `SubtitleSettings`, Phase 3 `ManualEditingPlan` attachment, expanded `EDITING_PRESETS` (`Original / Clean Cut`, `Gaming Comedy`, `Gaming Minimal`, `Dramatic Montage`, `Custom`), and transition-aware `estimated_combined_ms()`.
-- `autoclip_studio/manual_editing_plan.py`: Authoritative Phase 3 structured editing plan (`ManualEditingPlan`, `TransitionEvent`, `VisualEffectEvent`, `OverlayEvent`, `AudioEffectEvent`), `TRANSITION_REGISTRY` (7 transitions), `EFFECT_REGISTRY` (11 effects), `EDITING_PRESET_CATALOG` (5 presets), `INTENSITY_PRESETS`, `EFFECT_BUDGET`, `EditingPlanHistory` (100-step undo/redo), `build_composition_timeline()` (with Phase 2 subtitle overlap remapping), central `validate_editing_plan()`, `prune_stale_plan_events()`, serialization (`plan_to_dict` / `plan_from_dict`), and single-source-of-truth `export_capability_catalog()`.
-- `autoclip_studio/manual_assets.py` & `autoclip_studio/assets/manual_library/`: `AssetLibrary` managing 13 bundled original CC0-1.0 assets (7 transparent RGBA PNG graphics + 6 stereo 48 kHz WAV SFX, `manifest.json`) and safe reference-based user local imports (`DATA_ROOT/manual_assets/user_manifest.json`), OpenCV/FFprobe media verification, script/archive/traversal rejection, relinking, non-destructive removal, and bounded thumbnail cache (`CACHE_DIR/manual-asset-thumbs`).
-- `autoclip_studio/manual_ffmpeg_compiler.py`: `discover_ffmpeg_capabilities()` (cached per binary), deterministic 6-layer `compile_clip_filter_graph()` (with `include_video=False` for audio-only lossless video copy and final `setsar=1` for mixed-effect stream-copy concat), `compile_combined_transitions()` (`xfade` + `acrossfade` + post-transition remapped subtitles + composition overlays/SFX), and bounded short preview engine (`render_clip_event_preview`, `render_transition_preview`, `CACHE_DIR/manual-effect-previews`).
-- `autoclip_studio/manual_files.py`: `SCHEMA_VERSION = 3` (`SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)`), seamless Phase 1 v1 and Phase 2 v2 loading with empty default `ManualEditingPlan`.
-- `autoclip_studio/manual_export.py`, `storage.py`, `worker.py`, `gui.py`: Smart 4-case export preserving Phase 1 lossless stream copy and supporting audio-only SFX lossless video copy, post-transition remapped subtitles & sidecars, `manual-effect-previews` and `manual-asset-thumbs` cache registration in `StorageService`, and Queue/Generated Clips integration.
-- `autoclip_studio/ui/manual_clipping/editing.py`, `editing_review.py`, `subtitle_review.py`, `workspace.py`: Connected Editing Setup transitions/effects card + internal 4th stacked `EditingReviewWorkspace` (`CompositionOverviewWidget`, short rendered FFmpeg preview player, per-boundary transition editor, filterable event table, schema-driven inspector, undo/redo, `AssetLibraryDialog`). Project strictly retains two tabs (`AI Auto Clipping`, `Manual Clipping`) and zero global typography mutation.
-- `autoclip_studio/manual_subtitles.py`, `manual_transcription.py`, `manual_speakers.py`, `manual_subtitle_renderer.py`: Phase 2 subtitle, selected-range Whisper, speaker, and expressive ASS rendering modules (reused directly without redesign).
-- `docs/manual-clipping/capability_catalog.json`: Machine-readable Phase 4 capability catalog generated directly from `export_capability_catalog()`.
+- **Phase 0–1 (Core Workspace, Timeline & Cutting):**
+  - `autoclip_studio/manual_project.py`, `manual_media.py`, `manual_files.py`, `manual_export.py`, `ui/manual_clipping/` (`workspace.py`, `timeline.py`, `preview.py`, `editing.py`, `tasks.py`, `persistence.py`).
+- **Phase 2 (Gaming Subtitles & Speakers):**
+  - `autoclip_studio/manual_subtitles.py`, `manual_transcription.py`, `manual_speakers.py`, `manual_subtitle_renderer.py`, `ui/manual_clipping/subtitle_review.py`.
+- **Phase 3 (Visual Effects, Transitions, SFX & Local Asset Engine):**
+  - `autoclip_studio/manual_editing_plan.py`, `manual_assets.py`, `manual_ffmpeg_compiler.py`, `autoclip_studio/assets/manual_library/` (13 CC0-1.0 original graphics & SFX), `ui/manual_clipping/editing_review.py`, `docs/manual-clipping/capability_catalog.json`.
+- **Phase 4 (AI Comedy Director & Final System Integration):**
+  - `autoclip_studio/providers.py`: Non-breaking `AIProvider.complete_with_meta()` with Gemini/OpenAI token usage metadata, bounded JPEG vision payloads, and HTTP 400 plain-text JSON fallback.
+  - `autoclip_studio/manual_ai_director/`:
+    - `policies.py`: `PROMPT_VERSION = "4.0.0"`, `POLICY_VERSION = "4.0.0"`, intensity budgets (`subtle`/`balanced`/`energetic`), `DirectorPermissions`, `DirectorAnalysisState`, `export_ai_response_schema()`.
+    - `prompts.py`: Versioned gaming comedy prompt with `<MEDIA_DATA>` prompt-injection isolation and repair prompts.
+    - `context_builder.py`: Selected-range-only context, FFmpeg 8 kHz mono PCM + NumPy audio features, deterministic ID/EN asset shortlisting, explicit-consent `<= 480p` PyAV frame sampling, token/cost estimation.
+    - `provider_adapter.py`: Conservative capability discovery, `LiveDirectorProvider` (reusing `SettingsStore` + `AIProvider`), and deterministic `MockDirectorProvider`.
+    - `parser_validator.py`: Safe JSON parser (`<= 256 KiB`, depth `<= 12`) and Stage A semantic/security validator.
+    - `compiler.py`: Deterministic Phase 3 `ManualEditingPlan` compiler with intensity budgets, flash safety, locked/manual protection, deduplication, partial regeneration, Stage B `validate_editing_plan()`, and non-destructive Phase 2 subtitle overrides.
+    - `cache.py`: Bounded LRU cache (`CACHE_DIR/manual-director`, 100 files / 20 MiB, registered with `StorageService` under `"analysis"`).
+    - `service.py`: Clip-boundary chunking, bounded repair, stale-snapshot detection, candidate Approve/Reject lifecycle.
+  - `autoclip_studio/manual_files.py`: Schema v4 (`SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)`) with offline reopening and zero credentials/frames stored.
+  - `autoclip_studio/worker.py`, `manual_export.py`, `storage.py`, `ui/manual_clipping/editing.py`, `editing_review.py`, `workspace.py`: Review-First & Automatic Generate workflows, Queue/Export integration, and full cancellation hygiene.
+  - `docs/manual-clipping/ai_director_response_schema.json` & `ai_director_examples.json`: Machine-readable response contract and validated examples.
 
 ## Verification commands
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v tests/test_manual_editing_plan.py
-.\.venv\Scripts\python.exe -m pytest -v -s tests/test_manual_effects_real_media.py
-.\.venv\Scripts\python.exe -m tests.manual_clipping_phase3_ui_smoke
-.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_subtitles.py tests/test_manual_clipping.py tests/test_manual_media_export.py tests/test_storage.py tests/test_dependencies.py tests/test_captions.py
+.\.venv\Scripts\python.exe -m compileall -q main.py autoclip_studio tests/test_manual_ai_director.py tests/test_manual_ai_director_real_media.py tests/manual_clipping_phase4_ui_smoke.py
+.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_ai_director.py tests/test_manual_editing_plan.py tests/test_manual_subtitles.py tests/test_manual_clipping.py tests/test_manual_media_export.py tests/test_storage.py tests/test_dependencies.py tests/test_provider_reliability.py tests/test_captions.py tests/test_caption_positioning.py tests/test_caption_sync.py
+.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_effects_real_media.py tests/test_manual_ai_director_real_media.py
+.\.venv\Scripts\python.exe -m tests.manual_clipping_phase4_ui_smoke
+.\.venv\Scripts\python.exe -m pytest -q tests/test_project_workspace.py tests/test_queue_workspace.py tests/test_generated_clips_bulk.py
 .\.venv\Scripts\python.exe -m tests.manual_clipping_native_smoke
 .\.venv\Scripts\python.exe -m tests.integration_smoke
 ```
 
-## Known limitations & platform gaps
+## Remaining Optional / Cross-Platform Checks
 
-- **Cross-platform gap**: Verified on Windows only (Python 3.12.16, PySide6 6.8.3, FFmpeg 9.1, RTX 3050 6GB NVENC + CPU). Apple Silicon VideoToolbox, AVFoundation playback, MLX Whisper, and macOS UI layout require verification on macOS hardware.
-- **Large physical file benchmark**: A 1.8 GB / 18-minute 1080p60 physical gameplay file was unavailable in the repository; Phase 3 renders only selected clip ranges and bounded `<= 8 s` previews.
-- **Optional Phase 2 diarization**: No ONNX speaker-embedding model is pre-installed on this Windows host; manual and multi-track speaker identification remain fully verified.
-
-## Instructions for next model (Phase 4 — AI Comedy Director)
-
-Do not redesign Phase 0–3 engines or replace the structured `ManualEditingPlan` schema. Start Phase 4 (when separately authorized) by reading `CAPABILITY_CATALOG.md`, `EDITING_PLAN_SCHEMA.md`, and `capability_catalog.json`:
-1. Consume Phase 2 transcripts/words/speakers/intensity and Phase 3's `export_capability_catalog()` dynamically.
-2. Emit structured `TransitionEvent`, `VisualEffectEvent`, `OverlayEvent`, and `AudioEffectEvent` entries tagged `origin="ai"`, `locked=False`, linking relevant captions via `subtitle_event_id`.
-3. Never overwrite or delete user-locked (`locked=True`) events, and validate every AI plan through `validate_editing_plan()` before previewing or exporting.
-4. Keep `editing.director.enabled` gated behind explicit user opt-in and preserve Clean Cut / manual-only workflows.
+- **Apple Silicon macOS**: Run the verification commands above on macOS to verify AVFoundation playback, VideoToolbox export, MLX Whisper, macOS Keychain AI provider resolution, and macOS Light/Dark UI layout.
+- **User-authorized live AI provider test**: Run Editing Setup → Generate AI Editing Plan against a configured Gemini / OpenAI / local compatible endpoint on real gaming footage to evaluate live semantic quality and latency.
+- **Standalone packaging**: Run `packaging/build.py --standalone` (Windows) and `packaging/build_macos.py` (macOS) before cutting a release.

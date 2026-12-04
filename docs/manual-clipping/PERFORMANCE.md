@@ -47,3 +47,19 @@ Method: Windows source runtime, Python 3.12.16, PySide6 6.8.3, PyAV 15.1.0, bund
 | Config E — Multi-transition + Overlay + SFX (`crossfade` 500 ms + `slide_left` 300 ms + reaction PNG + SFX, Combined) | **1.948 s** | `xfade` + `acrossfade` + overlay + SFX mixing. |
 | Cache bounds | **60 files / 120 MiB** (`manual-effect-previews`), **200 files** (`manual-asset-thumbs`) | Registered under `StorageService` `"temporary"` category. |
 | 18-minute / 1.8 GB 1080p60 physical gameplay file | **UNMEASURED** | Not present in repository; Phase 3 only processes selected clip ranges and short preview windows (`<= 8 s`). |
+
+
+## Phase 4 performance (measured on Windows, FFmpeg 9.1, CPU libx264, MockDirectorProvider)
+
+Method: Windows source runtime, Python 3.12.16, PySide6 6.8.3, PyAV 15.1.0, NumPy, bundled FFmpeg 9.1. Synthetic 3-clip 960×540 @ 24 fps H.264/AAC gaming comedy fixture (Clip A 5 s + Clip B 5 s loud punchline + Clip C 5 s quiet fail = 15 s selected from 18 s source), measured in `tests/test_manual_ai_director_real_media.py` using `MockDirectorProvider` (excludes external network/LLM latency).
+
+| Workload / Stage | Measured wall time | Notes |
+| --- | --- | --- |
+| Selected-range context build + FFmpeg/NumPy audio features (`build_director_context`) | **81.9 ms** | Streams 8 kHz mono PCM from selected ranges only (never decodes full video); computes RMS/peak/pause/speech-rate summaries. |
+| Director cold orchestration + two-stage validation + compilation (`MockDirectorProvider`) | **5.70 ms** | Includes prompt build, safe JSON parse, Stage A validation, budget enforcement, Stage B `validate_editing_plan`, and disk cache write (`manual-director`). |
+| Director warm cache hit (`DirectorAnalysisCache`) | **9.55 ms** | Zero provider calls on identical input snapshot; includes disk JSON read + re-compilation/validation. |
+| Visual Context mode bounded frame sampling + orchestration (`<= 480p` PyAV JPEG) | **0.191 s** | Extracts bounded candidate frames strictly from selected ranges on approved consent; never persists frames. |
+| End-to-end AI Text-Analysis Automatic Generate + `PipelineWorker` Both export (3 clips + combined 14.583 s w/ zoom, overlay, grayscale, `fade_black`, SFX, gaming subtitles) | **1.361 s** | Reuses Phase 3 deterministic FFmpeg compiler + SQLite Generated Clips publication (4 MP4 outputs). |
+| AI `no_edits` plan + `LOSSLESS` stream-copy export | **0.630 s** | Preserves Phase 1 `"Stream copy"` fast path with zero re-encoding. |
+| Cache bounds (`manual-director`) | **100 files / 20 MiB** LRU | Registered with `StorageService` under `"analysis"` category; stores zero credentials or raw frames. |
+| Live external LLM latency & 1.8 GB physical gameplay file | **UNMEASURED** | Live paid API calls not run without user authorization; no physical 1.8 GB file in repository. |

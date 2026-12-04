@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import random
@@ -83,12 +84,55 @@ class AIProvider:
     _preferred_model: str | None = field(default=None, init=False, repr=False)
 
     def complete(self, system: str, prompt: str) -> str:
+        text, _meta = self.complete_with_meta(system, prompt)
+        return text
+
+    def complete_with_meta(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        images: tuple[tuple[str, bytes], ...] = (),
+        max_output_tokens: int | None = None,
+        cancel_event: Event | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Execute a structured text (or explicitly approved multimodal image) request returning `(text, meta)`."""
         if not self.api_key:
             raise ProviderError("No API key is configured for the selected provider.", category="credentials")
         self._validate_url()
+        meta: dict[str, Any] = {
+            "provider": self.kind,
+            "model": self.model,
+            "prompt_tokens": None,
+            "output_tokens": None,
+            "total_tokens": None,
+            "structured_json": True,
+            "images_sent": len(images),
+        }
         if self.kind == "gemini":
-            return self._with_models(lambda model: self._gemini_parts([{"text": prompt}], system, model))
-        return self._with_models(lambda model: self._openai(system, prompt, model))
+            parts: list[dict[str, Any]] = []
+            for mime, raw_bytes in images:
+                parts.append({
+                    "inlineData": {
+                        "mimeType": mime or "image/jpeg",
+                        "data": base64.b64encode(raw_bytes).decode("ascii"),
+                    }
+                })
+            parts.append({"text": prompt})
+            text = self._with_models(
+                lambda model: self._gemini_parts(
+                    parts, system, model, cancel_event=cancel_event,
+                    max_output_tokens=max_output_tokens, meta_out=meta,
+                )
+            )
+            return text, meta
+        text = self._with_models(
+            lambda model: self._openai(
+                system, prompt, model, images=images, cancel_event=cancel_event,
+                max_output_tokens=max_output_tokens, meta_out=meta,
+            )
+        )
+        return text, meta
 
     def _with_models(self, send: Callable[[str], str]) -> str:
         models = [self.model]
@@ -257,34 +301,66 @@ class AIProvider:
         return sorted(str(item["id"]) for item in self._json_object(response).get("data", []))
 
     def _gemini_parts(self, parts: list[dict[str, Any]], system: str, model: str, *,
-                      cancel_event: Event | None = None, secrets: tuple[str, ...] = ()) -> str:
+                      cancel_event: Event | None = None, secrets: tuple[str, ...] = (),
+                      max_output_tokens: int | None = None,
+                      meta_out: dict[str, Any] | None = None) -> str:
         url = f"{self.base_url.rstrip('/')}/models/{model.removeprefix('models/')}:generateContent"
+        gen_cfg: dict[str, Any] = {"responseMimeType": "application/json", "temperature": 0.25}
+        if max_output_tokens is not None and max_output_tokens > 0:
+            gen_cfg["maxOutputTokens"] = int(max_output_tokens)
         payload = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.25},
+            "generationConfig": gen_cfg,
         }
         response = self._request(lambda: requests.post(
             url, params={"key": self.api_key}, json=payload, timeout=self.timeout,
         ), model=model, cancel_event=cancel_event, secrets=secrets)
+        body = self._json_object(response)
+        if meta_out is not None:
+            meta_out["model"] = model
+            usage = body.get("usageMetadata")
+            if isinstance(usage, dict):
+                meta_out["prompt_tokens"] = usage.get("promptTokenCount")
+                meta_out["output_tokens"] = usage.get("candidatesTokenCount")
+                meta_out["total_tokens"] = usage.get("totalTokenCount")
         try:
-            result = self._json_object(response)["candidates"][0]["content"]["parts"][0]["text"]
+            result = body["candidates"][0]["content"]["parts"][0]["text"]
             if isinstance(result, str):
                 return result
         except (KeyError, IndexError, TypeError):
             pass
         raise ProviderError("Gemini returned an unexpected response.")
 
-    def _openai(self, system: str, prompt: str, model: str) -> str:
-        payload = {
+    def _openai(self, system: str, prompt: str, model: str, *,
+                images: tuple[tuple[str, bytes], ...] = (),
+                cancel_event: Event | None = None,
+                max_output_tokens: int | None = None,
+                meta_out: dict[str, Any] | None = None) -> str:
+        if images:
+            user_content: Any = [{"type": "text", "text": prompt}]
+            for mime, raw_bytes in images:
+                b64 = base64.b64encode(raw_bytes).decode("ascii")
+                user_content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime or 'image/jpeg'};base64,{b64}", "detail": "low"},
+                })
+        else:
+            user_content = prompt
+        payload: dict[str, Any] = {
             "model": model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
             "temperature": 0.25,
             "response_format": {"type": "json_object"},
         }
+        if max_output_tokens is not None and max_output_tokens > 0:
+            payload["max_tokens"] = int(max_output_tokens)
+
         def adapt(response: requests.Response) -> bool:
             if "response_format" in payload and response.status_code == 400 and "response_format" in response.text:
                 payload.pop("response_format")
+                if meta_out is not None:
+                    meta_out["structured_json"] = False
                 return True
             return False
 
@@ -292,9 +368,17 @@ class AIProvider:
             f"{self.base_url.rstrip('/')}/chat/completions", json=payload,
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
             timeout=self.timeout,
-        ), model=model, adapt=adapt)
+        ), model=model, cancel_event=cancel_event, adapt=adapt)
+        body = self._json_object(response)
+        if meta_out is not None:
+            meta_out["model"] = str(body.get("model") or model)
+            usage = body.get("usage")
+            if isinstance(usage, dict):
+                meta_out["prompt_tokens"] = usage.get("prompt_tokens")
+                meta_out["output_tokens"] = usage.get("completion_tokens")
+                meta_out["total_tokens"] = usage.get("total_tokens")
         try:
-            result = self._json_object(response)["choices"][0]["message"]["content"]
+            result = body["choices"][0]["message"]["content"]
             if isinstance(result, str):
                 return result
         except (KeyError, IndexError, TypeError):

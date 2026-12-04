@@ -8,6 +8,7 @@ import tempfile
 from typing import TypeVar
 from uuid import UUID
 
+from .manual_ai_director.policies import director_state_from_dict, director_state_to_dict
 from .manual_editing_plan import plan_from_dict, plan_to_dict
 from .manual_project import (
     AudioSettings, AudioTrack, ClipRange, DirectorSettings, EditingSettings, EffectSettings,
@@ -19,8 +20,8 @@ from .manual_subtitles import (
 )
 
 T = TypeVar("T")
-SCHEMA_VERSION = 3
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
+SCHEMA_VERSION = 4
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
 
 
 def _record(cls: type[T], value: object) -> T:
@@ -234,6 +235,7 @@ def project_record(project: ManualProject) -> dict:
     data["time_unit"] = "ms"
     data["source"]["path"] = str(project.source.path)
     data["editing_plan"] = plan_to_dict(project.editing_plan)
+    data["director_state"] = director_state_to_dict(project.director_state)
     return data
 
 
@@ -279,9 +281,10 @@ def project_from_record(data: object) -> ManualProject:
             clips.append(ClipRange(clip_id, clip.name, clip.start_ms, clip.end_ms))
         subtitles = _subtitles_state_from_dict(data.get("subtitles"))
         editing_plan = plan_from_dict(data.get("editing_plan"))
+        director_state = director_state_from_dict(data.get("director_state"))
         project = ManualProject(
             source, tuple(clips), editing, _identifier(data.get("id")),
-            subtitles=subtitles, editing_plan=editing_plan,
+            subtitles=subtitles, editing_plan=editing_plan, director_state=director_state,
         )
         if isinstance(data.get("created_utc"), str):
             project.created_utc = data["created_utc"]

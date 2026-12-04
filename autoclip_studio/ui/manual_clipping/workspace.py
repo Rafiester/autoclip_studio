@@ -112,7 +112,7 @@ class ManualClippingWorkspace(QStackedWidget):
             self.removeWidget(self.subtitle_review)
             self.subtitle_review.deleteLater()
         if hasattr(self, "editing_review"):
-            self.editing_review.cancel_preview()
+            self.editing_review.cancel_all()
             self.removeWidget(self.editing_review)
             self.editing_review.deleteLater()
         default_model = "large-v2"
@@ -121,12 +121,15 @@ class ManualClippingWorkspace(QStackedWidget):
                 default_model = str(self._settings_provider().data.get("whisper_model") or "large-v2")
             except Exception:
                 default_model = "large-v2"
-        self.editing = EditingSetup(self.state.project, default_whisper_model=default_model)
+        self.editing = EditingSetup(
+            self.state.project, default_whisper_model=default_model, settings_provider=self._settings_provider,
+        )
         self.addWidget(self.editing)
         self.editing.back_requested.connect(lambda: self.setCurrentWidget(self.selection))
         self.editing.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
         self.editing.subtitle_review_requested.connect(self._open_subtitle_review)
         self.editing.editing_review_requested.connect(self._open_editing_review)
+        self.editing.director_run_requested.connect(lambda: self._open_editing_review(auto_run_director=True))
         self.editing.preview_audio_track_requested.connect(self._preview_audio_track)
 
         self.subtitle_review = SubtitleReviewWorkspace(self.state.project, settings_provider=self._settings_provider)
@@ -136,19 +139,23 @@ class ManualClippingWorkspace(QStackedWidget):
         self.subtitle_review.play_source_range_requested.connect(self._play_review_context)
         self.addWidget(self.subtitle_review)
 
-        self.editing_review = EditingReviewWorkspace(self.state.project)
+        self.editing_review = EditingReviewWorkspace(
+            self.state.project, settings_provider=self._settings_provider,
+        )
         self.editing_review.tasks_idle.connect(self.tasks_idle)
         self.editing_review.back_requested.connect(self._back_from_editing_review)
         self.editing_review.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
         self.addWidget(self.editing_review)
 
-    def _open_editing_review(self) -> None:
+    def _open_editing_review(self, auto_run_director: bool = False) -> None:
         self.preview.deactivate()
         self.editing_review.refresh()
         self.setCurrentWidget(self.editing_review)
+        if auto_run_director:
+            self.editing_review.start_ai_director()
 
     def _back_from_editing_review(self) -> None:
-        self.editing_review.cancel_preview()
+        self.editing_review.cancel_all()
         self.editing.refresh_summary()
         self.setCurrentWidget(self.editing)
 
@@ -353,7 +360,7 @@ class ManualClippingWorkspace(QStackedWidget):
         if hasattr(self, "subtitle_review"):
             self.subtitle_review.cancel_all()
         if hasattr(self, "editing_review"):
-            self.editing_review.cancel_preview()
+            self.editing_review.cancel_all()
         self._loading = False
         self._replacement_error = ""
         self.preview.release()
@@ -423,12 +430,14 @@ class ManualClippingWorkspace(QStackedWidget):
                 clips = project.clips
                 subtitles = project.subtitles
                 editing_plan = project.editing_plan
+                director_state = project.director_state
                 self.state.project = project
                 self._create_editing_setup()
                 self._set_source(source)
                 project.clips = clips
                 project.subtitles = subtitles
                 project.editing_plan = editing_plan
+                project.director_state = director_state
                 self.refresh()
             else:
                 self.project_path = self._saved_record = None

@@ -33,6 +33,7 @@ _PATTERNS = {
     "manual-transcripts": ("transcripts", r"[a-f0-9]{32}\.json"),
     "youtube-subtitles": ("transcripts", r"[\w-]{11}_[\w-]+_(?:manual|auto)\.json"),
     "highlights": ("analysis", r"(?:[a-f0-9]{32}|smart-[a-f0-9]{64})\.json"),
+    "manual-director": ("analysis", r"[a-f0-9]{32}\.json"),
     "tracking": ("analysis", r"[a-f0-9]{32}\.json"),
     "youtube-metadata": ("analysis", r"[\w-]{11}\.(?:json|thumb)"),
     "caption-previews": ("temporary", r"[a-z0-9-]+-[a-f0-9]{16}\.mp4"),

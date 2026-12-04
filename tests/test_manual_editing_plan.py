@@ -400,7 +400,7 @@ def test_asset_library_bundled_security_relink_and_remove(tmp_path: Path) -> Non
 # ---------------------------------------------------------------------------
 
 def test_project_persistence_v1_v2_migration_and_v3_roundtrip(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION >= 3
     proj = _make_three_clip_project(tmp_path)
     lib = _isolated_library(tmp_path)
 
@@ -476,7 +476,10 @@ def test_export_validation_lossless_rules_and_audio_only_sfx(tmp_path: Path) -> 
     proj.editing_plan.effects = (create_effect_event("grayscale", CLIP_A_ID, 500, duration_ms=600),)
     validate_export(proj, asset_library=lib)
 
-    # 6. Phase 4 AI Director still blocked in Phase 3
+    # 6. Phase 4 AI Director enabled with valid mode is allowed; invalid mode is rejected
     proj.editing.director.enabled = True
-    with pytest.raises(ValueError, match="Phase 4"):
+    proj.editing.director.mode = "text"
+    validate_export(proj, asset_library=lib)
+    proj.editing.director.mode = "invalid_mode"
+    with pytest.raises(ValueError, match="Unsupported AI Comedy Director mode"):
         validate_export(proj, asset_library=lib)
