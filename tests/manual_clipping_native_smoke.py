@@ -1,14 +1,12 @@
-"""Run a native source smoke with local media fixtures and app-only screenshots."""
+﻿"""Run a native source smoke with local media fixtures and app-only screenshots."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep
-import json
-
+from time import monotonic
 import psutil
 from PySide6.QtCore import QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtMultimedia import QMediaPlayer
 from autoclip_studio import gui
 from autoclip_studio.config import SettingsStore
@@ -17,17 +15,16 @@ from autoclip_studio.process import ProcessManager, find_media_tool
 import main
 
 def run_native_smoke() -> None:
-    artifacts = Path("docs/manual-clipping/screenshots/phase-1")
+    artifacts = Path("docs/manual-clipping/screenshots")
     artifacts.mkdir(exist_ok=True)
     finished = False
-    def wait(predicate, timeout=12):
+    def wait(predicate, timeout=6):
         end = monotonic() + timeout
         while not predicate() and monotonic() < end:
-            QApplication.processEvents()
-            sleep(0.015)
+            QTest.qWait(25)
         assert predicate()
 
-    with TemporaryDirectory(prefix="autoclip-phase1-") as tmp:
+    with TemporaryDirectory(prefix="autoclip-phase0-") as tmp:
         root = Path(tmp)
         settings = SettingsStore(root / "settings.json")
         settings.api_key = lambda *_: ""
@@ -80,7 +77,6 @@ def run_native_smoke() -> None:
                         assert window.project_tabs.currentIndex() == 0
                         window.project_tabs.setCurrentIndex(1)
                         ws = window.manual_clipping
-                        window._show_job_completed_popup = lambda *_args: None
                         assert ws.preview.player is None
                         window.set_appearance("dark")
                         capture("dark-empty")
@@ -101,33 +97,9 @@ def run_native_smoke() -> None:
                         QTest.keyClick(ws.preview.fullscreen_window, Qt.Key.Key_Escape)
                         wait(lambda: ws.preview.fullscreen_window is None)
                         ws.preview.pause()
-                        for rate in (0.25, 0.5, 1, 1.25, 1.5, 2):
-                            ws.preview.speed.setCurrentIndex(ws.preview.speed.findData(rate))
-                            assert abs(ws.preview.player.playbackRate() - rate) < 0.01
-                        ws.preview.speed.setCurrentIndex(ws.preview.speed.findData(1))
                         ws.open_video(str(sources[0]))
-                        wait(lambda: ws.preview.seekable and ws.state.project.source.path == sources[0])
+                        wait(lambda: ws.preview.seekable)
                         assert ws.state.project.source.width > ws.state.project.source.height
-                        ws.preview.seek(0)
-                        ws.preview.step(1)
-                        wait(lambda: ws.preview.frame is not None and not ws.preview.frame_task.busy)
-                        first_step = ws.preview.frame.pts_us
-                        assert first_step == 41_667
-                        ws.preview.step(-1)
-                        wait(lambda: ws.preview.frame is not None and ws.preview.frame.pts_us == 0)
-                        ws.preview.seek(0)
-                        waveform = next(w for w in ws.timeline.findChildren(QCheckBox) if w.text() == "Waveform")
-                        waveform.setChecked(True)
-                        try:
-                            wait(lambda: ws.timeline.canvas.peaks and ws.timeline.canvas.images, timeout=30)
-                        except AssertionError as error:
-                            media = ws.timeline_media
-                            raise AssertionError(
-                                f"Timeline media did not settle: waveform={len(media.canvas.peaks)}, "
-                                f"images={len(media.canvas.images)}, cached={len(media.cache)}, "
-                                f"positions={media.requested}, busy={media.busy}, status={media.canvas.wave_status}"
-                            ) from error
-                        assert 0.02 < max(ws.timeline.canvas.peaks) < 1
                         for start, end in ((3600, 6700), (500, 2600)):
                             ws._draw_marks(start, end)
                             assert ws.add_clip.isEnabled()
@@ -161,23 +133,7 @@ def run_native_smoke() -> None:
                         ws.proceed.click()
                         assert ws.currentWidget() is ws.editing
                         window.set_appearance("light")
-                        ws.editing.encoding.setCurrentIndex(ws.editing.encoding.findData("CPU"))
-                        ws.editing.folder.setText(str(root / "exports"))
-                        ws.editing.output_mode.setCurrentIndex(ws.editing.output_mode.findData("both"))
-                        ws.editing.refresh_summary()
                         capture("light-editing")
-                        ws.editing.generate.click()
-                        wait(lambda: window.database.clip_count() == 3 and not window.worker_thread)
-                        row, = window.database.projects()
-                        assert row["status"] == "completed" and row["progress"] == 100
-                        job_options = json.loads(row["options"])
-                        assert job_options["resolution"] == "640x360" and job_options["aspect_ratio"] == "16:9"
-                        assert all(c["score"] == -1 and Path(c["path"]).exists() for c in window.database.clips())
-                        assert window.stack.currentIndex() == window.PAGE_QUEUE
-                        capture("light-queue")
-                        window.show_page(window.PAGE_CLIPS)
-                        capture("light-generated")
-                        window.show_page(window.PAGE_PROJECT)
                         ws.editing.back_requested.emit()
                         capture("light-selection", include_video=True)
                         window.resize(780, 680)
@@ -187,9 +143,9 @@ def run_native_smoke() -> None:
                         clips = ws.state.project.clips
                         ask = QMessageBox.question
                         try:
-                            QMessageBox.question = lambda *args: QMessageBox.StandardButton.Discard
+                            QMessageBox.question = lambda *args: QMessageBox.StandardButton.Yes
                             ws.open_video(str(bad))
-                            wait(lambda: ws.preview.seekable and "Could not open video" in ws.source_info.text())
+                            wait(lambda: ws.preview.seekable and "Could not replace video" in ws.source_info.text())
                         finally:
                             QMessageBox.question = ask
                         assert ws.state.project.source == source and ws.state.project.clips == clips
@@ -200,27 +156,9 @@ def run_native_smoke() -> None:
                         wait(dialog.isVisible)
                         dialog.close()
                         window.show_page(window.PAGE_PROJECT)
-                        saved = root / "Smoke project.autoclip.json"
-                        ws.project_path = saved
-                        assert ws._save()
-                        ws._new_project()
-                        relocated = root / "Relocated source.mp4"
-                        sources[0].rename(relocated)
-                        open_dialog = QFileDialog.getOpenFileName
-                        choices = iter((saved, relocated))
-                        try:
-                            QFileDialog.getOpenFileName = lambda *_, **__: (str(next(choices)), "")
-                            ws._open_project()
-                            wait(lambda: ws.preview.seekable and ws.state.project.source.path == relocated)
-                            assert ws.state.project.clips == clips
-                        finally:
-                            QFileDialog.getOpenFileName = open_dialog
-                        ws.confirm_discard = lambda: True
-                        start = monotonic()
+                        ws._clear_clips()
                         ws.open_video(str(long_source))
-                        wait(lambda: ws.preview.seekable and ws.state.project.source.path == long_source)
-                        print(f"Long source (1:00:10, {long_source.stat().st_size:,} bytes) "
-                              f"playback ready in {monotonic() - start:.3f}s", flush=True)
+                        wait(lambda: ws.preview.seekable)
                         assert ws.state.project.source.duration_ms > 3_600_000
                         ws.preview.seek(3_599_000)
                         wait(lambda: ws.preview.position >= 3_598_000)
@@ -230,8 +168,6 @@ def run_native_smoke() -> None:
                         import traceback
                         traceback.print_exc()
                     finally:
-                        if window.manual_clipping is not None:
-                            window.manual_clipping.confirm_discard = lambda: True
                         window.close()
                 QTimer.singleShot(700, check)
             kwargs["on_window_ready"] = ready

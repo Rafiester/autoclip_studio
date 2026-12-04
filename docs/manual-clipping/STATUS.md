@@ -1,12 +1,14 @@
 ﻿# Status
 
-- **Current phase** Phase 1, Manual Timeline, Media Playback and Clipping Engine.
-- **Current milestone** 1.10 stabilization.
-- **Phase status** Implementation verified on Windows. Full cross-platform acceptance remains open.
-- **Completed** FFprobe source metadata, actual decoded frame navigation, selection editing and zoom, thumbnails, optional waveform, project save/open and source relink, three output modes, precise and compatible stream copy, and existing Queue and Clips integration.
-- **Last verified checkpoint** Native Windows source smoke at 125% scaling, real end-to-end Both export, renamed-source round trip, 18 real-media tests, focused Project and regression groups, and existing media render smoke.
-- **Outstanding** Native Apple Silicon playback and VideoToolbox, the representative 1.8 GB gameplay workload, and the full repository suite. Phase 0 baseline-only typography failures remain recorded.
+- **Current phase** Phase 0, Manual Clipping and Editing Setup UI foundation
+- **Current milestone** 0.7 stabilization
+- **Phase status** Implementation is complete and the Windows native checkpoints pass. Full acceptance remains incomplete pending macOS native verification. Existing regression issues and unrun checks are recorded separately.
+- **Completed** Source and UI modules, state and workflow integration, dark and light screenshots, architecture, contracts, and regression evidence.
+- **Last verified checkpoint** Nine focused Project tests, native Windows workspace and playback smoke at 125% scaling, targeted regression groups, and NVENC and CPU media smoke.
+- **Active blocker** This host cannot run the Apple Silicon bundle or its AVFoundation preview.
+
+Manual project persistence, exact frame operations, thumbnail and waveform generation, and processing or export are deferred as specified for Phase 0.
 
 ## Next action
 
-Run the native Manual Clipping smoke on the Apple Silicon source bundle with the existing project virtual environment and verify VideoToolbox and AVFoundation. After separate authorization for Phase 2, begin with source-timed subtitle cue mapping tests against ManualProject.composition() for reordered ranges and captions that cross range boundaries. Do not restart the Phase 1 workspace.
+Run the native Manual Clipping smoke on Apple Silicon with the existing project virtual environment and check startup from the app bundle, playback and both themes. Review the outstanding checks in TEST_RESULTS.md. Once Phase 1 is authorized, implement the source presentation-timestamp and accurate seek contract with CFR and VFR fixtures. Do not restart the completed Phase 0 implementation.

@@ -219,21 +219,6 @@ class Database:
                 (datetime.now(timezone.utc).isoformat(), json.dumps(options), project_id),
             ).rowcount == 1
 
-    def complete_manual_export(self, project_id: str, outputs) -> None:
-        """Publish the generated rows and completed job status in one transaction."""
-        now = datetime.now(timezone.utc).isoformat()
-        with self._lock, closing(self._connect()) as db, db:
-            for output in outputs:
-                db.execute(
-                    "INSERT INTO clips (id, project_id, path, title, hook, description, score, duration, "
-                    "created_at, reason, detection_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (uuid.uuid4().hex, project_id, str(output.path), output.title, "",
-                     f"{output.kind.capitalize()} export · {output.method} · {output.path.stat().st_size:,} bytes",
-                     -1, output.duration_ms / 1000, now, "", "manual"),
-                )
-            db.execute("UPDATE projects SET status='completed', progress=100, stage='Completed', "
-                       "error='', updated_at=? WHERE id=?", (now, project_id))
-
     def add_clip(self, project_id: str, path: str, title: str, hook: str,
                  description: str, score: int, duration: float, *,
                  thumbnail_path: str = "", thumbnail_raw_path: str = "",

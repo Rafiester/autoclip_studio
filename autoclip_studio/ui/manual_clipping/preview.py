@@ -1,12 +1,13 @@
-"""Qt Multimedia adapter and playback controls for a single local source."""
+﻿"""Qt Multimedia adapter and playback controls for a single local source."""
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QImage, QPixmap, QTransform
+from math import isfinite
+from pathlib import Path
+
+from PySide6.QtCore import QFileInfo, QSize, Qt, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
-from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QSlider, QStackedWidget, QVBoxLayout, QWidget
 
-from ...manual_media import VIDEO_EXTENSIONS, decode_frame
 from ...manual_project import MediaSource, timestamp
 from ..clips_workspace import _FullscreenPlayerWindow
 from ..components import CONTROL_HEIGHT, make_button, sync_button_icon
@@ -15,12 +16,11 @@ from ..local_preview import LocalVideoDropZone
 from ..style import FlowLayout, protect_from_wheel
 from ..theme import SPACING, theme_manager
 from ..vector_text import VectorLabel
-from .tasks import MediaTask
 
 
 class _VideoSurface(QVideoWidget):
     def sizeHint(self) -> QSize:
-        return QSize(384, 184)
+        return QSize(384, 216)
 
     def minimumSizeHint(self) -> QSize:
         return QSize(0, 0)
@@ -39,18 +39,14 @@ class ManualPreview(QWidget):
         self.player: QMediaPlayer | None = None
         self.source: MediaSource | None = None
         self._range_end: int | None = None
-        self._pending_source: MediaSource | None = None
-        self.frame_task = MediaTask(self)
-        self.frame_task.idle.connect(self._refresh_controls)
-        self.frame = None
-        self._frame_pixmap = None
+        self._pending_path: Path | None = None
         self.fullscreen_window: _FullscreenPlayerWindow | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACING["sm"])
         self.surface = QStackedWidget()
-        self.surface.setMinimumHeight(172)
-        self.empty = LocalVideoDropZone(extensions=VIDEO_EXTENSIONS)
+        self.surface.setMinimumHeight(184)
+        self.empty = LocalVideoDropZone()
         self.empty.setObjectName("manualImportSurface")
         self.empty.browse_btn.setText("Open Video")
         self.empty.row.removeWidget(self.empty.browse_btn)
@@ -72,9 +68,6 @@ class ManualPreview(QWidget):
         self.video = _VideoSurface()
         self.video.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
         self.surface.addWidget(self.video)
-        self.still = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        self.still.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.surface.addWidget(self.still)
         layout.addWidget(self.surface, 1)
 
         controls = QWidget()
@@ -89,7 +82,7 @@ class ManualPreview(QWidget):
         self.clock = VectorLabel("")
         self.clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.clock.setMinimumHeight(self.play.sizeHint().height())
-        self.clock.setToolTip("Playback time in hours, minutes, seconds and milliseconds.")
+        self.clock.setToolTip("Playback time in hours, minutes, seconds and milliseconds. Frame timecode is pending.")
         self.speed = configure_rich_combo(QComboBox())
         self.speed.setFixedWidth(108)
         self.speed.setAccessibleName("Playback speed")
@@ -111,13 +104,11 @@ class ManualPreview(QWidget):
         self.fullscreen.clicked.connect(self._enter_fullscreen)
         self.frame_back = self._icon_button("Previous frame", "skip-back")
         self.frame_next = self._icon_button("Next frame", "skip-forward")
-        self.frame_back.clicked.connect(lambda: self.step(-1))
-        self.frame_next.clicked.connect(lambda: self.step(1))
-        self.track = configure_rich_combo(QComboBox())
-        self.track.setAccessibleName("Preview audio track")
-        self.track.currentIndexChanged.connect(self._select_audio_track)
+        for button in (self.frame_back, self.frame_next):
+            button.setToolTip(f"{button.accessibleName()} will be available in Phase 1.")
+            button.setEnabled(False)
         for widget in (self.play, self.seek_back, self.seek_forward, self.frame_back, self.frame_next,
-                       self.clock, self.speed, self.track, self.volume, self.mute, self.fullscreen):
+                       self.clock, self.speed, self.volume, self.mute, self.fullscreen):
             row.addWidget(widget)
         layout.addWidget(controls)
         theme_manager().theme_changed.connect(self._theme)
@@ -138,7 +129,6 @@ class ManualPreview(QWidget):
         self.empty.setStyleSheet(f"QFrame#manualImportSurface {{ background: {t['bg_surface']};"
                                  f" border: 1px dashed {t['border_strong']}; border-radius: 8px; }}")
         self.video.setStyleSheet(f"background: {t['bg_player']};")
-        self.still.setStyleSheet(self.video.styleSheet())
         self._sync_play_button()
         self._set_mute(self.mute.isChecked())
         sync_button_icon(self.fullscreen, "maximize")
@@ -147,15 +137,13 @@ class ManualPreview(QWidget):
 
     @property
     def position(self) -> int:
-        if self.frame:
-            return self.frame.selection_ms
         return self.player.position() if self.player else 0
 
     @property
     def seekable(self) -> bool:
         return bool(self.source and self.player and self.player.isSeekable())
 
-    def load(self, source: MediaSource) -> None:
+    def load(self, path: Path) -> None:
         self.release()
         if self.player is None:
             self.player = QMediaPlayer(self)
@@ -167,35 +155,40 @@ class ManualPreview(QWidget):
             self.player.seekableChanged.connect(self._refresh_controls)
             self.player.playbackStateChanged.connect(self._sync_play_button)
             self.player.errorOccurred.connect(self._error)
-        self._pending_source = source
+        self._pending_path = path
         self._set_volume(self.volume.value())
         self._set_mute(self.mute.isChecked())
-        self.player.setSource(QUrl.fromLocalFile(str(source.path)))
+        self.player.setSource(QUrl.fromLocalFile(str(path)))
         self._set_speed()
 
     def _media_status(self, status: QMediaPlayer.MediaStatus) -> None:
-        if status == QMediaPlayer.MediaStatus.LoadedMedia and self._pending_source is not None:
+        if status == QMediaPlayer.MediaStatus.LoadedMedia and self._pending_path is not None:
+            path = self._pending_path
             if not self.player.hasVideo() or self.player.duration() <= 0:
                 self._fail("Choose a video with a readable video track and duration.")
                 return
-            self.source, self._pending_source = self._pending_source, None
-            with QSignalBlocker(self.track):
-                self.track.clear()
-                for index, metadata in enumerate(self.player.audioTracks()):
-                    title = metadata.stringValue(QMediaMetaData.Key.Title)
-                    self.track.addItem(title or f"Audio Track {index + 1}", index)
-                self.track.setCurrentIndex(self.player.activeAudioTrack())
+            self._pending_path = None
+            metadata = self.player.metaData()
+            key = QMediaMetaData.Key
+            resolution = metadata.value(key.Resolution)
+            rate = metadata.value(key.VideoFrameRate)
+            fps = float(rate) if isinstance(rate, (int, float)) else 0.0
+            self.source = MediaSource(path, self.player.duration(),
+                                      max(0, resolution.width()) if resolution else 0,
+                                      max(0, resolution.height()) if resolution else 0,
+                                      fps if isfinite(fps) and fps > 0 else 0.0,
+                                      max(0, QFileInfo(str(path)).size()))
             self.surface.setCurrentWidget(self.video)
             self._refresh_controls()
             self._position(self.position)
             self.source_ready.emit(self.source)
-        elif status == QMediaPlayer.MediaStatus.InvalidMedia and self._pending_source:
+        elif status == QMediaPlayer.MediaStatus.InvalidMedia and self._pending_path:
             self._fail(self.player.errorString() or "Qt Multimedia could not open this video.")
         elif status == QMediaPlayer.MediaStatus.EndOfMedia:
             self._range_end = None
 
     def _error(self, _error: QMediaPlayer.Error, message: str) -> None:
-        if self.source or self._pending_source:
+        if self.source or self._pending_path:
             self._fail(message or "Qt Multimedia could not open this video.")
 
     def _fail(self, message: str) -> None:
@@ -207,14 +200,7 @@ class ManualPreview(QWidget):
             widget.setEnabled(self.source is not None)
         for widget in (self.seek_back, self.seek_forward):
             widget.setEnabled(self.seekable)
-        self.track.setVisible(self.track.count() > 1)
-        for widget in (self.frame_back, self.frame_next):
-            widget.setEnabled(self.seekable and not self.frame_task.busy)
         self.availability_changed.emit()
-
-    def _select_audio_track(self, index: int) -> None:
-        if self.player and index >= 0:
-            self.player.setActiveAudioTrack(index)
 
     def _sync_play_button(self, *_args) -> None:
         playing = self.player and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
@@ -224,16 +210,8 @@ class ManualPreview(QWidget):
             self.fullscreen_window.sync_icons()
 
     def _set_speed(self) -> None:
-        requested = self.speed.currentData()
-        if self.player and requested is not None:
-            self.player.setPlaybackRate(requested)
-            applied = self.player.playbackRate()
-            if applied != requested:
-                self.speed.setToolTip(f"The playback backend applied {applied:g}? for this source.")
-                with QSignalBlocker(self.speed):
-                    self.speed.setCurrentIndex(self.speed.findData(applied))
-            else:
-                self.speed.setToolTip("")
+        if self.player:
+            self.player.setPlaybackRate(self.speed.currentData())
 
     def _set_volume(self, volume: int) -> None:
         if self.player:
@@ -252,13 +230,8 @@ class ManualPreview(QWidget):
             self.fullscreen_window.sync_icons()
 
     def _position(self, ms: int) -> None:
-        if self.frame:
-            ms = self.frame.selection_ms
         total = self.source.duration_ms if self.source else 0
-        elapsed = timestamp(ms)
-        if self.frame:
-            elapsed += f"{self.frame.pts_us % 1000:03d}"
-        self.clock.setText(f"{elapsed} / {timestamp(total)}")
+        self.clock.setText(f"{timestamp(ms)} / {timestamp(total)}")
         if self._range_end is not None and ms >= self._range_end:
             self.pause()
         if self.fullscreen_window:
@@ -268,7 +241,6 @@ class ManualPreview(QWidget):
     def _enter_fullscreen(self) -> None:
         if not self.source or not self.player or self.fullscreen_window:
             return
-        self._leave_still()
         window = _FullscreenPlayerWindow(self.player, self.audio, self.toggle, self.mute.toggle,
                                          self.volume.setValue, self.seek)
         self.fullscreen_window = window
@@ -287,7 +259,6 @@ class ManualPreview(QWidget):
             window.deleteLater()
 
     def seek(self, ms: int) -> None:
-        self._leave_still()
         self._range_end = None
         if self.seekable:
             self.player.setPosition(max(0, min(ms, self.source.duration_ms)))
@@ -309,74 +280,24 @@ class ManualPreview(QWidget):
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.pause()
         else:
-            self.play_forward()
+            self.player.play()
 
     def play_forward(self) -> None:
         if self.source:
-            self._leave_still()
             self._range_end = None
             self.player.play()
 
     def deactivate(self) -> None:
-        self.frame_task.cancel()
         self.pause()
         if self.fullscreen_window:
             self.fullscreen_window.close()
 
     def release(self) -> None:
-        self._leave_still()
-        self.track.clear()
         self.source = None
-        self._pending_source = None
+        self._pending_path = None
         self.deactivate()
         if self.player:
             self.player.setSource(QUrl())
         self.surface.setCurrentWidget(self.empty)
         self._refresh_controls()
         self._position(0)
-
-    def step(self, direction: int) -> None:
-        if not self.seekable or self.frame_task.busy:
-            return
-        self.pause()
-        source = self.source
-        anchor = self.frame.pts_us if self.frame else self.position * 1000
-        self.frame_task.start("Manual frame preview", lambda manager: decode_frame(source, anchor, direction, manager),
-                              self._show_frame, self._frame_error)
-        self._refresh_controls()
-
-    def _frame_error(self, message: str) -> None:
-        self.clock.setToolTip(message)
-        self.clock.setText("Frame unavailable")
-
-    def _show_frame(self, frame) -> None:
-        if frame is None or not self.source:
-            return
-        self.frame = frame
-        rgb = frame.rgb
-        height, width = rgb.shape[:2]
-        image = QImage(rgb.data, width, height, rgb.strides[0], QImage.Format.Format_RGB888).copy()
-        if self.source.rotation:
-            image = image.transformed(QTransform().rotate(-self.source.rotation))
-        self._frame_pixmap = QPixmap.fromImage(image)
-        self.surface.setCurrentWidget(self.still)
-        self._scale_still()
-        self.player.setPosition(frame.selection_ms)
-        self.clock.setToolTip(frame.label)
-        self._position(frame.selection_ms)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._scale_still()
-
-    def _scale_still(self) -> None:
-        if self._frame_pixmap is not None:
-            self.still.setPixmap(self._frame_pixmap.scaled(
-                self.surface.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-
-    def _leave_still(self) -> None:
-        self.frame_task.cancel()
-        if self.frame:
-            self.frame = self._frame_pixmap = None
-            self.still.clear()
-            self.surface.setCurrentWidget(self.video)

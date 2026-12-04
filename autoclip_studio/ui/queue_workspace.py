@@ -152,8 +152,7 @@ def project_source_info(project: dict[str, Any] | None) -> tuple[str, str]:
     if is_youtube_url(source):
         return ("YouTube", source)
     path = Path(source) if source else None
-    kind = "Manual Clipping" if parse_project_options(project).get("manual_export") else "Local File"
-    return (kind, path.name if path and path.name else source)
+    return ("Local File", path.name if path and path.name else source)
 
 
 def _format_mmss(seconds: float | int | None) -> str:
@@ -247,40 +246,13 @@ def estimate_eta_text(started_at: float | None, progress: int, *, status: str = 
     return format_elapsed(remaining)
 
 
-def _manual_pipeline_stages(options: dict[str, Any], status: str, progress: int) -> list[dict[str, str]]:
-    snapshot = options.get("manual_export") or {}
-    editing = snapshot.get("editing") or {}
-    mode = (editing.get("export") or {}).get("mode")
-    stages = [(0, "prepare", "Prepare"), (1, "cut", "Cut selected ranges")]
-    if mode != "individual":
-        stages.append((92, "combine", "Combine"))
-    stages.extend([(96, "verify", "Verify"), (99, "finish", "Finalize")])
-    active = max((index for index, item in enumerate(stages) if item[0] <= progress), default=0)
-    result = []
-    for index, (_, key, title) in enumerate(stages):
-        if status == "completed" or (status != "queued" and index < active):
-            state, label = "completed", "Done"
-        elif status == "queued" or index > active:
-            state, label = "pending", "Pending"
-        elif status == "failed":
-            state, label = "failed", "Failed"
-        elif status == "cancelled":
-            state, label = "cancelled", "Cancelled"
-        else:
-            state, label = "running", "Active"
-        result.append({"key": key, "title": title, "subtitle": label, "state": state})
-    return result
-
-
 def compute_pipeline_stages(
     options: dict[str, Any],
     status: str,
     progress: int,
     stage_message: str = "",
 ) -> list[dict[str, str]]:
-    """Compute the visual stepper from job options and progress."""
-    if isinstance(options.get("manual_export"), dict):
-        return _manual_pipeline_stages(options, status, progress)
+    """Compute the 6-stage visual stepper state dynamically from job options and progress."""
     source = str(options.get("source") or "")
     is_yt = is_youtube_url(source) if source else True
     has_srt = bool(str(options.get("srt_path") or "").strip())
@@ -889,8 +861,7 @@ class ActiveJobCard(QFrame):
         is_yt = is_youtube_url(source) if source else True
         self.thumbnail.set_source(thumb_path, is_yt)
         self.title_label.setText(title)
-        self.source_pill.setText("Manual Clipping" if options_dict.get("manual_export") else
-                                 "YouTube" if is_yt else "Local File")
+        self.source_pill.setText("YouTube" if is_yt else "Local File")
         media = project_media_summary(project or {"source": source, "options": options_dict})
         self.media_label.setText(media)
         self.queue_status.setText(status_message)

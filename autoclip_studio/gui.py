@@ -550,8 +550,6 @@ class MainWindow(QMainWindow):
             from .ui.manual_clipping.workspace import ManualClippingWorkspace
 
             self.manual_clipping = ManualClippingWorkspace()
-            self.manual_clipping.tasks_idle.connect(self._finish_close)
-            self.manual_clipping.export_requested.connect(self._queue_manual_export)
             layout = QVBoxLayout(self.manual_tab)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.addWidget(self.manual_clipping)
@@ -2018,38 +2016,6 @@ class MainWindow(QMainWindow):
                 continue
         return False
 
-    @Slot(object)
-    def _queue_manual_export(self, project) -> None:
-        if not self._require_feature_dependencies("manual_export"):
-            return
-        from .manual_export import LOSSLESS, output_dimensions, validate_export
-        from .ui.clips_workspace import format_aspect_ratio
-        from .manual_files import project_record
-
-        try:
-            validate_export(project)
-            snapshot = project_record(project)
-            export = project.editing.export
-            output_dir = Path(export.folder).expanduser().resolve()
-            width, height = output_dimensions(project.source, export.precision == LOSSLESS)
-            aspect = project.source.display_aspect or format_aspect_ratio(width, height)
-            if project.source.display_aspect and project.source.rotation % 180:
-                aspect = ":".join(reversed(aspect.split(":")))
-            options = ProjectOptions(
-                source=str(project.source.path), clip_count=len(project.clips), captions=False,
-                resolution=f"{width}x{height}", aspect_ratio=aspect,
-                face_tracking=False, output_dir=str(output_dir),
-                project_name=export.name.strip() or project.source.path.stem, highlight_mode="manual",
-                manual_export=snapshot,
-            )
-            self.database.create_project(options.source, asdict(options))
-        except (ValueError, OSError) as error:
-            QMessageBox.warning(self, "Cannot queue manual export", str(error))
-            return
-        self.show_page(self.PAGE_QUEUE)
-        self.refresh_all()
-        self.dispatch_next_queued_job()
-
     def _start_worker(
         self,
         project_id: str,
@@ -2104,8 +2070,7 @@ class MainWindow(QMainWindow):
             options_dict=asdict(options),
             profile_name=self.settings.performance().profile,
             initial_progress=progress,
-            status_message=("Preparing manual export" if options.manual_export else
-                            "Retrying AI analysis" if resume_analysis else "Starting pipeline"),
+            status_message="Retrying AI analysis" if resume_analysis else "Starting pipeline",
             thumb_path=thumb_path,
         )
         self.show_speech(False)
@@ -2253,12 +2218,6 @@ class MainWindow(QMainWindow):
             else:
                 self._resume_highlights("smart" if action == "switch_smart" else "ai")
         elif action in ("resume_download", "retry_auth", "retry_failed"):
-            if parse_project_options(project).get("manual_export") is not None:
-                if project.get("status") in ("failed", "cancelled"):
-                    self.database.update_project(project_id, status="queued", progress=0, error="", stage="Queued")
-                    self.refresh_all()
-                    self.dispatch_next_queued_job()
-                return
             try:
                 options = ProjectOptions(**json.loads(project["options"]))
             except (ValueError, TypeError):
@@ -2465,10 +2424,6 @@ class MainWindow(QMainWindow):
         if message.startswith(CAPTION_QC_LOG_PREFIX):
             self._log("INFO", message)
             return
-        if self.worker and self.worker.options.manual_export is not None:
-            self.active_job_card.update_stage(value, message)
-            self._refresh_queue_overview(message)
-            return
         if value >= 12 and not self.download_view.isHidden():
             self.show_download(False)
         if value == 12:
@@ -2564,12 +2519,6 @@ class MainWindow(QMainWindow):
         self.active_job_card.mark_finished(card_status, display_msg)
         self._log("WARNING" if (cancelled or rate_limited or auth_required) else "ERROR", message)
         if not cancelled and not retryable and not self.closing:
-            if self.worker and self.worker.options.manual_export is not None:
-                dialog = ErrorDetailsDialog("Manual export failed", message, allow_retry=True, parent=self)
-                dialog.exec()
-                if dialog.chosen_action == "retry":
-                    self._handle_queue_action("retry_failed", project_id)
-                return
             low = message.lower()
             needs_deps = (not rate_limited and not auth_required) and any(
                 tok in low for tok in ("yt-dlp", "ffmpeg", "ffprobe", "dependency manager", "javascript runtime", "403")
@@ -3371,7 +3320,6 @@ class MainWindow(QMainWindow):
     def _background_jobs_active(self) -> bool:
         return bool(
             self.worker_thread or self.utility_threads or self.caption_library.busy
-            or (self.manual_clipping and self.manual_clipping.busy)
             or self.youtube_preview.busy or self.local_preview.busy or self.storage_view.thread or self.dependency_view.busy
             or (sys.platform == "win32" and self.speech_settings.probe_running)
         )
@@ -3434,9 +3382,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.closing:
-            if self.manual_clipping is not None and not self.manual_clipping.confirm_discard():
-                event.ignore()
-                return
             self.closing = True
             self.publishing.create.stop_metrics.set()
             if hasattr(self.publishing.service, "shutdown"):

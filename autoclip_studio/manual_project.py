@@ -1,20 +1,10 @@
-"""In-memory Manual Clipping project and editing contracts."""
+﻿"""In-memory Manual Clipping project and editing contracts."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
-
-
-@dataclass(frozen=True)
-class AudioTrack:
-    index: int
-    codec: str
-    rate: int
-    channels: int
-    title: str = ""
 
 
 @dataclass(frozen=True)
@@ -25,20 +15,6 @@ class MediaSource:
     height: int = 0
     nominal_fps: float = 0.0
     size_bytes: int = 0
-    modified_ns: int = 0
-    container: str = ""
-    codec: str = ""
-    video_index: int = 0
-    sample_aspect: str = ""
-    display_aspect: str = ""
-    nominal_rate: str = ""
-    average_rate: str = ""
-    time_base: str = ""
-    origin_us: int = 0
-    video_start_us: int = 0
-    rotation: int = 0
-    timing: str = "undetermined"
-    audio: tuple[AudioTrack, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -103,7 +79,6 @@ class ExportSettings:
     acceleration: str = "Auto"
     precision: str = "Precise"
     folder: str = ""
-    name: str = ""
 
 
 EDITING_PRESETS = {
@@ -135,18 +110,6 @@ class ManualProject:
     source: MediaSource | None = None
     clips: tuple[ClipRange, ...] = ()
     editing: EditingSettings = field(default_factory=EditingSettings)
-    id: str = field(default_factory=lambda: uuid4().hex)
-    created_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
-    def composition(self) -> tuple[tuple[ClipRange, int, int], ...]:
-        """Return ranges and their half-open positions in the hard-cut composition."""
-        offset = 0
-        entries = []
-        for clip in self.clips:
-            end = offset + clip.duration_ms
-            entries.append((clip, offset, end))
-            offset = end
-        return tuple(entries)
 
     @property
     def total_ms(self) -> int:
@@ -275,21 +238,3 @@ def timestamp(ms: int) -> str:
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
-
-def parse_timestamp(text: str) -> int:
-    """Read seconds or H:MM:SS.mmm into integer milliseconds."""
-    from decimal import Decimal, InvalidOperation
-
-    parts = text.strip().split(":")
-    if not 1 <= len(parts) <= 3 or any(not item.isdecimal() for item in parts[:-1]):
-        raise ValueError("Enter seconds or a time such as 01:02:03.456.")
-    try:
-        seconds = Decimal(parts[-1])
-        if not seconds.is_finite() or seconds < 0 or (len(parts) > 1 and seconds >= 60):
-            raise ValueError("Seconds must be nonnegative and below 60 in a timecode.")
-        if len(parts) == 3 and int(parts[1]) >= 60:
-            raise ValueError("Minutes must be below 60 in a timecode.")
-        total = seconds + sum(int(part) * 60 ** index for index, part in enumerate(reversed(parts[:-1]), 1))
-        return round(total * 1000)
-    except InvalidOperation as error:
-        raise ValueError("Enter seconds or a time such as 01:02:03.456.") from error

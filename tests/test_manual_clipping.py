@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -93,7 +93,6 @@ def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) 
         window.clip_count.setValue(7)
         tabs.setCurrentIndex(1)
         workspace = window.manual_clipping
-        monkeypatch.setattr(workspace, "confirm_discard", lambda: True)
         assert workspace.preview.player is None
         assert not workspace.proceed.isEnabled()
         assert not workspace.mark_in.isEnabled()
@@ -133,11 +132,10 @@ def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) 
         workspace.proceed.click()
         assert workspace.currentWidget() is workspace.editing
         assert "fixture.mp4" in workspace.editing.summary.text()
+        workspace.editing.folder.setText(str(tmp_path))
         generate = next(button for button in workspace.editing.findChildren(QPushButton)
                         if button.text() == "Generate Edited Video")
         assert not generate.isEnabled()
-        workspace.editing.folder.setText(str(tmp_path))
-        assert generate.isEnabled()
         workspace.editing.back_requested.emit()
         assert workspace.currentWidget() is workspace.selection
 
