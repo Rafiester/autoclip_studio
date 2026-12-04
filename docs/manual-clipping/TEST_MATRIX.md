@@ -1,4 +1,4 @@
-﻿# Test matrix
+# Test matrix
 
 | Coverage | Scenario | Evidence |
 | --- | --- | --- |
@@ -34,3 +34,17 @@
 | Presets, layout & ASS | Clean / Gaming Comedy / Gaming Minimal / Custom, font fallback disclosure, 3-speaker simultaneous lane avoidance across 16:9 / 9:16 / 1:1, ASS control-tag escaping, EmphasisSpan, 8 animations + fallbacks |
 | Real media & real Whisper | 65 s speech fixture with 3 non-contiguous ranges + unselected dialogue verified with real Purfview CUDA Whisper `small`, multi-track simultaneous 2-speaker MKV, pixel-verified rendered frames, portrait 9:16, exact single-frame preview, Both export with SRT/ASS sidecars, Lossless + external SRT, Queue DB & cancellation (`tests/test_manual_subtitles_real_media.py`) |
 | Native Desktop UI | Connected Editing Setup + Subtitle Review workspace across Dark, Light, and Narrow layouts, exact FFmpeg/libass preview in-app, state retention, and global `Poppins 13px` typography non-mutation (`tests/manual_clipping_phase2_ui_smoke.py`) |
+
+
+## Phase 3 additions
+
+| Coverage | Fixture or check |
+| --- | --- |
+| Editing plan, validation & undo/redo | Valid plan round-trip, unsupported schema, missing clip, duplicate ID, unknown effect/transition, NaN/Inf params, out-of-range params, unsafe strings, enable/disable, lock, `EditingPlanHistory` undo/redo (`tests/test_manual_editing_plan.py`) |
+| Composition, transitions & subtitle sync | 3-clip multi-transition (5 s + 6 s + 4 s with 500 ms + 250 ms crossfades → 14,250 ms at 24 fps), all 7 transitions (`hard_cut`, `crossfade`, `fade_black`, `fade_white`, `slide_left`, `slide_right`, `zoom_in`), short-clip & 3-way middle-clip overlap rejection, reorder stale-boundary warning & pruning, remapped Combined vs clip-local Individual Phase 2 subtitles (`tests/test_manual_editing_plan.py`, `tests/test_manual_effects_real_media.py`) |
+| All 11 visual effects & layer isolation | Decoded before/during/after pixel verification of `punch_zoom`, `screen_shake` (zero black borders), `spotlight_zoom`, `freeze_frame` (unchanged duration + frozen pixels + muted audio policy), `grayscale` with vibrant yellow Phase 2 subtitles on top, `sepia`, `red_rage`, `flash` vs `reduced_flash` cap, `zoom_blur`, `comedic_warp`, and `speed_lines` (`tests/test_manual_effects_real_media.py`) |
+| Local asset library & security | 13 bundled CC0-1.0 assets, valid PNG/MP4/WAV user imports, fake-extension/corrupt rejection, executable/archive `.exe` rejection, `../` path traversal rejection, deduplication, relink after move, non-destructive remove preserving user file, thumbnail cache (`tests/test_manual_editing_plan.py`) |
+| Overlays, PiP & full-frame | Bundled transparent PNG graphic (`gfx_arrow_red`), reaction PNG, video PiP (4 px white border, aspect preservation, shorter-than-window `eof_action=pass`), and duration-preserving full-frame replacement (`tests/test_manual_effects_real_media.py`) |
+| Audio SFX mixing, ducking & smart export | RMS spike at target timestamps, `alimiter` peak headroom (`<= 0.995`), optional base-audio ducking (`< 0.55x`), silent no-audio stereo synthesis, 2-track preservation, and audio-only SFX with Lossless video stream copy (`tests/test_manual_effects_real_media.py`) |
+| Preview, Queue, Portrait, Unicode & Persistence | Bounded short effect/transition preview cold→warm cache hit & cancellation hygiene, 9:16 portrait FX + subtitles, Unicode filename (`Momen_Lucu_日本語.mp4`), Queue `PipelineWorker` + SQLite Generated Clips, schema v1/v2→v3 migration, and `capability_catalog.json` (`tests/test_manual_editing_plan.py`, `tests/test_manual_effects_real_media.py`) |
+| Native Desktop UI | Editing Setup Phase 3 card, Editing Review (`CompositionOverviewWidget`, event table, schema-driven inspector, undo/redo, real short FFmpeg preview playback), `AssetLibraryDialog` (13 bundled assets + search), Dark/Light/Narrow (`horizontalScrollBar.maximum() == 0`), state retention, and unchanged `Poppins 13px` global font (`tests/manual_clipping_phase3_ui_smoke.py`) |

@@ -7,6 +7,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .manual_editing_plan import (
+    EDITING_PRESET_CATALOG,
+    ManualEditingPlan,
+    build_composition_timeline,
+    prune_stale_plan_events,
+)
 from .manual_subtitles import ManualSubtitleState, prune_stale_clip_subtitles
 
 
@@ -152,6 +158,8 @@ class ExportSettings:
 EDITING_PRESETS = {
     "Original / Clean Cut": ("Clean", False),
     "Gaming Comedy": ("Gaming Comedy", True),
+    "Gaming Minimal": ("Gaming Minimal", True),
+    "Dramatic Montage": ("Clean", False),
     "Custom": None,
 }
 
@@ -177,6 +185,18 @@ class EditingSettings:
                 self.subtitles.dynamic_position = True
                 self.subtitles.animation = "Pop-In"
                 self.subtitles.density = "Short Phrase"
+            elif name == "Gaming Minimal":
+                self.subtitles.mode = "gaming"
+                self.subtitles.speaker_colors = True
+                self.subtitles.dynamic_position = False
+                self.subtitles.animation = "Fade"
+                self.subtitles.density = "Standard Phrase"
+            elif name == "Dramatic Montage":
+                self.subtitles.mode = "standard"
+                self.subtitles.speaker_colors = False
+                self.subtitles.dynamic_position = False
+                self.subtitles.animation = "Fade"
+                self.subtitles.density = "Standard Phrase"
             elif name == "Original / Clean Cut":
                 self.subtitles.mode = "standard"
                 self.subtitles.speaker_colors = False
@@ -193,6 +213,7 @@ class ManualProject:
     id: str = field(default_factory=lambda: uuid4().hex)
     created_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     subtitles: ManualSubtitleState = field(default_factory=ManualSubtitleState)
+    editing_plan: ManualEditingPlan = field(default_factory=ManualEditingPlan)
 
     def composition(self) -> tuple[tuple[ClipRange, int, int], ...]:
         """Return ranges and their half-open positions in the hard-cut composition."""
@@ -209,10 +230,14 @@ class ManualProject:
         return sum(clip.duration_ms for clip in self.clips)
 
     def estimated_combined_ms(self) -> int | None:
-        transition = self.editing.transitions
         if self.editing.export.mode == "individual":
             return None
-        if len(self.clips) <= 1 or transition.kind == "Hard Cut":
+        if len(self.clips) <= 1:
+            return self.total_ms
+        if self.editing_plan.has_overlapping_transitions():
+            return build_composition_timeline(self, include_subtitles=False).total_duration_ms
+        transition = self.editing.transitions
+        if transition.kind == "Hard Cut":
             return self.total_ms
         if not transition.apply_to_all or transition.kind != "Crossfade":
             return None
@@ -247,6 +272,7 @@ class SelectionState:
         self.project.source = source
         self.project.clips = ()
         self.project.subtitles = ManualSubtitleState()
+        self.project.editing_plan = ManualEditingPlan()
         self.active_id = None
         self.clear_marks()
         self.undo_stack.clear()
@@ -304,6 +330,7 @@ class SelectionState:
     def _restore(self, clips: tuple[ClipRange, ...]) -> None:
         self.project.clips = clips
         prune_stale_clip_subtitles(self.project.subtitles, clips)
+        prune_stale_plan_events(self.project.editing_plan, clips)
         if self.clip(self.active_id) is None:
             self.active_id = None
 

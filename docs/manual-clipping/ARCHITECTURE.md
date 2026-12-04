@@ -1,4 +1,4 @@
-﻿# Architecture
+# Architecture
 
 Project keeps the native AI Auto Clipping and Manual Clipping tabs. The Manual workspace is created on first use. It owns one project, the Qt playback adapter, a timeline canvas, and separate single-flight tasks for metadata, frame inspection, thumbnails and waveform. Closing MainWindow cancels those tasks and waits for them through the existing background-job shutdown gate.
 
@@ -16,5 +16,9 @@ Project keeps the native AI Auto Clipping and Manual Clipping tabs. The Manual w
 | manual_speakers.py | Modular speaker identification (manual, multi-track isolated voices, optional ONNX/sherpa/pyannote probe integrated with `dependencies.py`). |
 | manual_subtitle_renderer.py | Manual-only gaming presets (`Clean`, `Gaming Comedy`, `Gaming Minimal`, `Custom`), font resolution, 8-lane multi-speaker layout, 8 libass animations, ASS compiler, and accurate single-frame preview. |
 | ui/manual_clipping/subtitle_review.py | Internal stacked Subtitle Review step inside `ManualClippingWorkspace` (no third Project tab): interactive + exact FFmpeg/libass preview, caption event table/inspector, and speaker management. |
+| manual_editing_plan.py | Phase 3 structured `ManualEditingPlan`, `TRANSITION_REGISTRY` (7 transitions), `EFFECT_REGISTRY` (11 effects), `EDITING_PRESET_CATALOG` (5 presets), `INTENSITY_PRESETS`, `EFFECT_BUDGET`, `EditingPlanHistory`, `build_composition_timeline()`, `validate_editing_plan()`, and `export_capability_catalog()`. |
+| manual_assets.py | Phase 3 `AssetLibrary` managing 13 bundled CC0-1.0 original procedural graphics/SFX (`autoclip_studio/assets/manual_library/`) + validated user local imports, relinking, safe non-destructive removal, and bounded thumbnail cache (`manual-asset-thumbs`). |
+| manual_ffmpeg_compiler.py | Phase 3 FFmpeg capability discovery (`discover_ffmpeg_capabilities`), deterministic 6-layer single-clip filter-graph compiler (`compile_clip_filter_graph`), overlapping multi-clip transition composer (`compile_combined_transitions`), and bounded short preview engine (`render_clip_event_preview`, `render_transition_preview`, `manual-effect-previews`). |
+| ui/manual_clipping/editing_review.py | Internal 4th stacked step (`EditingReviewWorkspace`) inside `ManualClippingWorkspace` (still 2 Project tabs): `CompositionOverviewWidget`, short rendered FFmpeg preview player, per-boundary transition editor, event table/filters, schema-driven inspector, undo/redo, and `AssetLibraryDialog`. |
 
-The existing ProcessManager continues owning subprocess trees and cancellation. Subtitle-disabled Manual exports bypass transcription and preserve Phase 1 stream copy; subtitle-enabled Manual exports reuse existing Whisper adapters and models on selected ranges only. There is one application Queue. Manual exports reuse the existing encoder probes and preserve the independent AI Auto Clipping and podcast subtitle pipelines.
+The existing ProcessManager continues owning subprocess trees and cancellation. Clean Cut exports with no visual FX, transitions, or burned-in subtitles preserve Phase 1 lossless stream copy; audio-only SFX preserves lossless video stream copy with mixed AAC audio; Phase 3 effects/transitions reuse existing hardware encoder probes with CPU fallback. There is one application Queue and independent AI Auto Clipping and podcast subtitle pipelines remain untouched.

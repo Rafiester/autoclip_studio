@@ -1,4 +1,4 @@
-﻿# Decisions
+# Decisions
 
 | Decision | Reason and implication |
 | --- | --- |
@@ -26,3 +26,12 @@
 - **Honest optional speaker diarization**: Rather than shipping heavyweight mandatory PyTorch/pyannote packages or fabricating mock speaker labels, Phase 2 ships full manual and multi-track isolated voice identification plus an optional ONNX speaker-embedding adapter reported transparently in Editing Setup and Dependency Manager.
 - **Reuse bundled OFL Poppins + verified OS display fonts**: Avoids downloading untrusted third-party font files, passes bundled Poppins to FFmpeg via `fontsdir` only, and discloses any font fallback explicitly.
 - **Dual preview strategy (instant interactive + debounced/on-demand exact FFmpeg/libass frame)**: Keeps styling controls responsive while guaranteeing pixel-exact verification via the same libass backend used for final export.
+
+## Phase 3 decisions
+
+- **Declarative, schema-validated editing plan over raw FFmpeg strings**: Separates editing intent from rendering so Editing Review, final export, short previews, and future Phase 4 AI output all pass through one central validator (`validate_editing_plan`) with zero code/expression injection surface.
+- **Strict 6-layer compositing order with post-effect subtitles**: Gameplay transforms (`freeze_frame`, zoom, shake, warp, zoom_blur) and color treatments (`grayscale`, `sepia`, `red_rage`, `flash`) run strictly before Phase 2 ASS subtitles so expressive captions remain crisp and colorful even over desaturated or zoomed footage.
+- **100% original procedural bundled assets (CC0-1.0) + local reference user library**: Ships 7 transparent RGBA PNG graphics and 6 synthesized 48 kHz WAV SFX (~1.1 MB) with zero third-party copyright risk, while allowing users to import their own local images/videos/SFX by reference without duplicating large files or ever deleting originals on remove.
+- **Headroom-safe audio mixing (`amix=normalize=0` + `alimiter=0.95`) and smart audio-only lossless video copy**: Prevents SFX from attenuating gameplay volume or clipping peaks, preserves extra source audio tracks, and keeps `-c:v copy` when only SFX audio mixing is requested in Lossless mode.
+- **Uniform `setsar=1` output normalization across mixed-effect clips**: Guarantees clips with dynamic `scale(..., eval=frame)` transforms concatenate cleanly via `-c copy` alongside untouched clips in hard-cut combined exports.
+- **Internal 4th stacked Editing Review step**: Keeps Project strictly at two tabs (`AI Auto Clipping`, `Manual Clipping`) and avoids turning AutoClip Studio into a multi-track NLE while providing full event inspection, asset browsing, per-boundary transition editing, and short cached FFmpeg previews.

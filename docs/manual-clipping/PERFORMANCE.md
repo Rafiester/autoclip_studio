@@ -1,4 +1,4 @@
-﻿# Phase 1 performance
+# Phase 1 performance
 
 ## Method
 
@@ -28,3 +28,22 @@ Method: Windows source runtime, Python 3.12.16, PySide6 6.8.3, bundled FFmpeg 9.
 | Temporary audio disk footprint | ~32 KB/s 16 kHz mono WAV (~320 KB per 10 s clip window; ~5.3 MB for 2m45s), deleted immediately after each range finishes. |
 | Optional diarization overhead when disabled | **0 ms** (never loaded at startup or during standard transcription). |
 | 18-minute / 1.8 GB 1080p60 physical gameplay file | **UNMEASURED** (no physical 1.8 GB file in repository; selected-range extraction cost scales linearly with selected window count and duration via FFmpeg input seek). |
+
+
+## Phase 3 performance (measured on Windows, FFmpeg 9.1, CPU libx264)
+
+Method: Windows source runtime, Python 3.12.16, PySide6 6.8.3, PyAV 15.1.0, bundled FFmpeg 9.1. Synthetic 3-clip 960×540 @ 24 fps H.264/AAC fixture (1-second GOP, Clip A 5 s + Clip B 6 s + Clip C 4 s = 15 s total), CPU `libx264` (`medium`, `crf=18`) for deterministic cross-machine comparability, measured in `tests/test_manual_effects_real_media.py`.
+
+| Configuration / Operation | Measured wall time | Notes |
+| --- | --- | --- |
+| Plan validation (`validate_editing_plan`) | **0.10 ms** | Schema, bounds, conflicts, budgets, assets, and cached FFmpeg filter capabilities. |
+| Short effect preview — cold (`render_clip_event_preview`, 1.8 s @ ≤720p) | **0.122 s** | Exact FFmpeg effect compiler into bounded `manual-effect-previews` LRU cache. |
+| Short effect preview — warm cache hit | **0.49 ms** | Zero FFmpeg invocation on repeat inspection. |
+| Config A — Clean Cut Lossless stream copy (Combined, 15 s) | **0.551 s** | Phase 1 fast path preserved untouched (`-c copy`). |
+| Config F — Audio-only SFX + Lossless video stream copy (Combined, 15 s) | **0.619 s** | `-c:v copy` with `amix=normalize=0,alimiter=0.95` AAC mix (+12% vs pure stream copy, 2× faster than video re-encode). |
+| Config B — Precise H.264 re-encode (Combined, 15 s, no FX) | **1.249 s** | Baseline precise encode + stream-copy concat. |
+| Config D — Camera FX (`punch_zoom` + `screen_shake`, Combined, 15 s) | **1.344 s** | Dynamic `scale(..., eval=frame)` + overscan crop + `setsar=1`. |
+| Config C — Color FX (`grayscale` + `red_rage`, Combined, 15 s) | **1.945 s** | `hue`, `colorchannelmixer`, `eq`, `vignette`, stream-copy concat with untouched Clip C. |
+| Config E — Multi-transition + Overlay + SFX (`crossfade` 500 ms + `slide_left` 300 ms + reaction PNG + SFX, Combined) | **1.948 s** | `xfade` + `acrossfade` + overlay + SFX mixing. |
+| Cache bounds | **60 files / 120 MiB** (`manual-effect-previews`), **200 files** (`manual-asset-thumbs`) | Registered under `StorageService` `"temporary"` category. |
+| 18-minute / 1.8 GB 1080p60 physical gameplay file | **UNMEASURED** | Not present in repository; Phase 3 only processes selected clip ranges and short preview windows (`<= 8 s`). |
