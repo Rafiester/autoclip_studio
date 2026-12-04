@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .diagnostics import redact
 from .paths import DB_PATH, ensure_directories
 
 
@@ -99,7 +100,7 @@ class Database:
         for column, value in (
             ("status", status),
             ("progress", progress),
-            ("error", error),
+            ("error", redact(error) if error is not None else None),
             ("stage", stage),
             ("download_state", serialized_dl),
         ):

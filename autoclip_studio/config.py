@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import keyring
+import keyring.errors
 
 from .captions import TEMPLATE_DEFAULT
 from .diagnostics import LOG
@@ -23,7 +25,33 @@ from .speech_engine import SpeechSettings
 
 SERVICE_NAME = "AutoClip Studio"
 SCHEMA_VERSION = 2
-_FORBIDDEN_JSON_KEYS = frozenset({"api_key", "apikey", "token", "access_token", "refresh_token", "password", "secret"})
+_FORBIDDEN_JSON_KEYS = frozenset({
+    "api_key", "apikey", "token", "access_token", "refresh_token",
+    "auth_token", "id_token", "session_token", "page_token",
+    "password", "secret", "client_secret", "app_secret", "api_secret",
+    "private_key", "authorization", "proxy_authorization", "x_goog_api_key",
+    "credential", "credentials",
+})
+
+
+class CredentialStorageError(keyring.errors.KeyringError):
+    """Raised when the platform's secure OS credential store is unavailable."""
+
+
+def _ensure_secure_keyring_backend() -> None:
+    """Refuse fail, null, or plaintext keyring backends so secrets never hit disk unencrypted."""
+    try:
+        backend = keyring.get_keyring()
+    except Exception as exc:
+        raise CredentialStorageError(
+            "Secure credential storage is unavailable on this device. API keys will not be stored in plain text."
+        ) from exc
+    backend_name = type(backend).__name__.lower()
+    module_name = type(backend).__module__.lower()
+    if any(bad in backend_name or bad in module_name for bad in ("fail", "null", "plaintext")):
+        raise CredentialStorageError(
+            "Secure credential storage is unavailable on this device. API keys will not be stored in plain text."
+        )
 
 
 def credential_store_name() -> str:
@@ -146,7 +174,8 @@ def _strip_secrets(obj: Any) -> Any:
         return {
             str(k): _strip_secrets(v)
             for k, v in obj.items()
-            if str(k).lower() not in _FORBIDDEN_JSON_KEYS
+            if re.sub(r"[\s_-]+", "_", str(k).strip().lower()) not in _FORBIDDEN_JSON_KEYS
+            and str(k).strip().lower() not in _FORBIDDEN_JSON_KEYS
         }
     if isinstance(obj, list):
         return [_strip_secrets(item) for item in obj]
@@ -581,11 +610,13 @@ class SettingsStore:
 
     def api_key(self, provider: str) -> str:
         try:
+            _ensure_secure_keyring_backend()
             return keyring.get_password(SERVICE_NAME, provider) or ""
         except keyring.errors.KeyringError:
             return ""
 
     def set_api_key(self, provider: str, value: str) -> None:
+        _ensure_secure_keyring_backend()
         try:
             if value:
                 keyring.set_password(SERVICE_NAME, provider, value)
@@ -593,6 +624,10 @@ class SettingsStore:
                 keyring.delete_password(SERVICE_NAME, provider)
         except keyring.errors.PasswordDeleteError:
             pass
+        except keyring.errors.KeyringError as exc:
+            raise CredentialStorageError(
+                "Could not write API key to secure OS credential storage. Plaintext fallback is disabled."
+            ) from exc
 
 
 # Alias exposing the centralized SettingsManager name while preserving SettingsStore compatibility.

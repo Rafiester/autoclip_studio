@@ -145,8 +145,19 @@ _PLAIN_SECRET = re.compile(
 )
 _AUTH_HEADER = re.compile(r"(?im)^([ \t]*(?:proxy-)?authorization[ \t]*:)[^\r\n]*")
 _COOKIE_HEADER = re.compile(r"(?im)^([ \t]*(?:set-)?cookie[ \t]*:)[^\r\n]*")
-_BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+[a-zA-Z0-9._~+/=-]{6,}")
-_PROVIDER_KEY = re.compile(r"(?<![\w-])(?:AIza[\w-]{35}|sk-[A-Za-z0-9_-]{20,})\b")
+_BEARER = re.compile(r"(?i)\b(?:bearer|basic|oauth)\s+[a-zA-Z0-9._~+/=-]{6,}")
+_PROVIDER_KEY = re.compile(
+    r"(?<![\w-])(?:"
+    r"AIza[\w-]{35}"
+    r"|sk-(?:proj-|svcacct-|ant-)?[A-Za-z0-9_-]{20,}"
+    r"|EAA[0-9A-Za-z]{20,}"
+    r"|gh[pousr]_[0-9A-Za-z_]{20,}"
+    r"|github_pat_[0-9A-Za-z_]{20,}"
+    r"|(?:AKIA|ASIA)[0-9A-Z]{16}"
+    r"|hf_[0-9A-Za-z]{20,}"
+    r"|xox[baprs]-[0-9A-Za-z-]{10,}"
+    r")\b"
+)
 _URL_USERINFO = re.compile(r"(?i)(https?://)[^/\s@]+@")
 
 

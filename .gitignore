@@ -26,21 +26,37 @@ logs/
 models/
 .cache/
 settings.json
+*.settings.json
+*.publishing.json
+publishing.json
 dependency_state.json
 *.db
 *.db-wal
 *.db-shm
+*.sqlite*
 *.log
 *.tmp
 *.part
+*.crash
+/crash_reports/
+/private/
 
 # Credentials and signing keys
 .env
 .env.*
 !.env.example
+*.secret
+*.secrets
+/secrets/
+credentials.json
+*credentials*.json
 *.pfx
 *.pem
 *.key
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
 
 # Editor and Windows metadata
 .idea/
