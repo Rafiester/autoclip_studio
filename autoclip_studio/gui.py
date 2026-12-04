@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QSplitter, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .caption_qc import CAPTION_QC_LOG_PREFIX
@@ -471,21 +471,6 @@ class MainWindow(QMainWindow):
             self.clips_library.apply_theme(resolved)
         if hasattr(self, "clip_detail"):
             self.clip_detail.apply_theme(resolved)
-        if hasattr(self, "project_tabs"):
-            t = self._theme.tokens
-            self.project_tabs.setStyleSheet(f"""
-                QTabBar#projectWorkflows::tab {{
-                    padding: 8px 16px;
-                    color: {t['text_secondary']};
-                    border-bottom: 2px solid {t['border_subtle']};
-                }}
-                QTabBar#projectWorkflows::tab:hover {{ background: {t['bg_hover']}; }}
-                QTabBar#projectWorkflows::tab:selected {{
-                    font-weight: 500;
-                    color: {t['text_primary']};
-                    border-bottom-color: {t['brand_accent']};
-                }}
-            """)
 
     def _page(self, title: str, subtitle: str) -> tuple[QWidget, QVBoxLayout]:
         outer = QWidget()
@@ -530,35 +515,6 @@ class MainWindow(QMainWindow):
         page.setSpacing(0)
         page.addWidget(self._project_wrapping_label("Project", object_name="pageTitle"))
         page.addSpacing(SPACING["ms"])
-        self.project_tabs = QTabBar(objectName="projectWorkflows")
-        self.project_tabs.setExpanding(False)
-        self.project_tabs.addTab("AI Auto Clipping")
-        self.project_tabs.addTab("Manual Clipping")
-        self.project_workflows = QStackedWidget()
-        self.project_workflows.addWidget(self._auto_clipping_page())
-        self.manual_tab = QWidget()
-        self.manual_clipping = None
-        self.project_workflows.addWidget(self.manual_tab)
-        self.project_tabs.currentChanged.connect(self._mount_manual_clipping)
-        self.project_tabs.currentChanged.connect(self.project_workflows.setCurrentIndex)
-        page.addWidget(self.project_tabs, alignment=Qt.AlignmentFlag.AlignLeft)
-        page.addWidget(self.project_workflows, 1)
-        return outer
-
-    def _mount_manual_clipping(self, index: int) -> None:
-        if self.project_workflows.widget(index) is self.manual_tab and self.manual_clipping is None:
-            from .ui.manual_clipping.workspace import ManualClippingWorkspace
-
-            self.manual_clipping = ManualClippingWorkspace()
-            layout = QVBoxLayout(self.manual_tab)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.addWidget(self.manual_clipping)
-
-    def _auto_clipping_page(self) -> QWidget:
-        outer = QWidget()
-        page = QVBoxLayout(outer)
-        page.setContentsMargins(0, SPACING["ms"], 0, 0)
-        page.setSpacing(0)
         scroll = QScrollArea()
         self.project_scroll = scroll
         self._project_scroll_anchor: tuple[int, int] | None = None
@@ -3396,8 +3352,6 @@ class MainWindow(QMainWindow):
                 "settings_expanded": bool(self.sidebar.settings_expanded) if hasattr(self, "sidebar") else False,
             }, debounced=False)
             self.settings.flush()
-            if self.manual_clipping is not None:
-                self.manual_clipping.release_media()
             if hasattr(self, "clip_detail"):
                 self.clip_detail.release_media()
             else:
