@@ -8,12 +8,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from ...manual_editing_plan import (
-    EDITING_PRESET_CATALOG,
-    INTENSITY_PRESETS,
-    ManualEditingPlan,
-    TRANSITION_REGISTRY,
-)
 from ...manual_export import LOSSLESS, validate_export
 from ...manual_project import EDITING_PRESETS, EditingSettings, ManualProject, timestamp
 from ...manual_speakers import inspect_diarization_backend
@@ -70,7 +64,6 @@ _SPEAKER_MODE_LABELS: dict[str, str] = {
 class EditingSetup(QWidget):
     back_requested = Signal()
     subtitle_review_requested = Signal(bool)  # True = auto-start generation if empty
-    editing_review_requested = Signal()
     preview_audio_track_requested = Signal(int)
     export_requested = Signal()
 
@@ -358,63 +351,6 @@ class EditingSetup(QWidget):
         sub_layout.addWidget(self.subtitle_panel)
         self.cards.addWidget(sub_card)
 
-        # 3B. Transitions, Visual Effects, Overlays & Sound Effects card (Phase 3)
-        fx_card = SectionCard("Transitions, Visual Effects, Overlays & Sound Effects", vector_text=True)
-        fx_layout = fx_card.body_layout()
-        fx_form = configure_form_layout(QFormLayout(), vertical_spacing=SPACING["sm"])
-
-        plan = project.editing_plan
-        self.intensity_combo = configure_rich_combo(QComboBox())
-        for key, info in INTENSITY_PRESETS.items():
-            self.intensity_combo.addItem(f"{info['label']} — {info['description']}", key)
-        self.intensity_combo.setCurrentIndex(max(0, self.intensity_combo.findData(plan.intensity)))
-        self.intensity_combo.currentIndexChanged.connect(self._on_intensity_changed)
-        fx_form.addRow("Effect intensity", configure_input(self.intensity_combo))
-
-        self.default_transition_combo = configure_rich_combo(QComboBox())
-        for tid, spec in TRANSITION_REGISTRY.items():
-            self.default_transition_combo.addItem(spec.name, tid)
-        self.default_transition_combo.setCurrentIndex(max(0, self.default_transition_combo.findData(plan.default_transition)))
-        self.default_transition_combo.currentIndexChanged.connect(self._on_default_transition_changed)
-        fx_form.addRow("Default transition", configure_input(self.default_transition_combo))
-
-        self.transition_dur_spin = QSpinBox()
-        self.transition_dur_spin.setRange(100, 2000)
-        self.transition_dur_spin.setSingleStep(50)
-        self.transition_dur_spin.setSuffix(" ms")
-        self.transition_dur_spin.setValue(plan.default_transition_ms)
-        protect_from_wheel(self.transition_dur_spin)
-        self.transition_dur_spin.valueChanged.connect(self._on_transition_dur_changed)
-        fx_form.addRow("Transition duration", configure_input(self.transition_dur_spin))
-
-        self.apply_all_transitions_cb = QCheckBox("Apply default transition to all clip boundaries")
-        self.apply_all_transitions_cb.setChecked(plan.apply_transition_to_all)
-        self.apply_all_transitions_cb.toggled.connect(self._on_apply_all_transitions)
-        fx_form.addRow("", self.apply_all_transitions_cb)
-
-        self.reduced_flash_cb = QCheckBox("Reduced-flash safety cap (limits flash opacity <= 30%)")
-        self.reduced_flash_cb.setChecked(plan.reduced_flash)
-        self.reduced_flash_cb.toggled.connect(self._on_reduced_flash)
-        fx_form.addRow("", self.reduced_flash_cb)
-
-        fx_layout.addLayout(fx_form)
-        self.plan_summary_label = VectorLabel("", objectName="muted", wordWrap=True)
-        fx_layout.addWidget(self.plan_summary_label)
-
-        fx_actions = QWidget()
-        fx_actions.setObjectName("manualActions")
-        fx_actions.setStyleSheet("QWidget#manualActions { background: transparent; }")
-        fx_flow = FlowLayout(fx_actions, spacing=SPACING["xs"])
-        fx_flow.setContentsMargins(0, 0, 0, 0)
-        self.open_editing_review_btn = make_button("Open Editing Review & Asset Library")
-        self.open_editing_review_btn.clicked.connect(self.editing_review_requested)
-        self.clear_fx_btn = make_button("Clear All Effects & Transitions")
-        self.clear_fx_btn.clicked.connect(self._clear_plan_events)
-        fx_flow.addWidget(self.open_editing_review_btn)
-        fx_flow.addWidget(self.clear_fx_btn)
-        fx_layout.addWidget(fx_actions)
-        self.cards.addWidget(fx_card)
-
         # 4. Audio card
         audio = self._form("Audio")
         preserve = QCheckBox("Preserve all source audio tracks")
@@ -459,7 +395,7 @@ class EditingSetup(QWidget):
         footer_layout.setContentsMargins(0, 0, 0, 0)
         footer_layout.setSpacing(SPACING["xs"])
         footer_layout.addWidget(VectorLabel(
-            "AI Comedy Director (automated semantic effect scheduling) becomes available in Phase 4.",
+            "Transitions, visual effects, contextual sounds and the AI Director remain disabled until Phases 3–4.",
             objectName="muted", wordWrap=True))
         self.export_message = VectorLabel(objectName="muted", wordWrap=True)
         footer_layout.addWidget(self.export_message)
@@ -562,56 +498,8 @@ class EditingSetup(QWidget):
         if not preset:
             return
         self.project.editing.select_preset(preset)
-        spec = EDITING_PRESET_CATALOG.get(preset)
-        if spec is not None and preset != "Custom":
-            plan = self.project.editing_plan
-            plan.intensity = spec.intensity
-            plan.default_transition = spec.default_transition
-            if spec.default_transition_ms > 0:
-                plan.default_transition_ms = spec.default_transition_ms
-            plan.bump_revision()
-        if preset != "Original / Clean Cut" and self.project.editing.export.precision == LOSSLESS:
-            if self.project.editing.subtitles.enabled or self.project.editing_plan.has_overlapping_transitions():
-                self.project.editing.export.precision = "Precise"
-        self._sync_subtitle_controls()
-        self.refresh_summary()
-
-    def _on_intensity_changed(self) -> None:
-        val = self.intensity_combo.currentData()
-        if val:
-            self.project.editing_plan.intensity = val
-            self.refresh_summary()
-
-    def _on_default_transition_changed(self) -> None:
-        tid = self.default_transition_combo.currentData() or "hard_cut"
-        plan = self.project.editing_plan
-        plan.default_transition = tid
-        spec = TRANSITION_REGISTRY.get(tid)
-        if spec and spec.overlaps:
-            if plan.default_transition_ms < spec.min_duration_ms or plan.default_transition_ms > spec.max_duration_ms:
-                plan.default_transition_ms = spec.default_duration_ms
-            if self.project.editing.export.precision == LOSSLESS:
-                self.project.editing.export.precision = "Precise"
-        plan.bump_revision()
-        self._sync_subtitle_controls()
-        self.refresh_summary()
-
-    def _on_transition_dur_changed(self, value: int) -> None:
-        self.project.editing_plan.default_transition_ms = int(value)
-        self.project.editing_plan.bump_revision()
-        self.refresh_summary()
-
-    def _on_apply_all_transitions(self, checked: bool) -> None:
-        self.project.editing_plan.apply_transition_to_all = bool(checked)
-        self.project.editing_plan.bump_revision()
-        self.refresh_summary()
-
-    def _on_reduced_flash(self, checked: bool) -> None:
-        self.project.editing_plan.reduced_flash = bool(checked)
-        self.refresh_summary()
-
-    def _clear_plan_events(self) -> None:
-        self.project.editing_plan = ManualEditingPlan()
+        if preset == "Gaming Comedy" and self.project.editing.export.precision == LOSSLESS:
+            self.project.editing.export.precision = "Precise"
         self._sync_subtitle_controls()
         self.refresh_summary()
 
@@ -735,33 +623,11 @@ class EditingSetup(QWidget):
             self.speaker_status_label.setVisible(False)
 
         burns_in = sub.enabled and sub.delivery in {"burn_in", "burn_in_and_files"}
-        plan = self.project.editing_plan
-        needs_reencode = burns_in or plan.has_visual_processing(combined=(self.project.editing.export.mode != "individual"))
-        if needs_reencode:
-            self.lossless_note.setText("Burned-in subtitles, visual effects, overlays, and transitions require Precise · H.264.")
+        if burns_in:
+            self.lossless_note.setText("Burned-in subtitles require Precise · H.264 video re-encoding.")
             self.lossless_note.setVisible(True)
         else:
             self.lossless_note.setVisible(False)
-
-        with QSignalBlocker(self.intensity_combo):
-            self.intensity_combo.setCurrentIndex(max(0, self.intensity_combo.findData(plan.intensity)))
-        with QSignalBlocker(self.default_transition_combo):
-            self.default_transition_combo.setCurrentIndex(max(0, self.default_transition_combo.findData(plan.default_transition)))
-        with QSignalBlocker(self.transition_dur_spin):
-            self.transition_dur_spin.setValue(max(100, plan.default_transition_ms))
-        self.transition_dur_spin.setEnabled(plan.default_transition != "hard_cut")
-        with QSignalBlocker(self.apply_all_transitions_cb):
-            self.apply_all_transitions_cb.setChecked(plan.apply_transition_to_all)
-        with QSignalBlocker(self.reduced_flash_cb):
-            self.reduced_flash_cb.setChecked(plan.reduced_flash)
-        fx_n = sum(1 for e in plan.effects if e.enabled)
-        ov_n = sum(1 for o in plan.overlays if o.enabled)
-        au_n = sum(1 for a in plan.audio_events if a.enabled)
-        tr_label = TRANSITION_REGISTRY.get(plan.default_transition, TRANSITION_REGISTRY["hard_cut"]).name
-        self.plan_summary_label.setText(
-            f"Scheduled: {fx_n} visual effect(s) · {ov_n} overlay(s) · {au_n} sound effect(s) · Default transition: {tr_label}"
-        )
-        self.clear_fx_btn.setEnabled(bool(fx_n or ov_n or au_n or plan.has_overlapping_transitions()))
 
         has_events = bool(self.project.subtitles.events)
         self.review_subtitles_btn.setText(

@@ -18,7 +18,6 @@ from ..theme import SPACING, SectionCard, theme_manager
 from ..vector_text import VectorLabel
 from .clips import SelectedClips
 from .editing import EditingSetup
-from .editing_review import EditingReviewWorkspace
 from .preview import ManualPreview
 from .subtitle_review import SubtitleReviewWorkspace
 from .timeline import ManualTimeline
@@ -111,10 +110,6 @@ class ManualClippingWorkspace(QStackedWidget):
             self.subtitle_review.cancel_all()
             self.removeWidget(self.subtitle_review)
             self.subtitle_review.deleteLater()
-        if hasattr(self, "editing_review"):
-            self.editing_review.cancel_preview()
-            self.removeWidget(self.editing_review)
-            self.editing_review.deleteLater()
         default_model = "large-v2"
         if callable(self._settings_provider):
             try:
@@ -126,7 +121,6 @@ class ManualClippingWorkspace(QStackedWidget):
         self.editing.back_requested.connect(lambda: self.setCurrentWidget(self.selection))
         self.editing.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
         self.editing.subtitle_review_requested.connect(self._open_subtitle_review)
-        self.editing.editing_review_requested.connect(self._open_editing_review)
         self.editing.preview_audio_track_requested.connect(self._preview_audio_track)
 
         self.subtitle_review = SubtitleReviewWorkspace(self.state.project, settings_provider=self._settings_provider)
@@ -135,22 +129,6 @@ class ManualClippingWorkspace(QStackedWidget):
         self.subtitle_review.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
         self.subtitle_review.play_source_range_requested.connect(self._play_review_context)
         self.addWidget(self.subtitle_review)
-
-        self.editing_review = EditingReviewWorkspace(self.state.project)
-        self.editing_review.tasks_idle.connect(self.tasks_idle)
-        self.editing_review.back_requested.connect(self._back_from_editing_review)
-        self.editing_review.export_requested.connect(lambda: self.export_requested.emit(self.state.project))
-        self.addWidget(self.editing_review)
-
-    def _open_editing_review(self) -> None:
-        self.preview.deactivate()
-        self.editing_review.refresh()
-        self.setCurrentWidget(self.editing_review)
-
-    def _back_from_editing_review(self) -> None:
-        self.editing_review.cancel_preview()
-        self.editing.refresh_summary()
-        self.setCurrentWidget(self.editing)
 
     def _open_subtitle_review(self, auto_generate: bool = False) -> None:
         self.preview.deactivate()
@@ -344,7 +322,6 @@ class ManualClippingWorkspace(QStackedWidget):
         return (
             self.probe_task.busy or self.preview.frame_task.busy or self.timeline_media.busy
             or (hasattr(self, "subtitle_review") and self.subtitle_review.busy)
-            or (hasattr(self, "editing_review") and self.editing_review.busy)
         )
 
     def release_media(self) -> None:
@@ -352,8 +329,6 @@ class ManualClippingWorkspace(QStackedWidget):
         self.timeline_media.set_source(None)
         if hasattr(self, "subtitle_review"):
             self.subtitle_review.cancel_all()
-        if hasattr(self, "editing_review"):
-            self.editing_review.cancel_preview()
         self._loading = False
         self._replacement_error = ""
         self.preview.release()
@@ -422,13 +397,11 @@ class ManualClippingWorkspace(QStackedWidget):
                 self._saved_record = project_record(project)
                 clips = project.clips
                 subtitles = project.subtitles
-                editing_plan = project.editing_plan
                 self.state.project = project
                 self._create_editing_setup()
                 self._set_source(source)
                 project.clips = clips
                 project.subtitles = subtitles
-                project.editing_plan = editing_plan
                 self.refresh()
             else:
                 self.project_path = self._saved_record = None

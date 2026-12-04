@@ -1,4 +1,4 @@
-# Contracts
+﻿# Contracts
 
 ## Time and selection
 
@@ -31,11 +31,3 @@ ProjectOptions.manual_export stores an independent serialized project record in 
 - **Phase 3 & Phase 4 extension points**:
   - Phase 3 (Effects & Transitions): pass transition overlap durations into `map_events_to_composition(..., transition_overlaps_ms=...)` so captions shift cleanly across transitions without re-transcribing; consume `SubtitleEvent.id`, `clip_id`, `words`, `emphasis`, `audio_intensity`, and `annotations`.
   - Phase 4 (AI Comedy Director): attach validated style/emphasis/lane/animation overrides via `EmphasisSpan`, `SubtitlePositionOverride`, `local_overrides`, and `annotations` without mutating raw `ClipTranscriptRecord` or `original_text`.
-
-## Phase 3 editing plan, asset, transition, and Phase 4 capability contracts
-
-- **Editing plan schema (`manual_editing_plan.py`)**: `ManualEditingPlan` (`schema_version = 1`, `time_unit = "ms"`) stores `transitions`, `effects`, `overlays`, `audio_events`, `intensity`, `default_transition`, `default_transition_ms`, `apply_transition_to_all`, `reduced_flash`, `seed`, and `composition_revision`. Every event carries `enabled`, `origin` (`manual|preset|rule|ai`), `locked` (Phase 4 must preserve locked user events), and optional `subtitle_event_id`.
-- **Stable boundary keying & overlapping composition**: `TransitionEvent` keys adjacent boundaries by `(from_clip_id, to_clip_id)`. `build_composition_timeline(project)` quantizes overlap durations to composition FPS, computes exact half-open `[comp_start_ms, comp_end_ms)` spans, and passes `transition_overlaps_ms` directly into Phase 2's `map_events_to_composition()` so captions remap deterministically without re-running Whisper.
-- **Asset ID isolation (`manual_assets.py`)**: All overlay and SFX events reference validated manifest IDs (`^[a-z0-9][a-z0-9_-]{1,63}$`) resolved strictly through `AssetLibrary`. Arbitrary filesystem paths, path traversal (`..`), scripts, and archives are rejected. Removing a user asset never deletes the underlying local file.
-- **Central validation & capability catalog**: `validate_editing_plan()` enforces schema, finite numbers, declared parameter bounds, conflict groups, flash safety spacing (`>= 600 ms`), concurrent budgets, asset availability, and runtime FFmpeg filter capabilities (`discover_ffmpeg_capabilities()`). `export_capability_catalog()` generates `docs/manual-clipping/capability_catalog.json` from the exact same registries for Phase 4.
-- **Project schema v3 compatibility (`manual_files.py`)**: Writes `version: 3` (`time_unit: "ms"`) including `editing_plan`, while loading `version in (1, 2, 3)` seamlessly (v1/v2 projects initialize an empty default `ManualEditingPlan`).

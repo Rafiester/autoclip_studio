@@ -533,11 +533,11 @@ def test_export_validation_lossless_guard_and_srt_import_export(tmp_path: Path) 
     project.editing.subtitles.delivery = "external_srt"
     validate_export(project)
 
-    # Phase 4 AI Director remains rejected for later phases
-    project.editing.director.enabled = True
+    # Phase 3 features remain rejected
+    project.editing.transitions.kind = "Crossfade"
     with pytest.raises(ValueError, match="later phases"):
         validate_export(project)
-    project.editing.director.enabled = False
+    project.editing.transitions.kind = "Hard Cut"
 
     # Track resolution: single vs multi-track
     project.editing.subtitles.speaker_id_mode = "tracks"

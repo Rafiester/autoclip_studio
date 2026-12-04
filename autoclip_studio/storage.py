@@ -36,8 +36,6 @@ _PATTERNS = {
     "tracking": ("analysis", r"[a-f0-9]{32}\.json"),
     "youtube-metadata": ("analysis", r"[\w-]{11}\.(?:json|thumb)"),
     "caption-previews": ("temporary", r"[a-z0-9-]+-[a-f0-9]{16}\.mp4"),
-    "manual-effect-previews": ("temporary", r"(?:fx|tr)-[a-f0-9]{24}\.mp4"),
-    "manual-asset-thumbs": ("temporary", r"[a-z0-9_-]+-[a-f0-9]{12}\.png"),
 }
 
 

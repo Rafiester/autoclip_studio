@@ -1,4 +1,4 @@
-# Media pipeline
+﻿# Media pipeline
 
 ## Import, preview and timeline
 
@@ -20,14 +20,3 @@ Auto can select NVENC or VideoToolbox through the existing probed encoder path. 
 - **Audio stream discovery (`manual_media.py`)**: Reads audio `language`, `default` disposition, stream `start_time` (`start_us`), and track titles from `tags.title` or non-generic MP4 `tags.handler_name`.
 - **Selected-range transcription (`manual_transcription.py`)**: Uses FFmpeg seek extraction (`-ss <pad_start> -i <source> -t <pad_dur> -map 0:<stream> -vn -ac 1 -ar 16000 -c:a pcm_s16le`) into short-lived temporary WAV files, passing only selected audio to existing Whisper adapters (`transcription.py`).
 - **Burned-in & sidecar subtitle export (`manual_export.py`)**: When subtitles are disabled, Phase 1 lossless and precise paths execute unchanged. When `burn_in` or `burn_in_and_files` is active, incompatible `Lossless` stream copy is rejected cleanly; each segment writes a clip-local `.ass` file inside the staging directory and applies `pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles='clip-NNNNN.ass'[:fontsdir=...]` in a single encode pass (NVENC/VideoToolbox with CPU fallback). Combined and Both modes concatenate verified segments via `-c copy` without double re-encoding, and sidecar `.srt`/`.ass` files use clip-local timing for individual clips and composition timing for combined outputs.
-
-## Phase 3 media pipeline additions
-
-- **Runtime FFmpeg capability discovery (`manual_ffmpeg_compiler.py`)**: Probes `-filters` once per FFmpeg binary (`size`, `mtime_ns` cache key) and gates effect/transition plans before invoking FFmpeg.
-- **Smart 4-case segment rendering (`manual_export.py`)**:
-  1. Clean lossless stream copy (`-c copy`) unchanged when no FX/overlays/SFX/burn-in/transitions are active.
-  2. Audio-only SFX + Lossless video stream copy (`compile_clip_filter_graph(..., include_video=False)` + `-c:v copy -c:a aac`).
-  3. Phase 3 single-pass filter-graph encode (`freeze_frame` → camera/distortion → color/lighting → overlays/`speed_lines` → ASS subtitles → `setsar=1` + `amix=normalize=0,alimiter=0.95`).
-  4. Standard Precise encode (`pad=...,setsar=1`) stream-copy-concat-compatible with Case 3 clips.
-- **Overlapping transition composition (`compile_combined_transitions`)**: Chains normalized pre-subtitle segments through FFmpeg `xfade` + `acrossfade`, composites composition-scoped overlays, burns transition-remapped Phase 2 ASS subtitles **after** transitions, and mixes composition-scoped SFX.
-- **Short cached effect & transition preview**: `render_clip_event_preview()` and `render_transition_preview()` render `<= 8 s` (`<= 720p`) MP4s into bounded `CACHE_DIR/manual-effect-previews` (60 files / 120 MiB LRU, registered in `storage.py`).

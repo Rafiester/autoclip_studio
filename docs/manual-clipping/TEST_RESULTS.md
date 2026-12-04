@@ -1,4 +1,4 @@
-# Verification results
+﻿# Verification results
 
 Windows source runtime, Python 3.12.16 and PySide6 6.8.3. Desktop scaling was 125%.
 
@@ -74,28 +74,3 @@ Windows source runtime, Python 3.12.16, PySide6 6.8.3, bundled FFmpeg 9.1, NVIDI
 1. `importlib.util.find_spec("pyannote.audio")` raised `ModuleNotFoundError` when parent package `pyannote` was absent (`test_dependencies.py`); fixed in `manual_speakers.py` to probe `pyannote` first inside a guarded check.
 2. MP4 audio stream `-metadata:s:a title=...` is stored in `tags.handler_name` by FFmpeg rather than `tags.title`; updated `manual_media.py` to read `tags.title` and non-generic `tags.handler_name`.
 3. Narrow Subtitle Review layout overflowed horizontally at 780 px width, caption table squeezed text column, FlowLayout containers showed mismatched backgrounds on `SectionCard`, and preview mode pill overlapped upper-center captions; all four fixed and re-verified visually in Dark, Light, and Narrow captures.
-
-
-## Phase 3 verification
-
-Windows source runtime, Python 3.12.16, PySide6 6.8.3, PyAV 15.1.0, bundled FFmpeg 9.1, NVIDIA GeForce RTX 3050 6GB Laptop GPU. Desktop scaling 125%.
-
-| Status | Command or scenario | Result |
-| --- | --- | --- |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_editing_plan.py` | 7 passed. Covers schema v1/v2→v3 persistence & migration, `ManualEditingPlan` round-trip, NaN/Inf/unsafe-string/out-of-range/duplicate-ID/missing-clip validation, `EditingPlanHistory` undo/redo, 3-clip overlapping composition & subtitle remapping without Whisper re-runs, short-clip & 3-way middle-clip overlap rejection, reorder stale-boundary pruning, conflict groups, flash safety spacing (`>= 600 ms`), concurrent budgets, missing FFmpeg filter capability rejection, `export_capability_catalog()`, 13 bundled CC0-1.0 assets, import security (fake PNG, `.exe`, `../`), deduplication, relink, non-destructive remove, thumbnails, and lossless/audio-only-SFX/Phase-4 export guards. |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -s tests/test_manual_effects_real_media.py` | 7 passed in 37.84 s. Verified 3-clip multi-transition fixture (5 s + 6 s + 4 s with 500 ms + 250 ms crossfades → 14,250 ms at 24 fps) + remapped Combined vs clip-local Individual Phase 2 subtitles; all 7 advertised transitions decoded frame-by-frame; all 11 visual effects verified before/during/after including grayscale with vibrant yellow subtitles on top and `freeze_frame` duration preservation + mute audio policy; bundled graphic arrow, reaction PNG, video PiP (`eof_action=pass` + border), full-frame replacement; SFX RMS spike, `alimiter` peak `<= 0.995`, optional ducking (`< 0.55x`), silent no-audio stereo synthesis, 2-track preservation, audio-only SFX lossless video copy; bounded short preview cold→warm cache hit & cancellation cleanup; portrait 9:16 FX + subtitles; Unicode filename (`Momen_Lucu_日本語.mp4`); Queue `PipelineWorker` + SQLite Generated Clips; and Section 89 real benchmarks. |
-| PASS | Visual inspection of rendered media frames (`docs/manual-clipping/screenshots/phase-3/`) | Inspected 12 rendered frames (`transition_crossfade_ab`, `transition_slide_left`, `transition_zoom_in`, `fx_grayscale_with_color_subtitles`, `fx_spotlight_zoom`, `fx_speed_lines`, `fx_red_rage`, `fx_zoom_blur`, `fx_sepia`, `overlay_pip_and_graphics`, `portrait_9x16_fx`, `combined_clip_b_subtitled`). Confirmed clean layer isolation, crisp overlays, zero black borders on shake/zoom, and vibrant captions over grayscale. |
-| PASS | `.\.venv\Scripts\python.exe -m tests.manual_clipping_phase3_ui_smoke` | Passed. Verified 2 Project tabs, connected Editing Setup Phase 3 card, Editing Review (`CompositionOverviewWidget`, event table, schema-driven inspector, undo/redo, real short FFmpeg preview playback), `AssetLibraryDialog` (13 bundled CC0-1.0 assets + search), Dark/Light/Narrow (`horizontalScrollBar.maximum() == 0`), state retention returning to Editing Setup, and unchanged `Poppins 13px Normal` global typography. All 5 desktop captures visually inspected. |
-| PASS | `.\.venv\Scripts\python.exe -m compileall -q main.py autoclip_studio tests/test_manual_editing_plan.py tests/test_manual_effects_real_media.py tests/manual_clipping_phase3_ui_smoke.py` | Exited 0. |
-| PASS | `.\.venv\Scripts\python.exe -m pytest -q tests/test_manual_editing_plan.py tests/test_manual_subtitles.py tests/test_manual_clipping.py tests/test_manual_media_export.py tests/test_storage.py tests/test_dependencies.py tests/test_captions.py tests/test_caption_positioning.py tests/test_caption_sync.py` | 69 passed, 1 skipped. Zero regressions across Phase 1/2 Manual Clipping, StorageService (`manual-effect-previews`, `manual-asset-thumbs`), Dependency Manager, and AI Auto Clipping podcast captions. |
-| PASS | `.\.venv\Scripts\python.exe -m tests.integration_smoke` | Passed. Existing AI Auto Clipping NVENC render + captions validated (`1,501,361 bytes, 6.30 s`). |
-| PASS | `.\.venv\Scripts\python.exe -m tests.manual_clipping_native_smoke` + fresh-profile `test_project_workspace.py` & `test_queue_workspace.py` | Full Phase 1 native smoke passed (`Native lifecycle and media checks passed`, 1:00:10 long source ready in 1.172 s) and all Project/Queue workspace regression tests passed. |
-| BLOCKED | Native macOS Apple Silicon verification (AVFoundation, VideoToolbox, MLX Whisper, macOS UI) | Windows host only; requires Apple Silicon hardware. |
-| NOT RUN | Physical 18-minute / 1.8 GB 1080p60 gameplay file benchmark & fresh PyInstaller OneDir / macOS bundle build | No 1.8 GB file in repository; `packaging/AutoClipStudio.spec` already bundles `autoclip_studio/assets` (including `manual_library/`). |
-
-### Introduced defects caught and fixed during Phase 3 verification
-
-1. `freeze_frame` zoom branch (`scale={zw}:{zh},crop=...`) altered SAR slightly vs untouched branches, causing FFmpeg `concat` to fail; fixed by appending `,setsar=1` to the zoomed freeze branch in `manual_ffmpeg_compiler.py`.
-2. Mixed-effect hard-cut Combined exports (dynamic `punch_zoom`/`screen_shake` clip next to untouched clip) triggered `_concat_signature` SAR mismatch; fixed by adding final `setsar=1` in `compile_clip_filter_graph()` and `,setsar=1` in `manual_export.py` Case 4.
-3. Audio-only SFX + Lossless video stream copy left a dangling `[v1]setsar=1[v2]` chain when stripping video filters; fixed cleanly by adding `include_video: bool = True` to `compile_clip_filter_graph()` so Case 2 compiles an audio-only graph with zero string splitting.
-4. Visual inspection of native UI captures caught `CompositionOverviewWidget` orange transition badges overlapping `"Clip 2"` text and `inspector_form_widget` showing a grey box in Light theme; fixed in `editing_review.py` and re-verified visually across Dark, Light, and Narrow captures.
