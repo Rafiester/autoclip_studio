@@ -23,17 +23,28 @@ from PySide6.QtWidgets import (
 )
 
 from .caption_qc import CAPTION_QC_LOG_PREFIX
-from .captions import TEMPLATE_DEFAULT, TEMPLATES
-from .clip_cleanup import delete_clips_transaction, open_clip_file, reveal_in_file_manager
+from .captions import (
+    CAPTION_Y_MAX, CAPTION_Y_MIN, DEFAULT_CAPTION_Y_RATIO, PLATFORM_SAFE_AREAS,
+    TEMPLATE_DEFAULT, TEMPLATES,
+)
+from .clip_cleanup import (
+    delete_clips_transaction,
+    open_clip_file,
+    open_clip_file_checked,
+    resolve_clip_path,
+    reveal_in_file_manager,
+    reveal_in_file_manager_checked,
+)
 from .config import SettingsStore, credential_store_name
 from .database import Database
 from .dependencies import check_feature_dependencies, has_missing_dependencies
 from .diagnostics import LOG, SUCCESS, log_error, redact
 from .download_state import cleanup_workspace, download_coordinator, format_cooldown
+from .highlights import clip_needs_indonesian_translation, translate_clips_metadata_to_indonesian
 from .media import DownloadProgress, is_youtube_url, youtube_id, youtube_source_error
 from .models import DEFAULT_TRANSCRIPTION_MODEL, ProjectOptions
 from .paths import APP_ROOT, CACHE_DIR, LOG_DIR, OUTPUT_DIR, asset_path, ensure_directories
-from .pipeline import Pipeline
+from .pipeline import Pipeline, map_download_overall_progress, map_speech_overall_progress
 from .project_naming import derive_project_name, resolve_existing_project_output_dir
 from .providers import AIProvider, ProviderError
 from .publishing import FacebookPublishingService
@@ -57,8 +68,8 @@ from .ui.log_view import LogView
 from .ui.motion import AnimatedChevronToggle, BusySpinner, MOTION, animate_collapsible
 from .ui.performance_view import PerformanceView
 from .ui.project_workspace import (
-    OutputComposition, ProjectActionBar, ProjectChoices, ResponsiveProjectPair,
-    ResponsiveSubtitleRow, SourceHeroPreview,
+    OutputComposition, OutputSummaryPanel, ProjectActionBar, ProjectChoices,
+    ResponsiveProjectPair, ResponsiveProjectWorkspace, ResponsiveSubtitleRow, SourceHeroPreview,
 )
 from .ui.publishing_workspace import PublishingStudio
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
@@ -147,6 +158,9 @@ class MainWindow(QMainWindow):
         self.clip_rows: list[dict] | None = None
         self.queue_paused = False
         self._active_project_id: str | None = None
+        self._active_job_progress: int = 0
+        self._active_job_stage: str = ""
+        self._active_job_stage_detail: str = ""
         self._completed_popups_shown: set[str] = set()
         self._active_completion_dialog: JobCompletedDialog | None = None
         self.closing = False
@@ -158,6 +172,8 @@ class MainWindow(QMainWindow):
         self._model_load_seq = 0
         self._deps_banner_dismissed = False
         self._deps_check_thread: FunctionThread | None = None
+        self._metadata_translate_thread: FunctionThread | None = None
+        self._translated_attempt_ids: set[str] = set()
         self.thumb_runner = ThumbnailTaskRunner(self.settings.performance().profile, self)
         self.thumb_runner.completed.connect(self._on_thumbnail_ready)
         self.thumb_runner.failed.connect(self._on_thumbnail_failed)
@@ -474,7 +490,7 @@ class MainWindow(QMainWindow):
             self._populate_resolution_combo(str(self.resolution.currentData() or "1080x1920"))
         if hasattr(self, "heatmap_widget"):
             self.heatmap_widget.apply_theme(resolved)
-        if hasattr(self, "project_config_shortcut"):
+        if hasattr(self, "_source_tab_track"):
             self._style_project_actions()
         if hasattr(self, "dependency_view"):
             self.dependency_view.apply_theme(resolved)
@@ -487,6 +503,8 @@ class MainWindow(QMainWindow):
             )
         if hasattr(self, "queue_overview"):
             self.queue_overview.apply_theme(resolved)
+        if hasattr(self, "queue_pause_header_btn"):
+            self._sync_queue_header_buttons()
         if hasattr(self, "active_job_card"):
             self.active_job_card.apply_theme(resolved)
         if hasattr(self, "queue_panel"):
@@ -536,17 +554,36 @@ class MainWindow(QMainWindow):
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         return label
 
+    @staticmethod
+    def _project_section_card(title: str = "") -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame(objectName="projectSectionCard")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+        if title:
+            layout.addWidget(VectorLabel(title, objectName="projectSectionTitle"))
+        return card, layout
+
     def _project_page(self) -> QWidget:
         outer = QWidget()
         page = QVBoxLayout(outer)
-        page.setContentsMargins(SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["lg"])
+        page.setContentsMargins(SPACING["lg"], SPACING["ms"], SPACING["lg"], SPACING["ms"])
         page.setSpacing(0)
-        page.addWidget(self._project_wrapping_label("Project", object_name="pageTitle"))
-        page.addSpacing(SPACING["ms"])
+
+        header = QVBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(4)
+        header.addWidget(self._project_wrapping_label("Project", object_name="pageTitle"))
+
         self.project_tabs = QTabBar(objectName="projectWorkflows")
         self.project_tabs.setExpanding(False)
         self.project_tabs.addTab("AI Auto Clipping")
         self.project_tabs.addTab("Manual Clipping")
+        header.addWidget(self.project_tabs, alignment=Qt.AlignmentFlag.AlignLeft)
+        header.addWidget(QFrame(objectName="projectTabDivider"))
+        page.addLayout(header)
+
         self.project_workflows = QStackedWidget()
         self.project_workflows.addWidget(self._auto_clipping_page())
         self.manual_tab = QWidget()
@@ -554,7 +591,6 @@ class MainWindow(QMainWindow):
         self.project_workflows.addWidget(self.manual_tab)
         self.project_tabs.currentChanged.connect(self._mount_manual_clipping)
         self.project_tabs.currentChanged.connect(self.project_workflows.setCurrentIndex)
-        page.addWidget(self.project_tabs, alignment=Qt.AlignmentFlag.AlignLeft)
         page.addWidget(self.project_workflows, 1)
         return outer
 
@@ -573,7 +609,8 @@ class MainWindow(QMainWindow):
         outer = QWidget()
         page = QVBoxLayout(outer)
         page.setContentsMargins(0, SPACING["ms"], 0, 0)
-        page.setSpacing(0)
+        page.setSpacing(SPACING["sm"])
+
         scroll = QScrollArea()
         self.project_scroll = scroll
         self._project_scroll_anchor: tuple[int, int] | None = None
@@ -583,66 +620,77 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
         content = QWidget()
         form = QVBoxLayout(content)
-        form.setContentsMargins(0, 0, 0, SPACING["xl"])
-        form.setSpacing(SPACING["md"])
-        source_group = SectionCard("Source video", vector_text=True)
-        source_layout = source_group.body_layout()
-        source_layout.setSpacing(SPACING["md"])
+        form.setContentsMargins(0, 0, 4, SPACING["md"])
+        form.setSpacing(SPACING["ms"])
 
-        # 2. Large full-width video thumbnail
-        self.source_hero = SourceHeroPreview()
-        source_layout.addWidget(self.source_hero)
+        # ── 1. Source Video Card ──────────────────────────────────────────────
+        source_group, source_layout = self._project_section_card()
+        source_header = QHBoxLayout()
+        source_header.setContentsMargins(0, 0, 0, 0)
+        source_header.setSpacing(SPACING["sm"])
+        source_header.addWidget(VectorLabel("Source video", objectName="projectSectionTitle"))
+        source_header.addStretch(1)
 
-        # 3. Video metadata and source status (directly underneath the thumbnail)
-        meta_block = QVBoxLayout()
-        meta_block.setContentsMargins(0, 0, 0, 0)
-        meta_block.setSpacing(3)
-        self.source_meta_title = self._project_wrapping_label("No video selected", object_name="cardTitle")
-        self.source_meta_channel = self._project_wrapping_label("", object_name="muted")
-        self.source_meta_channel.hide()
-        self.source_meta_stats = self._project_wrapping_label(
-            "Video title, duration, and resolution will appear here.", object_name="helperText",
-        )
-        meta_block.addWidget(self.source_meta_title)
-        meta_block.addWidget(self.source_meta_channel)
-        meta_block.addWidget(self.source_meta_stats)
-        source_layout.addLayout(meta_block)
-
-        # 4. Full-width 50/50 source type segmented control
+        # Compact inline segmented control in section header
         self._source_tab_track = QFrame(objectName="sourceSegmentedTrack")
         tab_bar = QHBoxLayout(self._source_tab_track)
-        tab_bar.setContentsMargins(4, 4, 4, 4)
-        tab_bar.setSpacing(4)
+        tab_bar.setContentsMargins(3, 3, 3, 3)
+        tab_bar.setSpacing(2)
         self.youtube_tab_btn = QPushButton("YouTube Link", objectName="sourceSegment")
         self.youtube_tab_btn.setCheckable(True)
         self.youtube_tab_btn.setChecked(True)
         self.youtube_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.youtube_tab_btn.setFixedHeight(36)
-        self.youtube_tab_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.youtube_tab_btn.setFixedHeight(28)
         self.local_tab_btn = QPushButton("Local File", objectName="sourceSegment")
         self.local_tab_btn.setCheckable(True)
         self.local_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.local_tab_btn.setFixedHeight(36)
-        self.local_tab_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.local_tab_btn.setFixedHeight(28)
         sources = QButtonGroup(source_group)
         sources.addButton(self.youtube_tab_btn)
         sources.addButton(self.local_tab_btn)
         self.youtube_tab_btn.clicked.connect(lambda: self.set_source_tab(0))
         self.local_tab_btn.clicked.connect(lambda: self.set_source_tab(1))
-        tab_bar.addWidget(self.youtube_tab_btn, 1)
-        tab_bar.addWidget(self.local_tab_btn, 1)
-        source_layout.addWidget(self._source_tab_track)
+        tab_bar.addWidget(self.youtube_tab_btn)
+        tab_bar.addWidget(self.local_tab_btn)
+        source_header.addWidget(self._source_tab_track, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        source_layout.addLayout(source_header)
 
-        # 5. URL or local file input form
+        # Compact horizontal preview thumbnail + inline metadata
+        media_row = QHBoxLayout()
+        media_row.setContentsMargins(0, 0, 0, 0)
+        media_row.setSpacing(SPACING["ms"])
+        self.source_hero = SourceHeroPreview()
+        media_row.addWidget(self.source_hero, 0, Qt.AlignmentFlag.AlignTop)
+
+        meta_block = QVBoxLayout()
+        meta_block.setContentsMargins(0, 2, 0, 2)
+        meta_block.setSpacing(3)
+        self.source_meta_title = self._project_wrapping_label("No video selected", object_name="cardTitle")
+        self.source_meta_channel = self._project_wrapping_label("", object_name="muted")
+        self.source_meta_channel.hide()
+        self.source_meta_stats = self._project_wrapping_label(
+            "Paste a YouTube link or choose a local file to inspect duration and resolution.",
+            object_name="helperText",
+        )
+        meta_block.addWidget(self.source_meta_title)
+        meta_block.addWidget(self.source_meta_channel)
+        meta_block.addWidget(self.source_meta_stats)
+        meta_block.addStretch(1)
+        media_row.addLayout(meta_block, 1)
+        source_layout.addLayout(media_row)
+
+        # Input URL or local file row
         self.source_stack = QStackedWidget()
-        # Tab 0: YouTube Link
         yt_pane = QWidget()
         yt_layout = QVBoxLayout(yt_pane)
         yt_layout.setContentsMargins(0, 0, 0, 0)
-        yt_layout.setSpacing(SPACING["sm"])
+        yt_layout.setSpacing(SPACING["xs"])
         self.source_input = QLineEdit()
+        self.source_input.setFixedHeight(34)
         self.source_input.setAccessibleName("YouTube video URL")
         self.source_input.setPlaceholderText("Paste a YouTube video or Shorts URL…")
         self.youtube_preview = YouTubePreview()
@@ -655,8 +703,11 @@ class MainWindow(QMainWindow):
         self.youtube_load = self.youtube_preview.retry
         self.youtube_load.setText("Load preview")
         self.youtube_load.setObjectName("")
+        self.youtube_load.setFixedHeight(34)
+        self.youtube_load.setMinimumWidth(112)
         self.youtube_load.setEnabled(False)
         self.youtube_remove = QPushButton("Remove", objectName="subtle")
+        self.youtube_remove.setFixedHeight(34)
         self.youtube_remove.setAccessibleName("Remove YouTube source")
         self.youtube_remove.clicked.connect(self.source_input.clear)
         self.youtube_remove.hide()
@@ -671,16 +722,17 @@ class MainWindow(QMainWindow):
         self.source_input.textChanged.connect(self.youtube_preview.set_source)
         self.source_stack.addWidget(yt_pane)
 
-        # Tab 1: Local File
         local_pane = QWidget()
         local_layout = QVBoxLayout(local_pane)
         local_layout.setContentsMargins(0, 0, 0, 0)
-        local_layout.setSpacing(SPACING["sm"])
+        local_layout.setSpacing(SPACING["xs"])
         self.local_drop_zone = LocalVideoDropZone()
+        self.local_drop_zone.browse_btn.setFixedHeight(34)
         self.local_drop_zone.browse_requested.connect(self.browse_source)
         self.local_drop_zone.file_dropped.connect(self._set_local_source)
         local_layout.addWidget(self.local_drop_zone)
         self.local_source_input = QLineEdit()
+        self.local_source_input.setFixedHeight(34)
         self.local_source_input.setAccessibleName("Local video file path")
         self.local_source_input.setAcceptDrops(False)
         self.local_source_input.setPlaceholderText("Choose or drop a local video…")
@@ -688,6 +740,7 @@ class MainWindow(QMainWindow):
         local_row = self.local_drop_zone.row
         local_row.insertWidget(0, self.local_source_input, 1)
         self.local_remove = QPushButton("Remove", objectName="subtle")
+        self.local_remove.setFixedHeight(34)
         self.local_remove.setAccessibleName("Remove local video")
         self.local_remove.clicked.connect(lambda: self._set_local_source(""))
         self.local_remove.hide()
@@ -701,11 +754,11 @@ class MainWindow(QMainWindow):
         self.source_stack.addWidget(local_pane)
         source_layout.addWidget(self.source_stack)
 
-        # 6. Audience Replay visualization (immediately below source input form)
+        # Compact contextual Audience Replay strip (expands when heatmap data is available)
         self.heatmap_widget = AudienceHeatmapWidget()
         source_layout.addWidget(self.heatmap_widget)
 
-        # 7. Compact side-by-side subtitle options
+        # Compact Transcription & Subtitle options row
         source_layout.addWidget(QFrame(objectName="divider"))
         self.use_yt_subtitles_check = QCheckBox("Use YouTube subtitles")
         self.use_yt_subtitles_check.setChecked(bool(self.settings.project_defaults().get("use_youtube_subtitles", False)))
@@ -723,21 +776,23 @@ class MainWindow(QMainWindow):
         )
         source_layout.addWidget(self.subtitle_options_row)
 
-        # 8. Conditional external subtitle file input
         self.srt_panel = QWidget(objectName="projectSrtFields")
         srt_layout = QVBoxLayout(self.srt_panel)
-        srt_layout.setContentsMargins(0, 0, 0, 0)
+        srt_layout.setContentsMargins(0, 2, 0, 0)
         srt_layout.setSpacing(SPACING["xs"])
         srt_row = QHBoxLayout()
         srt_row.setContentsMargins(0, 0, 0, 0)
-        srt_row.setSpacing(8)
+        srt_row.setSpacing(SPACING["sm"])
         self.srt_input = QLineEdit()
+        self.srt_input.setFixedHeight(34)
         self.srt_input.setAccessibleName("Subtitle .srt file path")
         self.srt_input.setPlaceholderText("Choose an .srt file…")
         self.srt_input.textChanged.connect(self._validate_srt_inputs)
         srt_browse = QPushButton("Browse")
+        srt_browse.setFixedHeight(34)
         srt_browse.clicked.connect(self.browse_srt)
         self.srt_offset = protect_from_wheel(QDoubleSpinBox())
+        self.srt_offset.setFixedHeight(34)
         self.srt_offset.setRange(-60.0, 60.0)
         self.srt_offset.setSingleStep(0.25)
         self.srt_offset.setDecimals(2)
@@ -746,7 +801,7 @@ class MainWindow(QMainWindow):
         self.srt_offset.valueChanged.connect(self._validate_srt_inputs)
         srt_row.addWidget(self.srt_input, 1)
         srt_row.addWidget(srt_browse)
-        offset_label = VectorLabel("Offset")
+        offset_label = VectorLabel("Offset", objectName="projectFieldLabel")
         offset_label.setBuddy(self.srt_offset)
         self.srt_offset.setAccessibleName("Subtitle offset")
         srt_row.addWidget(offset_label)
@@ -760,13 +815,15 @@ class MainWindow(QMainWindow):
         source_layout.addWidget(self.srt_panel)
         self.set_source_tab(0)
         form.addWidget(source_group)
+
+        # ── 2. Clip Settings Card ─────────────────────────────────────────────
         proj_defaults = self.settings.project_defaults()
-        settings_group = SectionCard("Clip settings", vector_text=True)
-        settings_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        settings_layout = settings_group.body_layout()
+        settings_group, settings_layout = self._project_section_card("Clip settings")
         self.clip_count = configure_input(self._spin(1, 10, int(proj_defaults.get("clip_count", 3))))
         self.min_duration = configure_input(self._spin(10, 120, int(proj_defaults.get("min_duration", 25)), " sec"))
         self.max_duration = configure_input(self._spin(15, 180, int(proj_defaults.get("max_duration", 60)), " sec"))
+        self.min_duration.setFixedHeight(34)
+        self.max_duration.setFixedHeight(34)
         self.resolution = configure_rich_combo(configure_input(QComboBox(), min_contents_length=28))
         self.resolution.setParent(settings_group)
         self.resolution.hide()
@@ -781,32 +838,40 @@ class MainWindow(QMainWindow):
         self.min_duration.valueChanged.connect(self._persist_project_preferences)
         self.max_duration.valueChanged.connect(self._persist_project_preferences)
         self.resolution.currentIndexChanged.connect(self._persist_project_preferences)
+
+        # Coordinated row: Number of clips (left) + Clip duration range (right)
+        count_pane = QWidget(objectName="projectCountPane")
+        count_fields = QVBoxLayout(count_pane)
+        count_fields.setContentsMargins(0, 0, 0, 0)
+        count_fields.setSpacing(6)
+        count_fields.addWidget(VectorLabel("Number of clips", objectName="projectFieldLabel"))
         counts = QHBoxLayout()
         counts.setContentsMargins(0, 0, 0, 0)
-        counts.setSpacing(SPACING["sm"])
+        counts.setSpacing(6)
         self.clip_count.setObjectName("centeredSpin")
         self.clip_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if self.clip_count.lineEdit() is not None:
             self.clip_count.lineEdit().setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.clip_count.setAccessibleName("Custom number of clips")
-        self.clip_count.setFixedSize(96, 36)
+        self.clip_count.setFixedSize(82, 34)
         preset_group = QButtonGroup(settings_group)
         presets = {}
         for count in (3, 4, 6, 10):
             button = QPushButton(str(count), objectName="clipCountPreset", checkable=True)
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setAccessibleName(f"{count} clips")
             button.clicked.connect(lambda _checked=False, value=count: self.clip_count.setValue(value))
             preset_group.addButton(button)
             presets[count] = button
             counts.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
-        counts.addSpacing(SPACING["xs"])
-        custom_label = VectorLabel("Custom", objectName="muted")
+        counts.addSpacing(2)
+        custom_label = VectorLabel("Custom", objectName="helperText")
         custom_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         custom_label.setBuddy(self.clip_count)
         counts.addWidget(custom_label, 0, Qt.AlignmentFlag.AlignVCenter)
         counts.addWidget(self.clip_count, 0, Qt.AlignmentFlag.AlignVCenter)
-        counts.addStretch()
+        counts.addStretch(1)
 
         def sync_count(count: int) -> None:
             preset_group.setExclusive(False)
@@ -816,59 +881,60 @@ class MainWindow(QMainWindow):
 
         self.clip_count.valueChanged.connect(sync_count)
         sync_count(self.clip_count.value())
-        count_fields = QVBoxLayout()
-        count_fields.setSpacing(SPACING["xs"])
-        count_fields.addWidget(VectorLabel("Number of clips"))
         count_fields.addLayout(counts)
-        settings_layout.addLayout(count_fields)
+
+        duration_pane = QWidget(objectName="projectDurationPane")
+        duration_fields = QVBoxLayout(duration_pane)
+        duration_fields.setContentsMargins(0, 0, 0, 0)
+        duration_fields.setSpacing(6)
+        duration_fields.addWidget(VectorLabel("Clip duration (min – max)", objectName="projectFieldLabel"))
         duration_row = QHBoxLayout()
-        duration_row.setSpacing(SPACING["ms"])
-        for label, widget in (
-            ("Minimum duration", self.min_duration), ("Maximum duration", self.max_duration),
-        ):
-            field = QVBoxLayout()
-            field.setSpacing(SPACING["xs"])
-            heading = VectorLabel(label)
-            heading.setBuddy(widget)
-            field.addWidget(heading)
-            widget.setAccessibleName(label)
-            field.addWidget(widget)
-            duration_row.addLayout(field, 1)
-        settings_layout.addLayout(duration_row)
+        duration_row.setContentsMargins(0, 0, 0, 0)
+        duration_row.setSpacing(8)
+        self.min_duration.setAccessibleName("Minimum duration")
+        self.max_duration.setAccessibleName("Maximum duration")
+        duration_row.addWidget(self.min_duration, 1)
+        dash_lbl = VectorLabel("–", objectName="muted")
+        dash_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        duration_row.addWidget(dash_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        duration_row.addWidget(self.max_duration, 1)
+        duration_fields.addLayout(duration_row)
+
+        self.project_settings_pair = ResponsiveProjectPair(
+            count_pane, duration_pane, breakpoint=500, stretches=(1, 1),
+        )
+        settings_layout.addWidget(self.project_settings_pair)
+
         format_fields = QVBoxLayout()
-        format_fields.setSpacing(SPACING["sm"])
-        format_fields.addWidget(VectorLabel("Output format"))
+        format_fields.setContentsMargins(0, 2, 0, 0)
+        format_fields.setSpacing(6)
+        format_fields.addWidget(VectorLabel("Output format", objectName="projectFieldLabel"))
         choices = [(value, title.split(" (", 1)[0],
-                    f"{value.replace('x', ' × ')} px · {ratio}\n{description}", ratio)
+                    f"{value.replace('x', ' × ')} · {ratio}\n{description}", ratio)
                    for value, ratio, title, description, _recommended in self._OUTPUT_FORMATS]
         self.project_formats = ProjectChoices(self.resolution, choices, self._aspect_ratio_tile_icon, formats=True)
         format_fields.addWidget(self.project_formats)
         settings_layout.addLayout(format_fields)
-        settings_layout.addStretch(1)
-        self.project_output_panel = SectionCard("Output preview", vector_text=True)
-        self.project_output_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        preview_layout = self.project_output_panel.body_layout()
-        preview_layout.setSpacing(SPACING["sm"])
-        self.project_output_spec = VectorLabel(objectName="muted")
-        preview_layout.addWidget(self.project_output_spec)
-        self.project_composition = OutputComposition()
-        preview_layout.addWidget(self.project_composition, 1)
-        self.project_output_note = self._project_wrapping_label("Composition guide", object_name="helperText")
-        self.project_output_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_layout.addWidget(self.project_output_note)
-        automation = SectionCard("Framing and captions", vector_text=True)
+        form.addWidget(settings_group)
+
+        # ── 3. Framing and Captions Card ──────────────────────────────────────
+        automation, auto_layout = self._project_section_card("Framing and captions")
+        auto_layout.addWidget(VectorLabel("Caption styling", objectName="projectSubheading"))
         creative_panes = []
         for name in ("projectFramingFields", "projectCaptionFields"):
             pane = QWidget(objectName=name)
-            layout = configure_form_layout(QFormLayout(pane), vertical_spacing=SPACING["sm"])
+            layout = configure_form_layout(QFormLayout(pane), vertical_spacing=8)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
             creative_panes.append((pane, layout))
         (framing_fields, self._project_framing_form), (caption_fields, self._project_caption_form) = creative_panes
-        self.project_creative_pair = ResponsiveProjectPair(framing_fields, caption_fields,
-                                                            breakpoint=690, stretches=(1, 1))
-        automation.body_layout().addWidget(self.project_creative_pair)
+        self.project_creative_pair = ResponsiveProjectPair(
+            framing_fields, caption_fields, breakpoint=520, stretches=(1, 1),
+        )
+        auto_layout.addWidget(self.project_creative_pair)
+
         self.reframe_combo = configure_rich_combo(configure_input(QComboBox()))
+        self.reframe_combo.setFixedHeight(34)
         _reframe_descs = {
             "auto": ("crop", "Single-speaker 9:16 portrait tracking (Recommended)", True),
             "active_speaker": ("audio-lines", "Focus on the currently speaking host", False),
@@ -887,7 +953,9 @@ class MainWindow(QMainWindow):
         saved_reframe = str(proj_defaults.get("reframe_mode", "auto"))
         reframe_idx = self.reframe_combo.findData(saved_reframe)
         self.reframe_combo.setCurrentIndex(reframe_idx if reframe_idx >= 0 else 0)
+
         self.reframe_style_combo = configure_rich_combo(configure_input(QComboBox()))
+        self.reframe_style_combo.setFixedHeight(34)
         _style_descs = {
             "natural": ("scale", "Balanced editorial switching", True),
             "stable": ("sliders-horizontal", "Longer holds, fewer camera cuts", False),
@@ -905,56 +973,136 @@ class MainWindow(QMainWindow):
         )
         self.reframe_style_combo.setEnabled((self.reframe_combo.currentData() or "auto") not in ("off", "fit_original"))
         self.reframe_style_combo.currentIndexChanged.connect(self._persist_project_preferences)
+
         self.face_tracking = QCheckBox("Auto face tracking")
         self.face_tracking.setChecked((self.reframe_combo.currentData() or "auto") != "off")
-        self.face_tracking.hide()  # Preserved for API compatibility; synchronized with Smart Reframing selector
+        self.face_tracking.hide()
         self.reframe_combo.currentIndexChanged.connect(self._on_reframe_mode_changed)
+
         self.captions = QCheckBox("Animated word captions")
         self.captions.setChecked(bool(proj_defaults.get("captions", True)))
         self.captions.toggled.connect(self._on_project_captions_toggled)
         self._caption_anim_box = QFrame(objectName="captionAnimationRow")
-        self._caption_anim_box.setFixedHeight(36)
+        self._caption_anim_box.setFixedHeight(34)
         caption_anim_lay = QHBoxLayout(self._caption_anim_box)
-        caption_anim_lay.setContentsMargins(12, 0, 12, 0)
+        caption_anim_lay.setContentsMargins(10, 0, 10, 0)
         caption_anim_lay.setSpacing(0)
         caption_anim_lay.addWidget(self.captions)
         caption_anim_lay.addStretch(1)
 
         self.template_combo = configure_input(QComboBox())
+        self.template_combo.setFixedHeight(34)
         self.template_combo.addItems(TEMPLATES.keys())
         self.template_combo.setCurrentText(self.default_template())
         self.template_combo.currentTextChanged.connect(self._on_project_template_changed)
-        reframe_lbl = VectorLabel("Smart reframing")
+
+        reframe_lbl = VectorLabel("Smart reframing", objectName="projectFieldLabel")
         reframe_lbl.setBuddy(self.reframe_combo)
-        reframe_style_lbl = VectorLabel("Reframing style")
+        reframe_style_lbl = VectorLabel("Reframing style", objectName="projectFieldLabel")
         reframe_style_lbl.setBuddy(self.reframe_style_combo)
-        template_lbl = VectorLabel("Caption template")
+        template_lbl = VectorLabel("Caption template", objectName="projectFieldLabel")
         template_lbl.setBuddy(self.template_combo)
-        anim_lbl = VectorLabel("Caption animation")
+        anim_lbl = VectorLabel("Caption animation", objectName="projectFieldLabel")
         self._project_framing_form.addRow(reframe_lbl, self.reframe_combo)
         self._project_framing_form.addRow(reframe_style_lbl, self.reframe_style_combo)
         self._project_caption_form.addRow(template_lbl, self.template_combo)
         self._project_caption_form.addRow(anim_lbl, self._caption_anim_box)
 
-        automation.body_layout().addWidget(QFrame(objectName="divider"))
-        self.caption_status_note = self._project_wrapping_label("", object_name="helperText")
-        automation.body_layout().addWidget(self.caption_status_note)
-        self._sync_caption_controls_state(self.captions.isChecked())
+        auto_layout.addWidget(QFrame(objectName="divider"))
 
-        self.project_settings_pair = ResponsiveProjectPair(
-            settings_group, self.project_output_panel, equal_height=True,
+        # Bottom section — Caption Positioning
+        pos_header = QHBoxLayout()
+        pos_header.setContentsMargins(0, 0, 0, 0)
+        pos_header.setSpacing(SPACING["sm"])
+        pos_header.addWidget(VectorLabel("Caption positioning", objectName="projectSubheading"), 0, Qt.AlignmentFlag.AlignVCenter)
+        pos_header.addStretch(1)
+        self.reset_caption_position_btn = QPushButton("Reset to Default", objectName="compactButton")
+        self.reset_caption_position_btn.setFixedHeight(26)
+        self.reset_caption_position_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reset_caption_position_btn.setAccessibleName("Reset caption position to default")
+        self.reset_caption_position_btn.setToolTip("Restore default 73% chest height, face avoidance, and safe area guide.")
+        self.reset_caption_position_btn.clicked.connect(self.reset_project_caption_positioning)
+        pos_header.addWidget(self.reset_caption_position_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        auto_layout.addLayout(pos_header)
+
+        pos_left = QWidget(objectName="projectPosSliderPane")
+        pos_left_lay = QVBoxLayout(pos_left)
+        pos_left_lay.setContentsMargins(0, 0, 0, 0)
+        pos_left_lay.setSpacing(6)
+        slider_hdr = QHBoxLayout()
+        slider_hdr.setContentsMargins(0, 0, 0, 0)
+        slider_hdr.setSpacing(8)
+        slider_field_lbl = VectorLabel("Vertical position", objectName="projectFieldLabel")
+        self.caption_y_value_label = VectorLabel("73%", objectName="projectSummaryValue")
+        self.caption_y_value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        slider_hdr.addWidget(slider_field_lbl)
+        slider_hdr.addStretch(1)
+        slider_hdr.addWidget(self.caption_y_value_label)
+        pos_left_lay.addLayout(slider_hdr)
+        self.caption_y_slider = protect_from_wheel(QSlider(Qt.Orientation.Horizontal))
+        self.caption_y_slider.setRange(round(CAPTION_Y_MIN * 100), round(CAPTION_Y_MAX * 100))
+        self.caption_y_slider.setSingleStep(1)
+        self.caption_y_slider.setPageStep(5)
+        self.caption_y_slider.setFixedHeight(32)
+        self.caption_y_slider.setAccessibleName("Caption vertical position slider")
+        self.caption_y_slider.setToolTip("Adjust vertical caption placement (default 73% sits below speaker faces).")
+        slider_field_lbl.setBuddy(self.caption_y_slider)
+        pos_left_lay.addWidget(self.caption_y_slider)
+
+        pos_right = QWidget(objectName="projectPosPlatformPane")
+        pos_right_lay = QVBoxLayout(pos_right)
+        pos_right_lay.setContentsMargins(0, 0, 0, 0)
+        pos_right_lay.setSpacing(6)
+        platform_lbl = VectorLabel("Platform guide", objectName="projectFieldLabel")
+        self.caption_safe_platform_combo = configure_input(QComboBox())
+        self.caption_safe_platform_combo.setFixedHeight(34)
+        self.caption_safe_platform_combo.setAccessibleName("Platform safe area preset")
+        self.caption_safe_platform_combo.setToolTip("Select target platform UI safe-area bounds for placement and preview.")
+        for key, safe in PLATFORM_SAFE_AREAS.items():
+            self.caption_safe_platform_combo.addItem(safe.label, key)
+        platform_lbl.setBuddy(self.caption_safe_platform_combo)
+        pos_right_lay.addWidget(platform_lbl)
+        pos_right_lay.addWidget(self.caption_safe_platform_combo)
+
+        self.project_pos_pair = ResponsiveProjectPair(
+            pos_left, pos_right, breakpoint=520, stretches=(1, 1),
         )
-        form.addWidget(self.project_settings_pair)
+        auto_layout.addWidget(self.project_pos_pair)
+
+        self.caption_avoid_faces_check = QCheckBox("Avoid Covering Faces")
+        self.caption_avoid_faces_check.setToolTip(
+            "Uses detected face tracking zones to keep subtitles clear of visible speakers."
+        )
+        self.caption_safe_area_check = QCheckBox("Show Platform Safe Area")
+        self.caption_safe_area_check.setToolTip(
+            "Overlays platform UI bounds in the composition preview (never burned into export)."
+        )
+        self.caption_pos_toggles_row = ResponsiveSubtitleRow(
+            self.caption_avoid_faces_check, self.caption_safe_area_check,
+        )
+        auto_layout.addWidget(self.caption_pos_toggles_row)
+
+        self.set_project_caption_positioning(*self.settings.caption_positioning())
+        self.caption_y_slider.valueChanged.connect(self._on_project_caption_positioning_changed)
+        self.caption_avoid_faces_check.toggled.connect(self._on_project_caption_positioning_changed)
+        self.caption_safe_area_check.toggled.connect(self._on_project_caption_positioning_changed)
+        self.caption_safe_platform_combo.currentIndexChanged.connect(self._on_project_caption_positioning_changed)
+
+        self.caption_status_note = self._project_wrapping_label("", object_name="helperText")
+        auto_layout.addWidget(self.caption_status_note)
+        self._sync_caption_controls_state(self.captions.isChecked())
         form.addWidget(automation)
-        hl_group = SectionCard("Highlight Detection", vector_text=True)
-        self._highlight_form = configure_form_layout(QFormLayout(), vertical_spacing=SPACING["sm"])
+
+        # ── 4. Highlight Detection Card ───────────────────────────────────────
+        hl_group, hl_layout = self._project_section_card("Highlight detection")
+        self._highlight_form = configure_form_layout(QFormLayout(), vertical_spacing=8)
         self.highlight_mode_combo = configure_input(QComboBox(hl_group))
         self.highlight_mode_combo.hide()
         modes = [
             ("smart", "Smart Detection", "Local analysis · No API key", "zap"),
             ("ai", "AI Analysis", "Context-aware AI selection", "brain"),
-            ("most_replayed", "Most Replayed", "YouTube audience activity", "chart-no-axes-column"),
-            ("hybrid", "Hybrid Analysis", "AI and replay signals", "layers"),
+            ("most_replayed", "Most Replayed", "YouTube audience peaks", "chart-no-axes-column"),
+            ("hybrid", "Hybrid Analysis", "AI + replay signals", "layers"),
         ]
         for mode, label, _description, _icon in modes:
             self.highlight_mode_combo.addItem(label, mode)
@@ -966,22 +1114,33 @@ class MainWindow(QMainWindow):
         self.highlight_mode_combo.setCurrentIndex(hl_idx)
         self.highlight_mode_combo.currentIndexChanged.connect(self._on_highlight_mode_changed)
         self.project_modes = ProjectChoices(self.highlight_mode_combo, modes, lucide_icon)
-        hl_group.body_layout().addWidget(self.project_modes)
-        hl_group.body_layout().addLayout(self._highlight_form)
+        hl_layout.addWidget(self.project_modes)
+
+        # Compact inline contextual guidance bar with action buttons right beside message
+        self.highlight_notice_box = QFrame(objectName="projectInlineNotice")
+        notice_row = QHBoxLayout(self.highlight_notice_box)
+        notice_row.setContentsMargins(10, 7, 10, 7)
+        notice_row.setSpacing(SPACING["sm"])
         self.highlight_mode_note = self._project_wrapping_label("", object_name="muted")
         self.highlight_recovery = QWidget(objectName="projectReplayActions")
         recovery_actions = QHBoxLayout(self.highlight_recovery)
         recovery_actions.setContentsMargins(0, 0, 0, 0)
+        recovery_actions.setSpacing(6)
         self.highlight_switch_smart = QPushButton("Switch to Smart Detection", objectName="compactButton")
+        self.highlight_switch_smart.setCursor(Qt.CursorShape.PointingHandCursor)
         self.highlight_switch_smart.clicked.connect(lambda: self._select_highlight_mode("smart"))
         self.highlight_switch_ai = QPushButton("Use AI Analysis", objectName="compactButton")
+        self.highlight_switch_ai.setCursor(Qt.CursorShape.PointingHandCursor)
         self.highlight_switch_ai.clicked.connect(lambda: self._select_highlight_mode("ai"))
         recovery_actions.addWidget(self.highlight_switch_smart)
         recovery_actions.addWidget(self.highlight_switch_ai)
-        recovery_actions.addStretch()
+        notice_row.addWidget(self.highlight_mode_note, 1)
+        notice_row.addWidget(self.highlight_recovery, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        hl_layout.addWidget(self.highlight_notice_box)
+
         saved_ai_weight = max(0, min(100, int(proj_defaults.get("ai_weight_pct", 60))))
         self.hybrid_weight_spin = configure_input(self._spin(0, 100, saved_ai_weight, "% AI"))
-        self.hybrid_weight_spin.setFixedWidth(112)
+        self.hybrid_weight_spin.setFixedSize(112, 34)
         self.hybrid_weight_row = QWidget(objectName="projectHybridWeight")
         weights = QHBoxLayout(self.hybrid_weight_row)
         weights.setContentsMargins(0, 0, 0, 0)
@@ -993,37 +1152,47 @@ class MainWindow(QMainWindow):
         self.hybrid_weight_spin.setAccessibleName("Hybrid weighting")
         self.hybrid_weight_spin.setToolTip("Adjust Hybrid ranking weight between AI content score and audience replay score")
         self.hybrid_weight_spin.valueChanged.connect(self._on_hybrid_weight_changed)
-        self._highlight_form.addRow(self.highlight_mode_note)
-        self._highlight_form.addRow(self.highlight_recovery)
-        weighting_label = VectorLabel("Hybrid weighting")
+        weighting_label = VectorLabel("Hybrid weighting", objectName="projectFieldLabel")
         weighting_label.setBuddy(self.hybrid_weight_spin)
         self._highlight_form.addRow(weighting_label, self.hybrid_weight_row)
+        hl_layout.addLayout(self._highlight_form)
         self._on_highlight_mode_changed()
         form.addWidget(hl_group)
 
-        self.project_config_shortcut = QPushButton("Settings", objectName="projectSettingsShortcut")
-        self.project_config_shortcut.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.project_config_shortcut.setAccessibleName("Project settings shortcut")
-        self.project_config_shortcut.clicked.connect(self._open_project_settings)
-
-        self.project_job_summary = self._project_wrapping_label("", object_name="cardTitle")
-        self.project_readiness = self._project_wrapping_label("", object_name="muted")
-        self.generate_button = QPushButton("Generate Shorts", objectName="primary")
-        self.generate_button.clicked.connect(self.generate)
-        self.project_footer = ProjectActionBar(
-            self.project_job_summary, self.project_readiness, self.project_config_shortcut, self.generate_button,
-        )
-        form.addStretch()
+        # Fallback slot at bottom of left column for narrow windows (< 860px)
+        self._preview_fallback_layout = QVBoxLayout()
+        self._preview_fallback_layout.setContentsMargins(0, 0, 0, 0)
+        self._preview_fallback_layout.setSpacing(0)
+        form.addLayout(self._preview_fallback_layout)
+        form.addStretch(1)
         scroll.setWidget(content)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        page.addWidget(scroll, 1)
-        page.addSpacing(SPACING["lg"])
-        footer_row = QHBoxLayout()
-        footer_row.setContentsMargins(0, 0, 0, 0)
-        footer_row.setSpacing(0)
-        footer_row.addWidget(self.project_footer, 1)
-        footer_row.addSpacing(scroll.verticalScrollBar().sizeHint().width())
-        page.addLayout(footer_row)
+
+        # ── Docked Full-Height Right Inspector (Output & Generation) ──────────
+        self.generate_button = QPushButton("Generate Shorts", objectName="primary")
+        self.generate_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.generate_button.clicked.connect(self.generate)
+
+        self.project_output_panel = OutputSummaryPanel(
+            generate_button=self.generate_button,
+        )
+        self.project_output_spec = self.project_output_panel.spec_label
+        self.project_composition = self.project_output_panel.composition
+        self.project_composition.caption_y_picked.connect(self._on_preview_caption_y_picked)
+        self.project_output_note = self.project_output_panel.note_label
+        self.project_readiness = self.project_output_panel.status_label
+        self.project_footer = self.project_output_panel
+
+        self.project_workspace = ResponsiveProjectWorkspace(
+            scroll,
+            self.project_output_panel,
+            self._preview_fallback_layout,
+            breakpoint=920,
+            min_right_width=360,
+            max_right_width=420,
+            right_ratio=0.29,
+        )
+        page.addWidget(self.project_workspace, 1)
+
         for field in (self.source_input, self.local_source_input, self.srt_input):
             field.textChanged.connect(self._refresh_project_footer)
         self.source_stack.currentChanged.connect(self._refresh_project_footer)
@@ -1037,22 +1206,51 @@ class MainWindow(QMainWindow):
 
     def _style_project_actions(self) -> None:
         t = theme_manager().tokens
-        self.project_config_shortcut.setIcon(lucide_icon("settings", t["text_secondary"], 16))
+        if hasattr(self, "project_config_shortcut"):
+            self.project_config_shortcut.setIcon(lucide_icon("settings", t["text_secondary"], 15))
         if hasattr(self, "_source_tab_track"):
             yt_active = self.youtube_tab_btn.isChecked()
             self.youtube_tab_btn.setIcon(
-                lucide_icon("youtube", t["brand_selected_fg"] if yt_active else t["text_secondary"], 16)
+                lucide_icon("youtube", t["brand_selected_fg"] if yt_active else t["text_secondary"], 14)
             )
             self.local_tab_btn.setIcon(
-                lucide_icon("folder-open", t["brand_selected_fg"] if not yt_active else t["text_secondary"], 16)
+                lucide_icon("folder-open", t["brand_selected_fg"] if not yt_active else t["text_secondary"], 14)
             )
 
     def _queue_page(self) -> QWidget:
-        outer, page = self._page(
-            "Processing Queue",
-            "Monitor active media rendering, queued jobs, pipeline progress, and activity logs",
-        )
-        page.setSpacing(12)
+        outer = QWidget()
+        page = QVBoxLayout(outer)
+        page.setContentsMargins(SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["lg"])
+        page.setSpacing(SPACING["md"])
+
+        # Compact horizontal page header
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(SPACING["md"])
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(2)
+        title_col.addWidget(self._wrapping_label("Processing Queue", object_name="pageTitle"))
+        title_col.addWidget(self._wrapping_label("Track processing progress and manage your jobs.", object_name="muted"))
+        header.addLayout(title_col, 1)
+
+        header_actions = QHBoxLayout()
+        header_actions.setContentsMargins(0, 0, 0, 0)
+        header_actions.setSpacing(SPACING["sm"])
+        self.queue_pause_header_btn = QPushButton("Pause Queue", objectName="subtle")
+        self.queue_pause_header_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.queue_pause_header_btn.setFixedHeight(34)
+        self.queue_pause_header_btn.setMinimumWidth(134)
+        self.queue_pause_header_btn.clicked.connect(lambda: self.toggle_queue_paused(not self.queue_paused))
+        self.queue_new_project_btn = QPushButton("New Project", objectName="primary")
+        self.queue_new_project_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.queue_new_project_btn.setFixedHeight(34)
+        self.queue_new_project_btn.clicked.connect(lambda: self.show_page(self.PAGE_PROJECT))
+        header_actions.addWidget(self.queue_pause_header_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        header_actions.addWidget(self.queue_new_project_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addLayout(header_actions, 0)
+        header.setAlignment(header_actions, Qt.AlignmentFlag.AlignVCenter)
+        page.addLayout(header)
 
         self.queue_overview = QueueOverviewBar()
         self.queue_overview.pause_toggled.connect(self.toggle_queue_paused)
@@ -1075,17 +1273,50 @@ class MainWindow(QMainWindow):
         self.queue_panel = JobQueuePanel()
         self.queue_panel.selection_changed.connect(self._update_retry_button)
         self.queue_panel.action_triggered.connect(self._handle_queue_action)
+        self.queue_overview.filter_selected.connect(self.queue_panel.set_filter)
+        self.queue_panel.filter_changed.connect(self.queue_overview.set_active_filter)
+        self.queue_panel.set_log_provider(self._related_logs_for_project)
         self.retry_analysis_button = self.queue_panel.retry_analysis_button
         self.retry_analysis_button.clicked.connect(self.retry_analysis)
-        page.addWidget(self.queue_panel, 1)
+        page.addWidget(self.queue_panel, 0)
 
         self.logs_panel = CollapsibleLogsPanel(self.export_logs)
         self.live_logs = self.logs_panel.live_logs
-        page.addWidget(self.logs_panel)
+        page.addWidget(self.logs_panel, 0)
+        page.addStretch(1)
 
-        # Responsive scroll wrapper: stretches Job Queue & History to fill tall viewports (no outer scrollbar),
-        # while preventing any vertical text crushing/overlap on compact windows or when Logs are expanded!
-        return self._scroll_page(outer)
+        self._sync_queue_header_buttons()
+        self.queue_scroll = self._scroll_page(outer)
+        self.queue_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.queue_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        return self.queue_scroll
+
+    def _sync_queue_header_buttons(self) -> None:
+        if not hasattr(self, "queue_pause_header_btn"):
+            return
+        t = theme_manager().tokens
+        if self.queue_paused:
+            self.queue_pause_header_btn.setText("Resume Queue")
+            self.queue_pause_header_btn.setIcon(lucide_icon("play", t["text_primary"], 14))
+        else:
+            self.queue_pause_header_btn.setText("Pause Queue")
+            self.queue_pause_header_btn.setIcon(lucide_icon("pause", t["text_primary"], 14))
+        self.queue_pause_header_btn.setIconSize(QSize(14, 14))
+        if hasattr(self, "queue_new_project_btn"):
+            self.queue_new_project_btn.setIcon(lucide_icon("plus", t["text_on_brand"], 14))
+            self.queue_new_project_btn.setIconSize(QSize(14, 14))
+
+    def _related_logs_for_project(self, project: dict) -> list[str]:
+        if not hasattr(self, "live_logs"):
+            return []
+        pid = str(project.get("id") or "").lower()
+        title = project_display_name(project).lower()
+        entries = list(getattr(self.live_logs, "_entries", ()))
+        matched = [
+            line for _lvl, line in entries
+            if (pid and pid in line.lower()) or (title and len(title) >= 4 and title in line.lower())
+        ]
+        return matched[-15:]
 
     def export_logs(self) -> None:
         filename, _ = QFileDialog.getSaveFileName(self, "Export logs", "autoclip-logs.txt", "Text files (*.txt)")
@@ -1111,6 +1342,7 @@ class MainWindow(QMainWindow):
         self.clips_library.open_clip_folder_requested.connect(self._open_clip_folder_item)
         self.clips_library.delete_clips_requested.connect(self._confirm_and_delete_clips)
         self.clips_library.publish_clips_requested.connect(self._publish_clips)
+        self.clips_library.translate_clips_requested.connect(lambda items: self._translate_clips_metadata(items, manual=True))
         splitter.addWidget(self.clips_library)
 
         self.clip_detail = ClipDetailPlayerPanel()
@@ -1128,6 +1360,7 @@ class MainWindow(QMainWindow):
         self.clip_detail.rename_clip_requested.connect(self.rename_selected_clip)
         self.clip_detail.delete_clip_requested.connect(self.delete_selected_clip)
         self.clip_detail.publish_clip_requested.connect(self._publish_selected_clip)
+        self.clip_detail.translate_clip_requested.connect(self._translate_selected_clip_metadata)
         self.clip_detail.prev_clip_requested.connect(lambda: self.clips_library.select_relative(-1))
         self.clip_detail.next_clip_requested.connect(lambda: self.clips_library.select_relative(1))
         self.clip_detail_host = QWidget()
@@ -1169,7 +1402,6 @@ class MainWindow(QMainWindow):
     def _templates_page(self) -> QWidget:
         outer, page = self._page("Caption Templates", "Preview animated captions and choose a default for new projects.")
         sync_mode, offset_ms = self.settings.caption_timing()
-        y_ratio, avoid_faces, show_safe, safe_platform = self.settings.caption_positioning()
         self.caption_library = CaptionLibrary(
             self.default_template(),
             self.choose_template,
@@ -1177,11 +1409,7 @@ class MainWindow(QMainWindow):
             sync_mode=sync_mode,
             offset_ms=offset_ms,
             on_timing_changed=self._on_caption_timing_changed,
-            y_ratio=y_ratio,
-            avoid_faces=avoid_faces,
-            show_safe_area=show_safe,
-            safe_platform=safe_platform,
-            on_positioning_changed=self._on_caption_positioning_changed,
+            caption_y_provider=lambda: self.settings.caption_positioning()[0],
         )
         self.caption_library.idle.connect(self._finish_close)
         page.addWidget(self.caption_library, 1)
@@ -1534,6 +1762,104 @@ class MainWindow(QMainWindow):
             if index == self.PAGE_CLIPS and hasattr(self, "clips_library"):
                 self.clips_library.refresh_file_availability()
                 self.preview_selected()
+                self._maybe_translate_legacy_clips()
+
+    def _configured_translation_provider(self) -> AIProvider | None:
+        provider_id = str(self.settings.data.get("active_provider") or "").strip()
+        if not provider_id:
+            return None
+        resolved = self.settings.resolve_provider_config(provider_id)
+        api_key = str(resolved.get("api_key") or "").strip()
+        model = str(resolved.get("model") or "").strip()
+        if not api_key or not model:
+            return None
+        return AIProvider(
+            resolved["provider"], api_key, resolved["base_url"], model,
+            cancel_event=self.utility_cancel,
+        )
+
+    def _maybe_translate_legacy_clips(self) -> None:
+        if self.closing or self._metadata_translate_thread is not None:
+            return
+        clips = self.clip_rows if self.clip_rows is not None else self.database.clips()
+        pending = [
+            c for c in clips
+            if str(c.get("id") or "") not in self._translated_attempt_ids
+            and clip_needs_indonesian_translation(c)
+        ]
+        if not pending:
+            return
+        self._translate_clips_metadata(pending, manual=False)
+
+    def _translate_selected_clip_metadata(self) -> None:
+        clip = self._active_detail_or_selected_clip()
+        if clip:
+            self._translate_clips_metadata([clip], manual=True)
+
+    def _translate_clips_metadata(self, clips: list[dict], *, manual: bool = False) -> None:
+        if self.closing or not clips:
+            return
+        if self._metadata_translate_thread is not None and self._metadata_translate_thread.isRunning():
+            if manual:
+                QMessageBox.information(self, "Translation in progress", "Clip metadata translation is already running.")
+            return
+        provider = self._configured_translation_provider()
+        if provider is None:
+            if manual:
+                QMessageBox.information(
+                    self,
+                    "AI provider required",
+                    "Configure and save an AI provider API key and model in Settings > AI Providers to translate clip metadata.",
+                )
+            return
+        for clip in clips:
+            if cid := str(clip.get("id") or ""):
+                self._translated_attempt_ids.add(cid)
+
+        thread = FunctionThread(
+            lambda: translate_clips_metadata_to_indonesian(clips, provider, force=manual),
+            self,
+            operation="Clip metadata translation",
+        )
+        self._metadata_translate_thread = thread
+
+        def on_done(result: object) -> None:
+            self._metadata_translate_thread = None
+            if not isinstance(result, dict) or not result:
+                if manual:
+                    QMessageBox.information(self, "Translation complete", "No clip metadata changes were needed.")
+                self._finish_close()
+                return
+            updated = 0
+            for cid, fields in result.items():
+                if self.database.update_clip_metadata(
+                    cid,
+                    title=fields.get("title"),
+                    hook=fields.get("hook"),
+                    description=fields.get("description"),
+                    reason=fields.get("reason"),
+                ):
+                    updated += 1
+            if updated:
+                self._log("INFO", f"Translated {updated} clip metadata item(s) to Indonesian.")
+                self.clip_rows = None
+                self.refresh_all(preserve_playback=True)
+                if hasattr(self, "stack") and self.stack.currentIndex() == self.PAGE_CLIPS:
+                    self.preview_selected()
+            self._finish_close()
+
+        def on_failed(message: str) -> None:
+            self._metadata_translate_thread = None
+            if manual and not self.closing:
+                QMessageBox.warning(self, "Translation failed", redact(message))
+            else:
+                LOG.warning("Background clip metadata translation failed: %s", redact(message))
+            self._finish_close()
+
+        thread.succeeded.connect(on_done)
+        thread.failed.connect(on_failed)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
 
     def _sync_source_hero(self) -> None:
         if not hasattr(self, "source_hero"):
@@ -1587,11 +1913,11 @@ class MainWindow(QMainWindow):
             self.source_meta_stats.setText(err)
             self.source_meta_stats.setStyleSheet(f"color: {t['semantic_danger_fg']};")
         else:
-            self.source_hero.set_preview(None, status="Load a video to preview", loading=False)
+            self.source_hero.set_preview(None, status="No preview", loading=False)
             self.source_meta_title.setText("No video selected")
             self.source_meta_title.setStyleSheet("")
             self.source_meta_channel.hide()
-            self.source_meta_stats.setText("Video title, duration, and resolution will appear here.")
+            self.source_meta_stats.setText("Paste a YouTube link or choose a local file to inspect duration and resolution.")
             self.source_meta_stats.setStyleSheet("")
         target_input = self.local_source_input if using_local else self.source_input
         set_validation_state(target_input, state in {"invalid", "failed"})
@@ -1608,7 +1934,7 @@ class MainWindow(QMainWindow):
         self.source_stack.adjustSize()
         if hasattr(self, "subtitle_options_row"):
             self.subtitle_options_row.set_left_visible(tab == 0)
-        if hasattr(self, "project_config_shortcut"):
+        if hasattr(self, "_source_tab_track"):
             self._style_project_actions()
         self._sync_source_hero()
         if hasattr(self, "highlight_mode_combo"):
@@ -1738,6 +2064,8 @@ class MainWindow(QMainWindow):
         self.highlight_mode_note.setVisible(bool(message))
         self.highlight_recovery.setVisible(missing_replay or missing_ai)
         self.highlight_switch_ai.setVisible(missing_replay and mode == "hybrid")
+        if hasattr(self, "highlight_notice_box"):
+            self.highlight_notice_box.setVisible(bool(message) or missing_replay or missing_ai)
         self._sync_replay_panel(metadata, using_local, refresh=refresh_replay)
         self._refresh_project_footer()
 
@@ -1829,28 +2157,54 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "generate_button"):
             return
         _source, _youtube, error = self._project_source()
-        count = self.clip_count.value()
         minimum, maximum = self.min_duration.value(), self.max_duration.value()
         ratio, resolution = self._resolved_output_format()
-        format_name = next(title.split(" (", 1)[0] for value, _ratio, title, *_ in self._OUTPUT_FORMATS
-                           if value == resolution)
-        self.project_output_spec.setText(f"{resolution.replace('x', ' × ')} px · {ratio}")
-        mode = self.highlight_mode_combo.currentText()
+        self.project_output_spec.setText(f"{resolution.replace('x', ' × ')} px")
         mode_key = self.highlight_mode_combo.currentData()
-        self.project_job_summary.setText(
-            f"{count} {'clip' if count == 1 else 'clips'} · {minimum}–{maximum}s · {format_name} {ratio} · {mode}"
-        )
         if minimum > maximum:
             error = "Set the minimum duration at or below the maximum."
         if self.import_srt_check.isChecked() and (self._srt_error or self._srt_result is None):
             error = error or "Choose a valid subtitle file or turn off SRT import."
         preview = self.local_preview if self.source_stack.currentIndex() == 1 else self.youtube_preview
-        self.project_output_note.setText("Composition guide")
-        self.project_composition.configure(
+        y_ratio, avoid_faces, show_safe, safe_platform = self.project_caption_positioning()
+        captions_enabled = self.captions.isChecked()
+        resolved_y, shifted = self.project_composition.configure(
             preview.thumbnail.image, tuple(map(int, resolution.split("x"))),
-            self.template_combo.currentText() if self.captions.isChecked() else "",
-            str(self.reframe_combo.currentData() or "auto"), self.settings.caption_positioning()[0],
+            self.template_combo.currentText(),
+            str(self.reframe_combo.currentData() or "auto"),
+            y_ratio,
+            captions_enabled=captions_enabled,
+            avoid_faces=avoid_faces,
+            show_safe_area=show_safe,
+            safe_platform=safe_platform,
         )
+        if hasattr(self, "caption_y_value_label"):
+            self.caption_y_value_label.setText(f"{round(y_ratio * 100)}%")
+        platform_label = PLATFORM_SAFE_AREAS.get(safe_platform, PLATFORM_SAFE_AREAS["all"]).label
+        if not captions_enabled:
+            guide_text = "Captions off"
+        elif shifted:
+            guide_text = f"Auto {round(resolved_y * 100)}% · Face-safe"
+        elif avoid_faces:
+            guide_text = f"{platform_label} · {round(resolved_y * 100)}% · Face-safe"
+        else:
+            guide_text = f"{platform_label} · {round(resolved_y * 100)}% · Manual Y"
+        self.project_output_note.setText(guide_text)
+        if hasattr(self, "caption_status_note"):
+            if captions_enabled:
+                if shifted:
+                    self.caption_status_note.setText(
+                        f"Auto-adjusted to {round(resolved_y * 100)}% to keep speaker faces clear ({platform_label})."
+                    )
+                else:
+                    self.caption_status_note.setText(
+                        f"{self.template_combo.currentText()} · {round(resolved_y * 100)}% · "
+                        f"{'Face-safe' if avoid_faces else 'Manual Y'} ({platform_label})."
+                    )
+            else:
+                self.caption_status_note.setText(
+                    "Captions disabled for export. Template and positioning preferences are preserved."
+                )
         if preview is self.local_preview and preview.state == "failed":
             error = error or "Choose a readable local video."
         if mode_key in {"most_replayed", "hybrid"} and (_source and not _youtube or self._project_replay_unavailable()):
@@ -1869,9 +2223,18 @@ class MainWindow(QMainWindow):
                   or state_text.get(preview.state, "Source ready"))
         if not error and preview.state == "ready":
             status = f"{status} · {self._project_config_status}"
-        self.project_readiness.setText(status)
         self.project_readiness.setToolTip(self._project_config_detail)
         self.generate_button.setEnabled(not error)
+        self.generate_button.setToolTip(error if error else "Start generating clips with the current configuration")
+        if hasattr(self, "project_output_panel"):
+            self.project_output_panel.update_summary(
+                ratio=ratio,
+                resolution_label=f"{resolution.replace('x', ' × ')} px",
+                guide_text=guide_text,
+                status_text=status,
+                ready=bool(_source and not error and preview.state == "ready"),
+                has_error=bool(error and _source),
+            )
 
     @Slot(object)
     def _update_project_name(self, metadata: YouTubeMetadata | None) -> None:
@@ -1963,7 +2326,7 @@ class MainWindow(QMainWindow):
         whisper_device = str(self.settings.data.get("whisper_device") or "auto")
         multimodal_enabled = needs_ai and bool(self.settings.project_defaults().get("multimodal", False)) and provider_name == "gemini"
         caption_sync_mode, caption_offset_ms = self.settings.caption_timing()
-        caption_y_ratio, caption_avoid_faces, _, _ = self.settings.caption_positioning()
+        caption_y_ratio, caption_avoid_faces, _, caption_safe_platform = self.settings.caption_positioning()
         aspect_ratio, resolution = self._resolved_output_format()
         options = ProjectOptions(
             source=source, clip_count=self.clip_count.value(), min_duration=self.min_duration.value(),
@@ -1974,6 +2337,7 @@ class MainWindow(QMainWindow):
             captions=self.captions.isChecked(), caption_template=self.template_combo.currentText(),
             caption_sync_mode=caption_sync_mode, caption_offset_ms=caption_offset_ms,
             caption_y_ratio=caption_y_ratio, caption_avoid_faces=caption_avoid_faces,
+            caption_safe_area_platform=caption_safe_platform,
             provider=provider_name, model=resolved_cfg.get("model", ""),
             multimodal=multimodal_enabled,
             cache_enabled=self.settings.cache_enabled(), whisper_model=whisper_model,
@@ -2088,6 +2452,16 @@ class MainWindow(QMainWindow):
         self.pipeline.manager.reset()
         self._model_initializing = False
         self._active_project_id = project_id
+        initial_stage = (
+            "Preparing manual export" if options.manual_export
+            else ("Retrying AI analysis" if resume_analysis
+                  else ("Preparing download" if is_youtube_url(options.source) else "Preparing local video"))
+        )
+        progress = 40 if resume_analysis else (3 if is_youtube_url(options.source) and not options.manual_export else 1)
+        self._active_job_progress = progress
+        self._active_job_stage = initial_stage
+        self._active_job_stage_detail = ""
+        self.database.update_project(project_id, status="processing", progress=progress, error="", stage=initial_stage)
         self.worker_thread = QThread(self)
         self.worker = PipelineWorker(
             self.pipeline, project_id, options, resume_analysis=resume_analysis, explicit_retry=explicit_retry,
@@ -2109,7 +2483,6 @@ class MainWindow(QMainWindow):
         self.worker_thread.finished.connect(self._worker_finished)
         self.cancel_button.setEnabled(True)
         self.retry_analysis_button.setEnabled(False)
-        progress = 40 if resume_analysis else 0
         project_row = next((p for p in self.database.projects() if p["id"] == project_id), None)
         thumb_path = project_thumbnail_path(project_row, self.clip_rows or self.database.clips())
         self.active_job_card.start_job(
@@ -2117,14 +2490,13 @@ class MainWindow(QMainWindow):
             options_dict=asdict(options),
             profile_name=self.settings.performance().profile,
             initial_progress=progress,
-            status_message=("Preparing manual export" if options.manual_export else
-                            "Retrying AI analysis" if resume_analysis else "Starting pipeline"),
+            status_message=initial_stage,
             thumb_path=thumb_path,
         )
         self.show_speech(False)
         self.show_download(not resume_analysis and is_youtube_url(options.source))
-        self.worker_thread.start(); self.show_page(self.PAGE_QUEUE)
         self.refresh_all()
+        self.worker_thread.start(); self.show_page(self.PAGE_QUEUE)
         return True
 
     def _selected_project(self) -> dict | None:
@@ -2171,6 +2543,7 @@ class MainWindow(QMainWindow):
     def toggle_queue_paused(self, paused: bool) -> None:
         self.queue_paused = bool(paused)
         self.queue_overview.set_paused(self.queue_paused)
+        self._sync_queue_header_buttons()
         self._log("INFO", "Queue paused by user." if self.queue_paused else "Queue resumed by user.")
         self._refresh_queue_overview()
         if not self.queue_paused and not self.worker_thread and not self.speech_utility_active and not self.closing:
@@ -2223,6 +2596,24 @@ class MainWindow(QMainWindow):
         if action == "view_details":
             clips = [c for c in (self.clip_rows or self.database.clips()) if str(c.get("project_id") or "") == project_id]
             JobDetailsDialog(project, len(clips), self).exec()
+        elif action == "view_progress":
+            if hasattr(self, "queue_scroll"):
+                self.queue_scroll.verticalScrollBar().setValue(0)
+        elif action == "view_error":
+            err_msg = redact(str(project.get("error") or "Processing failed.")).strip()
+            st = str(project.get("status") or "failed")
+            dlg = ErrorDetailsDialog(
+                f"Error Details — {project_display_name(project)}",
+                err_msg,
+                allow_retry=st in ("failed", "analysis_failed", "cancelled"),
+                allow_dependencies=any(tok in err_msg.lower() for tok in ("yt-dlp", "ffmpeg", "ffprobe", "dependency")),
+                parent=self,
+            )
+            dlg.exec()
+            if dlg.chosen_action == "dependencies":
+                self.show_route("settings.dependencies")
+            elif dlg.chosen_action == "retry":
+                self._handle_queue_action("retry_analysis" if st == "analysis_failed" else "retry_failed", project_id)
         elif action == "open_folder":
             folder = self._project_output_folder(project)
             if folder.exists():
@@ -2349,10 +2740,10 @@ class MainWindow(QMainWindow):
             return
         self._model_initializing = bool(stage)
         if stage and not self.pipeline.manager.is_cancelled():
-            init_tip = "Cancellation will become available after model initialization."
+            init_tip = "Cancellation is temporarily unavailable while the transcription model loads."
             self.show_speech(True)
             self.active_job_card.busy_spinner.show()
-            self.speech_progress.stage.setText("Initializing transcription model...")
+            self.speech_progress.stage.setText("Initializing transcription model…")
             self.speech_progress.progress_header.set_subtitle(init_tip)
             self.speech_progress.percent.setText("—")
             self.speech_progress.progress_header.set_indeterminate(True)
@@ -2360,6 +2751,7 @@ class MainWindow(QMainWindow):
             self.cancel_button.setToolTip(init_tip)
             self.speech_progress.cancel_button.setEnabled(False)
             self.speech_progress.cancel_button.setToolTip(init_tip)
+            self._sync_active_queue_state(max(12, self._active_job_progress), "Initializing transcription model")
             if hasattr(self, "queue_panel"):
                 self.queue_panel.set_active_job_cancel_state(
                     self._active_project_id, enabled=False, tooltip=init_tip,
@@ -2443,25 +2835,57 @@ class MainWindow(QMainWindow):
         mode = "download" if downloading else ("speech" if transcribing else "generic")
         self.active_job_card.set_stage_mode(mode)
 
+    def _sync_active_queue_state(self, overall_pct: int, stage_label: str, *, detail: str = "") -> None:
+        if not self._active_project_id:
+            return
+        safe_pct = max(self._active_job_progress, max(0, min(100, int(overall_pct))))
+        clean_stage = redact(stage_label).partition("\n")[0].strip() or self._active_job_stage
+        self._active_job_progress = safe_pct
+        self._active_job_stage = clean_stage
+        if detail:
+            self._active_job_stage_detail = detail
+        if self.project_rows:
+            for row in self.project_rows:
+                if str(row.get("id") or "") == self._active_project_id and str(row.get("status") or "") == "processing":
+                    row["progress"] = safe_pct
+                    row["stage"] = clean_stage
+        tooltip = (
+            f"Overall job progress: {safe_pct}%\nCurrent operation: {clean_stage} ({detail})"
+            if detail else (f"Overall job progress: {safe_pct}%\nCurrent operation: {clean_stage}" if clean_stage else f"{safe_pct}%")
+        )
+        if hasattr(self, "queue_panel"):
+            self.queue_panel.update_project_progress(
+                self._active_project_id, safe_pct, clean_stage, stage_tooltip=tooltip,
+            )
+
     @Slot(object)
     def on_download_progress(self, progress: DownloadProgress) -> None:
         if (
-            not self.download_view.isHidden()
+            self.worker
+            and (self.sender() is None or self.sender() is self.worker)
+            and not self.download_view.isHidden()
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
         ):
             progress = self.download_view.update_transfer(progress)
             reliable = bool(progress.total and progress.downloaded is not None and progress.eta_seconds is not None)
             self.active_job_card.set_stage_telemetry(eta_seconds=progress.eta_seconds, reliable=reliable)
+            overall_pct, op_label, stage_pct_txt = map_download_overall_progress(progress, self._active_job_progress)
+            self.active_job_card.sync_overall_progress(overall_pct, op_label, stage_pct_txt)
+            self._sync_active_queue_state(overall_pct, op_label, detail=stage_pct_txt)
 
     @Slot(str)
     def on_download_log(self, message: str) -> None:
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
         self._log("INFO", message)
 
     @Slot(object)
     def on_speech_progress(self, progress: SpeechProgress) -> None:
         if (
-            not self.speech_progress.isHidden()
+            self.worker
+            and (self.sender() is None or self.sender() is self.worker)
+            and not self.speech_progress.isHidden()
             and not getattr(self, "_model_initializing", False)
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
@@ -2471,28 +2895,39 @@ class MainWindow(QMainWindow):
                 eta_seconds=progress.eta,
                 reliable=bool(progress.reliable_percentage and progress.processed is not None and progress.duration),
             )
+            overall_pct, op_label, stage_pct_txt = map_speech_overall_progress(progress, self._active_job_progress)
+            self.active_job_card.sync_overall_progress(overall_pct, op_label, stage_pct_txt)
+            self._sync_active_queue_state(overall_pct, op_label, detail=stage_pct_txt)
 
     def on_progress(self, value: int, message: str) -> None:
+        if not self.worker or (self.sender() is not None and self.sender() is not self.worker):
+            return
         if self.pipeline.manager.cancel_event.is_set() or self.pipeline.manager.pause_event.is_set():
             return
         if message.startswith(CAPTION_QC_LOG_PREFIX):
             self._log("INFO", message)
             return
+        effective_pct = max(int(value), self._active_job_progress)
+        clean_msg = redact(message).partition("\n")[0].strip()
         if self.worker and self.worker.options.manual_export is not None:
-            self.active_job_card.update_stage(value, message)
+            self.active_job_card.update_stage(effective_pct, message)
+            self._sync_active_queue_state(effective_pct, clean_msg)
             self._refresh_queue_overview(message)
             return
-        if value >= 12 and not self.download_view.isHidden():
+        if effective_pct >= 12 and not self.download_view.isHidden():
             self.show_download(False)
         if value == 12:
             self.show_speech(True)
-        elif value >= 40 and not self.speech_progress.isHidden():
+        elif effective_pct >= 40 and not self.speech_progress.isHidden():
             self.show_speech(False)
-        self.active_job_card.update_stage(value, message)
+        self.active_job_card.update_stage(effective_pct, message)
+        self._sync_active_queue_state(effective_pct, clean_msg)
         self._log("INFO", message)
         self._refresh_queue_overview(message)
 
     def on_completed(self, project_id: str, count: int) -> None:
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
         self._model_initializing = False
         self.cancel_button.setToolTip("")
         self.speech_progress.cancel_button.setToolTip("")
@@ -2544,6 +2979,8 @@ class MainWindow(QMainWindow):
                 self.clips_library.select_clip(str(clips[0]["id"]))
 
     def on_paused(self, project_id: str, message: str) -> None:
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
         self.show_download(False)
         self.show_speech(False)
         self.refresh_all()
@@ -2551,6 +2988,8 @@ class MainWindow(QMainWindow):
         self._log("INFO", f"{message} (job {project_id}). Click Resume Download to continue.")
 
     def on_failed(self, project_id: str, message: str) -> None:
+        if self.sender() is not None and self.sender() is not self.worker:
+            return
         self._model_initializing = False
         self.cancel_button.setToolTip("")
         self.speech_progress.cancel_button.setToolTip("")
@@ -2621,6 +3060,9 @@ class MainWindow(QMainWindow):
         if self.worker_thread:
             self.worker_thread.deleteLater()
         self.worker_thread = None; self.worker = None; self._active_project_id = None
+        self._active_job_progress = 0
+        self._active_job_stage = ""
+        self._active_job_stage_detail = ""
         self._storage_lock.unlock()
         self.refresh_all()
         started_next = self.dispatch_next_queued_job()
@@ -2632,6 +3074,14 @@ class MainWindow(QMainWindow):
 
     def refresh_all(self, *, preserve_playback: bool = False) -> None:
         projects, clips = self.database.projects(), self.database.clips()
+        if self._active_project_id and self.worker_thread is not None:
+            for row in projects:
+                if str(row.get("id") or "") == self._active_project_id and str(row.get("status") or "") == "processing":
+                    db_pct = int(row.get("progress") or 0)
+                    if self._active_job_progress > db_pct:
+                        row["progress"] = self._active_job_progress
+                    if self._active_job_stage and (str(row.get("stage") or "") in {"", "Starting", "Starting pipeline"} or self._active_job_progress >= db_pct):
+                        row["stage"] = self._active_job_stage
         projects_changed = projects != self.project_rows
         clips_changed = clips != self.clip_rows
         if projects_changed or clips_changed:
@@ -2776,18 +3226,32 @@ class MainWindow(QMainWindow):
             self.clip_rows = None
             self.refresh_all()
 
+    def _clip_output_roots(self) -> tuple[Path, ...]:
+        configured = str(self.settings.data.get("output_dir") or "").strip()
+        if configured:
+            return (Path(configured).expanduser(), OUTPUT_DIR)
+        return (OUTPUT_DIR,)
+
+    def _active_detail_or_selected_clip(self) -> dict | None:
+        lib_clip = self._selected_clip()
+        detail_clip = self.clip_detail.current_clip() if hasattr(self, "clip_detail") else None
+        if detail_clip and lib_clip and str(detail_clip.get("id") or "") == str(lib_clip.get("id") or ""):
+            return detail_clip
+        return lib_clip or detail_clip
+
     def open_selected_clip_folder(self) -> None:
-        clip = self._selected_clip()
+        clip = self._active_detail_or_selected_clip()
         if clip:
             self._open_clip_folder_item(clip)
 
     def _open_clip_folder_item(self, clip: dict) -> None:
-        path = Path(str(clip.get("path") or ""))
-        if not reveal_in_file_manager(path):
-            QMessageBox.information(self, "Folder unavailable", "The clip folder could not be found on disk.")
-        if hasattr(self, "clips_library"):
-            self.clips_library.refresh_file_availability()
-            self.preview_selected()
+        path = resolve_clip_path(clip, database=self.database, output_roots=self._clip_output_roots())
+        ok, err = reveal_in_file_manager_checked(path)
+        if not ok:
+            QMessageBox.warning(self, "Folder unavailable", err or "The clip folder could not be found on disk.")
+            if hasattr(self, "clips_library"):
+                self.clips_library.refresh_file_availability()
+                self.preview_selected()
 
     def export_all_clips(self) -> None:
         clips = self.clip_rows or self.database.clips()
@@ -2892,17 +3356,20 @@ class MainWindow(QMainWindow):
         return self.clips_library.selected_clip()
 
     def open_selected_clip(self) -> None:
-        clip = self._selected_clip()
+        clip = self._active_detail_or_selected_clip()
         if clip:
             self._open_clip_item(clip)
 
     def _open_clip_item(self, clip: dict) -> None:
-        path = Path(str(clip.get("path") or ""))
-        if not open_clip_file(path):
-            QMessageBox.warning(self, "Clip file missing", f"Could not open '{path.name}' because the file no longer exists on disk.")
-        if hasattr(self, "clips_library"):
-            self.clips_library.refresh_file_availability()
-            self.preview_selected()
+        path = resolve_clip_path(clip, database=self.database, output_roots=self._clip_output_roots())
+        if path is not None and path.is_file() and hasattr(self, "clip_detail"):
+            self.clip_detail.stop_playback()
+        ok, err = open_clip_file_checked(path)
+        if not ok:
+            QMessageBox.warning(self, "Could not open clip", err or "The generated clip file could not be opened.")
+            if hasattr(self, "clips_library"):
+                self.clips_library.refresh_file_availability()
+                self.preview_selected()
 
     def open_output_folder(self) -> None:
         path = Path(self.settings.data.get("output_dir") or OUTPUT_DIR)
@@ -2939,6 +3406,55 @@ class MainWindow(QMainWindow):
             return
         self.caption_library.show_notice("")
 
+    def set_project_caption_positioning(
+        self,
+        y_ratio: float,
+        avoid_faces: bool,
+        show_safe_area: bool,
+        platform: str,
+    ) -> None:
+        if not hasattr(self, "caption_y_slider"):
+            return
+        clean_y = max(CAPTION_Y_MIN, min(CAPTION_Y_MAX, float(y_ratio)))
+        pct = round(clean_y * 100)
+        clean_platform = platform.strip().lower() if isinstance(platform, str) and platform.strip().lower() in PLATFORM_SAFE_AREAS else "all"
+        idx = self.caption_safe_platform_combo.findData(clean_platform)
+        with (
+            QSignalBlocker(self.caption_y_slider),
+            QSignalBlocker(self.caption_avoid_faces_check),
+            QSignalBlocker(self.caption_safe_area_check),
+            QSignalBlocker(self.caption_safe_platform_combo),
+        ):
+            self.caption_y_slider.setValue(pct)
+            self.caption_avoid_faces_check.setChecked(bool(avoid_faces))
+            self.caption_safe_area_check.setChecked(bool(show_safe_area))
+            self.caption_safe_platform_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        if hasattr(self, "caption_y_value_label"):
+            self.caption_y_value_label.setText(f"{pct}%")
+        self._refresh_project_footer()
+
+    def project_caption_positioning(self) -> tuple[float, bool, bool, str]:
+        if not hasattr(self, "caption_y_slider"):
+            return self.settings.caption_positioning()
+        return (
+            round(self.caption_y_slider.value() / 100.0, 2),
+            self.caption_avoid_faces_check.isChecked(),
+            self.caption_safe_area_check.isChecked(),
+            str(self.caption_safe_platform_combo.currentData() or "all"),
+        )
+
+    def reset_project_caption_positioning(self) -> None:
+        self.set_project_caption_positioning(DEFAULT_CAPTION_Y_RATIO, True, True, "all")
+        self._on_project_caption_positioning_changed()
+
+    def _on_preview_caption_y_picked(self, ratio: float) -> None:
+        if hasattr(self, "caption_y_slider") and self.caption_y_slider.isEnabled():
+            self.caption_y_slider.setValue(round(ratio * 100))
+
+    def _on_project_caption_positioning_changed(self) -> None:
+        y_ratio, avoid_faces, show_safe_area, platform = self.project_caption_positioning()
+        self._on_caption_positioning_changed(y_ratio, avoid_faces, show_safe_area, platform)
+
     def _on_caption_positioning_changed(self, y_ratio: float, avoid_faces: bool, show_safe_area: bool, platform: str) -> None:
         if self._hydrating_ui:
             return
@@ -2952,9 +3468,9 @@ class MainWindow(QMainWindow):
             )
         except OSError as error:
             log_error("Could not save caption positioning preferences", error)
-            self.caption_library.show_notice("Could not save caption positioning settings. Try again.")
+            if hasattr(self, "caption_status_note"):
+                self.caption_status_note.setText("Could not save caption positioning settings. Try again.")
             return
-        self.caption_library.show_notice("")
         self._refresh_project_footer()
 
     def _on_reframe_mode_changed(self) -> None:
@@ -2977,12 +3493,17 @@ class MainWindow(QMainWindow):
             if enabled
             else "Enable Animated word captions to apply this template on export. Your selected template is preserved."
         )
-        if hasattr(self, "caption_status_note"):
-            self.caption_status_note.setText(
-                "Word-level animated captions enabled."
-                if enabled
-                else "Captions disabled for export. Selected template is preserved."
-            )
+        for widget_name in (
+            "caption_y_slider",
+            "caption_avoid_faces_check",
+            "caption_safe_area_check",
+            "caption_safe_platform_combo",
+            "reset_caption_position_btn",
+        ):
+            widget = getattr(self, widget_name, None)
+            if widget is not None:
+                widget.setEnabled(enabled)
+        self._refresh_project_footer()
 
     def _on_project_captions_toggled(self, enabled: bool) -> None:
         self._sync_caption_controls_state(enabled)
@@ -3038,12 +3559,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _aspect_ratio_tile_icon(ratio_key: str, color_hex: str) -> QIcon:
-        """Render a crisp, proportional aspect-ratio vector frame inside a shared 32×32 logical box."""
+        """Render a crisp, proportional aspect-ratio vector frame inside a shared 26×26 logical box."""
         from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
         from PySide6.QtCore import QRectF
         ratio_w, ratio_h = (int(value) for value in ratio_key.split(":"))
-        box = 32.0
-        max_dim = 26.0
+        box = 26.0
+        max_dim = 20.0
         scale = max_dim / max(ratio_w, ratio_h)
         w, h = ratio_w * scale, ratio_h * scale
         icon = QIcon()
@@ -3053,7 +3574,7 @@ class MainWindow(QMainWindow):
             pix.fill(Qt.GlobalColor.transparent)
             painter = QPainter(pix)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QPen(QColor(color_hex), 1.6))
+            painter.setPen(QPen(QColor(color_hex), 1.5))
             painter.drawRoundedRect(QRectF((box - w) / 2.0, (box - h) / 2.0, w, h), 2.5, 2.5)
             painter.end()
             icon.addPixmap(pix)
@@ -3296,7 +3817,8 @@ class MainWindow(QMainWindow):
                     set_active=(pid == name),
                     persist=False,
                 )
-                self.settings.set_api_key(pid, api_key)
+                if api_key != self.settings.api_key(pid) and not set(api_key) <= {"•", "*"}:
+                    self.settings.set_api_key(pid, api_key)
                 if pid == "gemini" and "multimodal" in state:
                     self.settings.update_project_defaults({"multimodal": bool(state["multimodal"])}, debounced=False)
             if name != "gemini" and hasattr(self, "multimodal_check"):
@@ -3345,7 +3867,7 @@ class MainWindow(QMainWindow):
         if not provider.api_key.strip():
             self._set_provider_feedback("Enter an API key before testing the connection.", tone="warning")
             return
-        if provider.name == "custom" and not provider.base_url.strip():
+        if provider.kind == "custom" and not provider.base_url.strip():
             self._set_provider_feedback("Enter an API endpoint for the custom provider.", tone="warning")
             return
         if not provider.model.strip():
@@ -3367,7 +3889,7 @@ class MainWindow(QMainWindow):
         if not provider.api_key.strip():
             self._set_provider_feedback("Enter an API key before refreshing models.", tone="warning")
             return
-        if provider.name == "custom" and not provider.base_url.strip():
+        if provider.kind == "custom" and not provider.base_url.strip():
             self._set_provider_feedback("Enter an API endpoint before refreshing models.", tone="warning")
             return
         self._model_load_seq += 1
@@ -3458,9 +3980,9 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _provider_warning(self, message: str) -> None:
-        self.live_logs.add_entry("WARNING", message)
+        self._log("WARNING", message)
         if not self.pipeline.manager.cancel_event.is_set():
-            self.queue_status.setText(message.rpartition("\n")[2])
+            self.active_job_card.set_retry_status(message)
 
     @Slot(str)
     def _utility_warning(self, message: str) -> None:
@@ -3511,6 +4033,7 @@ class MainWindow(QMainWindow):
     def _background_jobs_active(self) -> bool:
         return bool(
             self.worker_thread or self.utility_threads or self.caption_library.busy
+            or (self._metadata_translate_thread is not None and self._metadata_translate_thread.isRunning())
             or (self.manual_clipping and self.manual_clipping.busy)
             or self.youtube_preview.busy or self.local_preview.busy or self.storage_view.thread or self.dependency_view.busy
             or (sys.platform == "win32" and self.speech_settings.probe_running)
@@ -3718,7 +4241,7 @@ class MainWindow(QMainWindow):
                 self.clip_detail.set_audio_preferences(80, False)
             if hasattr(self, "caption_library"):
                 self.caption_library.set_timing_preferences(*self.settings.caption_timing())
-                self.caption_library.set_positioning_preferences(*self.settings.caption_positioning())
+            self.set_project_caption_positioning(*self.settings.caption_positioning())
         finally:
             self._hydrating_ui = False
         if hasattr(self, "settings_dialog"):
@@ -3761,6 +4284,8 @@ class MainWindow(QMainWindow):
                 self.dependency_view.request_cancel()
             if self._deps_check_thread is not None and self._deps_check_thread.isRunning():
                 self._deps_check_thread.wait(1000)
+            if self._metadata_translate_thread is not None and self._metadata_translate_thread.isRunning():
+                self._metadata_translate_thread.wait(500)
             self.youtube_preview.cancel()
             self.local_preview.cancel()
             if self.worker:

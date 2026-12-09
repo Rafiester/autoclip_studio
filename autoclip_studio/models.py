@@ -102,6 +102,7 @@ class ProjectOptions:
     caption_offset_ms: int = 0
     caption_y_ratio: float = 0.73
     caption_avoid_faces: bool = True
+    caption_safe_area_platform: str = "all"
     provider: str = "gemini"
     model: str = "gemini-2.5-flash"
     multimodal: bool = False

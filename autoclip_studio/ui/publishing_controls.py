@@ -150,21 +150,21 @@ class _ScheduleInputStyle(QObject):
         down = (icons / f"chevron-down-{theme.resolved}.svg").as_posix()
         control.setStyleSheet(f"""
             QDateTimeEdit {{
-                background: {t['bg_elevated']}; color: {t['text_primary']};
-                border: 1px solid {t['border_subtle']}; border-radius: 8px;
-                padding: 0 29px 0 12px; min-height: 34px;
-                selection-background-color: {t['brand_primary_pressed']};
+                background: {t['bg_input']}; color: {t['text_primary']};
+                border: 1px solid {t['border_input']}; border-radius: 6px;
+                padding: 0 29px 0 12px; min-height: 32px; max-height: 34px;
+                selection-background-color: {t['brand_primary']};
                 selection-color: {t['text_on_brand']};
             }}
-            QDateTimeEdit:hover {{ border-color: {t['border_strong']}; }}
-            QDateTimeEdit:focus {{ border-color: {t['brand_accent']}; }}
+            QDateTimeEdit:hover {{ background: {t['bg_input_hover']}; border-color: {t['border_strong']}; }}
+            QDateTimeEdit:focus {{ border: 1px solid {t['focus_ring']}; outline: none; }}
             QDateTimeEdit::drop-down, QDateTimeEdit::up-button, QDateTimeEdit::down-button {{
                 subcontrol-origin: border; width: 26px; border: 0;
                 border-left: 1px solid {t['border_subtle']}; background: transparent;
             }}
-            QDateTimeEdit::drop-down {{ subcontrol-position: top right; }}
-            QDateTimeEdit::up-button {{ subcontrol-position: top right; height: 17px; }}
-            QDateTimeEdit::down-button {{ subcontrol-position: bottom right; height: 17px; }}
+            QDateTimeEdit::drop-down {{ subcontrol-position: top right; top: 1px; bottom: 1px; right: 1px; }}
+            QDateTimeEdit::up-button {{ subcontrol-position: top right; top: 1px; right: 1px; height: 16px; }}
+            QDateTimeEdit::down-button {{ subcontrol-position: bottom right; bottom: 1px; right: 1px; height: 16px; }}
             QDateTimeEdit::drop-down:hover, QDateTimeEdit::up-button:hover, QDateTimeEdit::down-button:hover {{
                 background: {t['bg_hover']};
             }}
@@ -228,7 +228,7 @@ class PublishingList(QListWidget):
             QListWidget::item {{ padding: 6px 8px; border-radius: 6px; color: {t['text_primary']}; }}
             QListWidget::item:hover {{ background: {t['bg_hover']}; }}
             QListWidget::item:selected {{ background: {t['brand_tint']}; color: {t['text_primary']}; }}
-            QListWidget::item:focus {{ outline: none; border: 1px solid {t['brand_accent']}; }}
+            QListWidget::item:focus {{ outline: none; border: 1px solid {t['focus_ring']}; }}
         """)
 
 

@@ -657,7 +657,7 @@ class PublishingStudio(QWidget):
             f"QPushButton#publishingPlatform {{ background: {tokens['bg_surface']}; "
             f"border: 1px solid {tokens['border_strong']}; border-radius: 12px; }}"
             f"QPushButton#publishingPlatform:hover {{ background: {tokens['bg_elevated']}; }}"
-            f"QPushButton#publishingPlatform:focus {{ border: 2px solid {tokens['brand_accent']}; }}"
+            f"QPushButton#publishingPlatform:focus {{ border: 1px solid {tokens['focus_ring']}; outline: none; }}"
             "QPushButton#publishingPlatform QLabel, QWidget#publishingLayout { background: transparent; }"
         )
         self.schedule.calendar.setStyleSheet(

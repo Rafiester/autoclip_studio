@@ -272,6 +272,30 @@ class Database:
         with self._lock, closing(self._connect()) as db, db:
             return db.execute("UPDATE clips SET title = ? WHERE id = ?", (cleaned, clip_id)).rowcount == 1
 
+    def update_clip_metadata(
+        self,
+        clip_id: str,
+        *,
+        title: str | None = None,
+        hook: str | None = None,
+        description: str | None = None,
+        reason: str | None = None,
+    ) -> bool:
+        """Persist updated descriptive metadata fields for an existing generated clip."""
+        updates: list[str] = []
+        values: list[Any] = []
+        for col, raw in (("title", title), ("hook", hook), ("description", description), ("reason", reason)):
+            if raw is not None:
+                cleaned = raw.strip()
+                if cleaned:
+                    updates.append(f"{col} = ?")
+                    values.append(cleaned)
+        if not updates:
+            return False
+        values.append(clip_id)
+        with self._lock, closing(self._connect()) as db, db:
+            return db.execute(f"UPDATE clips SET {', '.join(updates)} WHERE id = ?", values).rowcount == 1
+
     def get_clip(self, clip_id: str) -> dict[str, Any] | None:
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM clips WHERE id = ?", (clip_id,)).fetchone()

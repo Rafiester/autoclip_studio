@@ -5,16 +5,17 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QRect, QRectF, QSignalBlocker, QSize, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QRect, QRectF, QSignalBlocker, QSize, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPainterPath, QResizeEvent, QShortcut
 from PySide6.QtMultimedia import QAudioDevice, QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QMenu, QProgressBar, QPushButton, QRadioButton, QScrollArea,
     QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from ..clip_cleanup import resolve_clip_path
 from ..diagnostics import LOG
 from .clips_view import ClipThumbnailPreview, _format_duration
 from .components import EmptyState
@@ -176,17 +177,19 @@ class ClipLibraryCard(QFrame):
         super().__init__(parent)
         self.setObjectName("clipLibraryCard")
         self.clip_id = str(clip["id"])
-        clip_path = Path(str(clip.get("path") or ""))
-        self._file_exists = clip_path.is_file() if file_exists is None else bool(file_exists)
-        self._folder_exists = clip_path.parent.is_dir() if folder_exists is None else bool(folder_exists)
+        resolved_path = resolve_clip_path(clip)
+        clip_path = resolved_path or Path(str(clip.get("path") or ""))
+        self._file_exists = bool(resolved_path and resolved_path.is_file()) if file_exists is None else bool(file_exists)
+        self._folder_exists = bool(resolved_path and resolved_path.parent.is_dir()) if folder_exists is None else bool(folder_exists)
         self._missing = not self._file_exists
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"{clip['title']}\nFile: {clip_path.name}")
+        self.setToolTip(f"{clip['title']}\nFile: {clip_path.name if resolved_path else 'Missing path'}")
         self.setProperty("selected", "true" if selected else "false")
         self.setProperty("checked", "true" if (selection_mode and checked) else "false")
 
         t = theme_manager().tokens
         fg = t["text_primary"]
+        muted_ico = t["text_secondary"]
         danger = t["semantic_danger_fg"]
         thumb_path = str(clip.get("thumbnail_path") or "")
         duration = float(clip.get("duration") or 0.0)
@@ -201,14 +204,19 @@ class ClipLibraryCard(QFrame):
         self.select_checkbox.setVisible(selection_mode)
         self.select_checkbox.toggled.connect(self._on_checkbox_toggled)
 
-        self.overflow_btn = QPushButton(objectName="cardOverflowButton")
-        self.overflow_btn.setFixedSize(24, 24)
-        self.overflow_btn.setIcon(lucide_icon("more-horizontal", fg, 14))
-        self.overflow_btn.setToolTip("Clip actions")
-        self.overflow_btn.setAccessibleName(f"Actions for {title}")
-        self.overflow_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.delete_btn = QPushButton(objectName="clipDeleteButton")
+        self.delete_btn.setFixedSize(24, 24)
+        self.delete_btn.setIcon(lucide_icon("trash-2", muted_ico, 14))
+        self.delete_btn.setIconSize(QSize(14, 14))
+        self.delete_btn.setToolTip("Delete clip")
+        self.delete_btn.setAccessibleName(f"Delete {title}")
+        self.delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.delete_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.delete_btn.clicked.connect(lambda: self.delete_requested.emit(self.clip_id))
+        self.delete_btn.installEventFilter(self)
 
-        self.card_menu = QMenu(self.overflow_btn)
+        # Keep QActions for compatibility with existing clip-card tests
+        self.card_menu = QMenu(self)
         self.action_card_open = self.card_menu.addAction(
             lucide_icon("external-link", fg, 14), "Open File",
             lambda: self.open_file_requested.emit(self.clip_id),
@@ -217,18 +225,13 @@ class ClipLibraryCard(QFrame):
             lucide_icon("folder-open", fg, 14), "Open Folder",
             lambda: self.open_folder_requested.emit(self.clip_id),
         )
-        self.card_menu.addAction(
-            lucide_icon("send", fg, 14), "Publish…",
-            lambda: self.publish_requested.emit(self.clip_id),
-        )
-        self.card_menu.addSeparator()
         self.action_card_delete = self.card_menu.addAction(
             lucide_icon("trash-2", danger, 14), "Delete Clip…",
             lambda: self.delete_requested.emit(self.clip_id),
         )
         self.action_card_open.setEnabled(self._file_exists)
         self.action_card_folder.setEnabled(self._folder_exists)
-        self.overflow_btn.setMenu(self.card_menu)
+        self.overflow_btn = self.delete_btn
 
         if mode == "grid":
             self.setMinimumWidth(156)
@@ -243,7 +246,7 @@ class ClipLibraryCard(QFrame):
             top_ctrl.setSpacing(4)
             top_ctrl.addWidget(self.select_checkbox)
             top_ctrl.addStretch()
-            top_ctrl.addWidget(self.overflow_btn)
+            top_ctrl.addWidget(self.delete_btn)
             root.addLayout(top_ctrl)
 
             thumb = _CroppedThumb(136, 188, self)
@@ -257,9 +260,9 @@ class ClipLibraryCard(QFrame):
             root.addWidget(title_lbl)
 
             badges = QHBoxLayout()
-            badges.setSpacing(6)
-            score_lbl = QLabel("Manual" if score < 0 else f"★ {score}", objectName="scorePill")
-            status_lbl = QLabel(status_text, objectName="statusChip")
+            badges.setSpacing(8)
+            score_lbl = QLabel("Manual" if score < 0 else f"★ {score}", objectName="clipScoreBadge")
+            status_lbl = QLabel(status_text, objectName="clipStatusBadge")
             status_lbl.setProperty("tone", status_tone)
             badges.addWidget(score_lbl)
             badges.addStretch()
@@ -290,34 +293,25 @@ class ClipLibraryCard(QFrame):
             title_lbl.setMinimumWidth(0)
             title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-            meta_col = QVBoxLayout()
-            meta_col.setContentsMargins(0, 0, 0, 0)
-            meta_col.setSpacing(4)
-
-            top_pills = QHBoxLayout()
-            top_pills.setContentsMargins(0, 0, 0, 0)
-            top_pills.setSpacing(4)
-            top_pills.addStretch()
-            score_lbl = QLabel("Manual" if score < 0 else f"★ {score}", objectName="scorePill")
-            dur_lbl = QLabel(_format_duration(duration), objectName="statusChip")
-            for pill in (score_lbl, dur_lbl):
-                pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-                top_pills.addWidget(pill)
-
+            meta_row = QHBoxLayout()
+            meta_row.setContentsMargins(0, 0, 0, 0)
+            meta_row.setSpacing(8)
+            score_lbl = QLabel("Manual" if score < 0 else f"★ {score}", objectName="clipScoreBadge")
+            dur_lbl = QLabel(_format_duration(duration), objectName="clipDurationBadge")
             badge_text = "Pending" if status_text == "Thumbnail pending" else status_text
-            status_lbl = QLabel(badge_text, objectName="statusChip")
+            status_lbl = QLabel(badge_text, objectName="clipStatusBadge")
             status_lbl.setProperty("tone", status_tone)
-            status_lbl.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             if badge_text != status_text:
                 status_lbl.setToolTip(status_text)
 
-            meta_col.addLayout(top_pills)
-            meta_col.addWidget(status_lbl, 0, Qt.AlignmentFlag.AlignRight)
+            for pill in (score_lbl, dur_lbl, status_lbl):
+                pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+                meta_row.addWidget(pill, 0, Qt.AlignmentFlag.AlignVCenter)
+            meta_row.addWidget(self.delete_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
             top_row.addWidget(title_lbl, 1)
-            top_row.addLayout(meta_col)
-            top_row.addWidget(self.overflow_btn, 0, Qt.AlignmentFlag.AlignTop)
-            top_row.setAlignment(meta_col, Qt.AlignmentFlag.AlignTop)
+            top_row.addLayout(meta_row)
+            top_row.setAlignment(meta_row, Qt.AlignmentFlag.AlignTop)
             info.addLayout(top_row)
 
             if desc:
@@ -334,10 +328,19 @@ class ClipLibraryCard(QFrame):
         self.set_checked(checked)
         self.checked_toggled.emit(self.clip_id, checked)
 
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.delete_btn:
+            etype = event.type()
+            if etype == event.Type.Enter:
+                self.delete_btn.setIcon(lucide_icon("trash-2", theme_manager().tokens["semantic_danger_fg"], 14))
+            elif etype == event.Type.Leave:
+                self.delete_btn.setIcon(lucide_icon("trash-2", theme_manager().tokens["text_secondary"], 14))
+        return super().eventFilter(watched, event)
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             child = self.childAt(event.position().toPoint())
-            if child is self.select_checkbox or child is self.overflow_btn:
+            if child is self.select_checkbox or child is self.delete_btn:
                 super().mousePressEvent(event)
                 return
             self.clicked.emit(self.clip_id)
@@ -472,6 +475,7 @@ class ClipLibraryPanel(QWidget):
     open_clip_folder_requested = Signal(dict)
     delete_clips_requested = Signal(list)
     publish_clips_requested = Signal(list)
+    translate_clips_requested = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -608,6 +612,9 @@ class ClipLibraryPanel(QWidget):
         self.bulk_menu = QMenu(self.bulk_more_btn)
         self.action_select_missing = self.bulk_menu.addAction("Select Missing Files", self.select_missing_files)
         self.action_select_entire = self.bulk_menu.addAction("Select All in Entire Library", self.select_all_in_library)
+        self.action_bulk_translate = self.bulk_menu.addAction(
+            "Translate Metadata to Indonesian", self._emit_bulk_translate,
+        )
         self.bulk_menu.addSeparator()
         self.action_bulk_delete = self.bulk_menu.addAction("Delete Selected Clips…", self._emit_bulk_delete)
         self.action_bulk_clear = self.bulk_menu.addAction("Clear Selection", self.clear_checked)
@@ -662,6 +669,7 @@ class ClipLibraryPanel(QWidget):
         self.publish_selected_btn.setIcon(lucide_icon("send", fg, 14))
         self.action_select_missing.setIcon(lucide_icon("alert-circle", fg, 14))
         self.action_select_entire.setIcon(lucide_icon("check", fg, 14))
+        self.action_bulk_translate.setIcon(lucide_icon("globe", fg, 14))
         self.action_bulk_delete.setIcon(lucide_icon("trash-2", danger, 14))
         self.action_bulk_clear.setIcon(lucide_icon("x", fg, 14))
         if hasattr(self, "_search_action"):
@@ -770,9 +778,9 @@ class ClipLibraryPanel(QWidget):
         return items
 
     def _clip_status(self, clip: dict) -> tuple[str, bool, bool, bool]:
-        clip_path = Path(str(clip.get("path") or ""))
-        file_exists = clip_path.is_file()
-        folder_exists = clip_path.parent.is_dir()
+        clip_path = resolve_clip_path(clip)
+        file_exists = bool(clip_path and clip_path.is_file())
+        folder_exists = bool(clip_path and clip_path.parent.is_dir())
         if not file_exists:
             return "File missing", False, False, folder_exists
         if clip["id"] in self._busy_ids:
@@ -935,6 +943,10 @@ class ClipLibraryPanel(QWidget):
         if selected := self.checked_clips():
             self.publish_clips_requested.emit(selected)
 
+    def _emit_bulk_translate(self) -> None:
+        if selected := self.checked_clips():
+            self.translate_clips_requested.emit(selected)
+
     def _emit_bulk_delete(self) -> None:
         selected = self.checked_clips()
         if selected:
@@ -947,7 +959,7 @@ class ClipLibraryPanel(QWidget):
         checked_count = len(self._checked_ids)
         missing_visible = sum(
             1 for c in self._filtered_clips
-            if not Path(str(c.get("path") or "")).is_file()
+            if not ((rp := resolve_clip_path(c)) is not None and rp.is_file())
         )
         self.selection_count_label.setText(f"{checked_count} selected")
         self.select_all_btn.setText(f"Select Visible ({visible_count})" if filtered_active else "Select All")
@@ -964,6 +976,7 @@ class ClipLibraryPanel(QWidget):
         self.action_select_entire.setVisible(filtered_active)
         self.action_select_entire.setText(f"Select All in Library ({all_count})")
         self.publish_selected_btn.setEnabled(checked_count > 0)
+        self.action_bulk_translate.setEnabled(checked_count > 0)
         self.action_bulk_delete.setEnabled(checked_count > 0)
         self.action_bulk_clear.setEnabled(checked_count > 0)
 
@@ -992,7 +1005,8 @@ class ClipLibraryPanel(QWidget):
             self.set_selection_mode(True)
         for clip in self._filtered_clips:
             cid = str(clip["id"])
-            if not Path(str(clip.get("path") or "")).is_file():
+            rp = resolve_clip_path(clip)
+            if not (rp is not None and rp.is_file()):
                 self._checked_ids.add(cid)
                 if cid in self._cards:
                     self._cards[cid].set_checked(True)
@@ -1056,6 +1070,68 @@ class ClipLibraryPanel(QWidget):
 
     def card_count(self) -> int:
         return len(self._filtered_clips)
+
+
+class _SelectableDescriptionLabel(QLabel):
+    """Word-wrapped plain-text label with mouse/keyboard selection, Ctrl/Cmd+C, and full context menu."""
+
+    def __init__(self, text: str = "", *, full_text_provider: Callable[[], str] | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self._full_text_provider = full_text_provider
+        self.setObjectName("muted")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.setMinimumWidth(0)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+
+    def _copy_selection(self) -> None:
+        selected = self.selectedText().replace("\u2029", "\n")
+        if selected:
+            QApplication.clipboard().setText(selected)
+
+    def _select_all(self) -> None:
+        content = self.text()
+        if content:
+            self.setSelection(0, len(content))
+
+    def _copy_full(self) -> None:
+        full = (self._full_text_provider() if self._full_text_provider else "") or self.text()
+        if full:
+            QApplication.clipboard().setText(full.replace("\u2029", "\n"))
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.StandardKey.Copy):
+            self._copy_selection()
+            event.accept()
+            return
+        if event.matches(QKeySequence.StandardKey.SelectAll):
+            self._select_all()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        t = theme_manager().tokens
+        fg = t["text_primary"]
+        menu = QMenu(self)
+        act_copy = menu.addAction(lucide_icon("copy", fg, 14), "Copy")
+        act_copy.setEnabled(self.hasSelectedText())
+        act_copy.triggered.connect(self._copy_selection)
+
+        full_text = (self._full_text_provider() if self._full_text_provider else "").strip()
+        if full_text:
+            act_copy_all = menu.addAction(lucide_icon("copy", fg, 14), "Copy Full Description")
+            act_copy_all.triggered.connect(self._copy_full)
+
+        menu.addSeparator()
+        act_sel_all = menu.addAction("Select All")
+        act_sel_all.setEnabled(bool(self.text()))
+        act_sel_all.triggered.connect(self._select_all)
+        menu.exec(event.globalPos())
 
 
 class AspectVideoStage(QFrame):
@@ -1234,6 +1310,7 @@ class ClipDetailPlayerPanel(QFrame):
     rename_clip_requested = Signal()
     delete_clip_requested = Signal()
     publish_clip_requested = Signal()
+    translate_clip_requested = Signal()
     prev_clip_requested = Signal()
     next_clip_requested = Signal()
     audio_settings_changed = Signal(int, bool)  # volume_pct (0-100), muted
@@ -1244,11 +1321,16 @@ class ClipDetailPlayerPanel(QFrame):
         self.setMinimumWidth(320)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._current_clip: dict | None = None
+        self._full_description: str = ""
         self._seeking = False
         self._duration_ms = 0
         self._fullscreen_win: _FullscreenPlayerWindow | None = None
         self._last_nonzero_volume = 80
         self._applying_audio_prefs = False
+        self._copy_feedback_timer = QTimer(self)
+        self._copy_feedback_timer.setSingleShot(True)
+        self._copy_feedback_timer.setInterval(1200)
+        self._copy_feedback_timer.timeout.connect(self._restore_copy_desc_icon)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -1419,11 +1501,28 @@ class ClipDetailPlayerPanel(QFrame):
         info_box.addWidget(score_card)
 
         # 5. Description
+        desc_hdr_row = QHBoxLayout()
+        desc_hdr_row.setContentsMargins(0, 0, 0, 0)
+        desc_hdr_row.setSpacing(6)
         desc_hdr = QLabel("Description", objectName="clipSectionHeader")
-        self.desc_label = QLabel("Select a clip from the library to inspect and play.", objectName="muted")
-        self.desc_label.setWordWrap(True)
-        self.desc_label.setMinimumWidth(0)
-        info_box.addWidget(desc_hdr)
+        self.copy_desc_btn = QPushButton(objectName="clipCopyButton")
+        self.copy_desc_btn.setFixedSize(22, 22)
+        self.copy_desc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_desc_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.copy_desc_btn.setToolTip("Copy full description")
+        self.copy_desc_btn.setAccessibleName("Copy description")
+        self.copy_desc_btn.clicked.connect(self._copy_full_description)
+        self.copy_desc_btn.setEnabled(False)
+        desc_hdr_row.addWidget(desc_hdr)
+        desc_hdr_row.addStretch()
+        desc_hdr_row.addWidget(self.copy_desc_btn)
+
+        self.desc_label = _SelectableDescriptionLabel(
+            "Select a clip from the library to inspect and play.",
+            full_text_provider=self.full_description_text,
+            parent=detail_host,
+        )
+        info_box.addLayout(desc_hdr_row)
         info_box.addWidget(self.desc_label)
 
         # 6. Why this clip was selected
@@ -1469,6 +1568,7 @@ class ClipDetailPlayerPanel(QFrame):
         self.action_pick_frame = self.actions_menu.addAction("Select Thumbnail Frame…", self.select_frame_requested.emit)
         self.action_export_thumb = self.actions_menu.addAction("Export Thumbnail…", self.export_thumb_requested.emit)
         self.action_publish_clip = self.actions_menu.addAction("Publish…", self.publish_clip_requested.emit)
+        self.action_translate_clip = self.actions_menu.addAction("Translate Metadata to Indonesian", self.translate_clip_requested.emit)
         self.action_rename_clip = self.actions_menu.addAction("Rename Clip…", self.rename_clip_requested.emit)
         self.actions_menu.addSeparator()
         self.action_delete_clip = self.actions_menu.addAction("Delete Clip…", self.delete_clip_requested.emit)
@@ -1639,10 +1739,33 @@ class ClipDetailPlayerPanel(QFrame):
         if self._fullscreen_win is not None:
             self._fullscreen_win.sync_icons()
 
+    def current_clip(self) -> dict | None:
+        return self._current_clip
+
+    def full_description_text(self) -> str:
+        return self._full_description
+
+    def _copy_full_description(self) -> None:
+        text = (self._full_description or "").strip()
+        if not text:
+            return
+        QApplication.clipboard().setText(text)
+        t = theme_manager().tokens
+        self.copy_desc_btn.setIcon(lucide_icon("check", t["semantic_success"], 13))
+        self.copy_desc_btn.setToolTip("Copied description")
+        self._copy_feedback_timer.start()
+
+    def _restore_copy_desc_icon(self) -> None:
+        t = theme_manager().tokens
+        self.copy_desc_btn.setIcon(lucide_icon("copy", t["text_secondary"], 13))
+        self.copy_desc_btn.setToolTip("Copy full description")
+
     def display_clip(self, clip: dict | None, *, busy: bool = False) -> None:
         self.stop_playback()
         self._current_clip = clip if clip and clip.get("id") else None
         if not self._current_clip:
+            self._full_description = ""
+            self.copy_desc_btn.setEnabled(False)
             self.player.setSource(QUrl())
             self.stage.set_aspect_ratio(9, 16)
             self.stage.stack.setCurrentIndex(0)
@@ -1663,11 +1786,15 @@ class ClipDetailPlayerPanel(QFrame):
             self._set_controls_enabled(False, file_exists=False)
             return
 
-        clip_path = Path(self._current_clip["path"])
-        exists = clip_path.is_file()
-        folder_exists = clip_path.parent.is_dir()
+        resolved_path = resolve_clip_path(self._current_clip)
+        clip_path = resolved_path or Path(str(self._current_clip.get("path") or ""))
+        exists = bool(resolved_path and resolved_path.is_file())
+        folder_exists = bool(resolved_path and resolved_path.parent.is_dir())
         duration = float(self._current_clip.get("duration") or 0.0)
         score = int(self._current_clip.get("score") or 0)
+        raw_desc = str(self._current_clip.get("description") or "").strip()
+        self._full_description = raw_desc
+        self.copy_desc_btn.setEnabled(bool(raw_desc))
 
         self.title_label.setText(str(self._current_clip["title"]))
         ai_score = self._current_clip.get("ai_score")
@@ -1701,8 +1828,9 @@ class ClipDetailPlayerPanel(QFrame):
             self.player.setSource(QUrl())
             self.stage.stack.setCurrentIndex(0)
             self.stage.thumb_preview.set_thumbnail(None, duration, status="Clip file missing")
-            self.specs_label.setText(f"Duration {_format_duration(duration)} • Missing file ({clip_path.name})")
-            self.desc_label.setText("The exported clip file could not be found on disk.")
+            missing_name = clip_path.name if resolved_path else "unknown file"
+            self.specs_label.setText(f"Duration {_format_duration(duration)} • Missing file ({missing_name})")
+            self.desc_label.setText(raw_desc or "The exported clip file could not be found on disk.")
             self._set_controls_enabled(True, file_exists=False, folder_exists=folder_exists)
             return
 
@@ -1721,7 +1849,8 @@ class ClipDetailPlayerPanel(QFrame):
         self.specs_label.setText(
             f"{_format_duration(duration)} • {res_text} ({aspect}) • {format_file_size(size_bytes)} • {thumb_status}"
         )
-        self.desc_label.setText(str(self._current_clip.get("description") or "").strip() or clip_path.name)
+        self.desc_label.setText(raw_desc or clip_path.name)
+        self.copy_desc_btn.setEnabled(bool(self._full_description))
         self.stage.stack.setCurrentIndex(0)
 
         source = QUrl.fromLocalFile(str(clip_path))
@@ -1743,6 +1872,7 @@ class ClipDetailPlayerPanel(QFrame):
         for act in (self.action_regen_thumb, self.action_pick_frame, self.action_export_thumb):
             act.setEnabled(has_clip and file_exists)
         self.action_publish_clip.setEnabled(has_clip)
+        self.action_translate_clip.setEnabled(has_clip)
         self.action_rename_clip.setEnabled(has_clip)
         self.action_delete_clip.setEnabled(has_clip)
 
@@ -1760,11 +1890,15 @@ class ClipDetailPlayerPanel(QFrame):
         self.primary_btn.setIcon(lucide_icon("external-link", t["text_on_brand"], 15))
         self.open_folder_btn.setIcon(lucide_icon("folder-open", fg, 15))
         self.more_btn.setIcon(lucide_icon("more-horizontal", fg, 16))
+        if not self._copy_feedback_timer.isActive():
+            self.copy_desc_btn.setIcon(lucide_icon("copy", t["text_secondary"], 13))
+            self.copy_desc_btn.setIconSize(QSize(13, 13))
         # Menu action icons (theme-aware!)
         self.action_regen_thumb.setIcon(lucide_icon("refresh-cw", fg, 14))
         self.action_pick_frame.setIcon(lucide_icon("image", fg, 14))
         self.action_export_thumb.setIcon(lucide_icon("download", fg, 14))
         self.action_publish_clip.setIcon(lucide_icon("send", fg, 14))
+        self.action_translate_clip.setIcon(lucide_icon("globe", fg, 14))
         self.action_rename_clip.setIcon(lucide_icon("edit-3", fg, 14))
         self.action_delete_clip.setIcon(lucide_icon("trash-2", danger, 14))
 

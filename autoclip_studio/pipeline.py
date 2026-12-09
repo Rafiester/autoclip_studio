@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import re
 import shutil
+import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .config import SettingsStore
 from .database import Database
@@ -32,6 +34,45 @@ from .youtube_subtitles import fetch_youtube_transcript
 Progress = Callable[[int, str], None]
 
 
+def map_download_overall_progress(progress: Any, current_overall: int = 3) -> tuple[int, str, str]:
+    """Map a DownloadProgress snapshot onto monotonic overall job %, operation label, and stage %."""
+    stage = str(getattr(progress, "stage", "transfer") or "transfer")
+    stream = str(getattr(progress, "stream", "") or "").strip().lower()
+    if stage == "preparing":
+        return max(3, int(current_overall)), "Preparing download", ""
+    if stage == "finalizing":
+        return max(11, int(current_overall)), "Finalizing download", ""
+
+    downloaded = getattr(progress, "downloaded", None)
+    total = getattr(progress, "total", None)
+    estimated = bool(getattr(progress, "estimated", False))
+    finished = bool(getattr(progress, "finished", False))
+
+    stage_label = f"Downloading {stream}" if stream else "Downloading video"
+    if finished:
+        mapped = 10
+        return max(3, int(current_overall), mapped), stage_label, "100.0%"
+    if total and total > 0 and downloaded is not None and downloaded >= 0:
+        ceiling = 99.9 if estimated else 100.0
+        stage_pct = min(ceiling, 100.0 * float(downloaded) / float(total))
+        mapped = 3 + int(round(min(1.0, stage_pct / 100.0) * 7))
+        return max(3, int(current_overall), mapped), stage_label, f"{stage_pct:.1f}%"
+    return max(3, int(current_overall)), stage_label, ""
+
+
+def map_speech_overall_progress(progress: Any, current_overall: int = 12) -> tuple[int, str, str]:
+    """Map a SpeechProgress snapshot onto monotonic overall job %, operation label, and stage %."""
+    stage = str(getattr(progress, "stage", "") or "Transcribing").strip()
+    processed = getattr(progress, "processed", None)
+    duration = getattr(progress, "duration", None)
+    reliable = bool(getattr(progress, "reliable_percentage", False))
+    if reliable and processed is not None and duration and duration > 0:
+        frac = min(1.0, max(0.0, float(processed) / float(duration)))
+        mapped = 12 + int(round(frac * 27))
+        return max(12, int(current_overall), mapped), "Transcribing audio", f"{frac * 100.0:.1f}%"
+    return max(12, int(current_overall)), stage or "Transcribing audio", ""
+
+
 class Pipeline:
     def __init__(self, database: Database, settings: SettingsStore,
                  manager: ProcessManager | None = None,
@@ -48,17 +89,47 @@ class Pipeline:
             download_log: Callable[[str], None] | None = None,
             speech_progress: Callable[[SpeechProgress], None] | None = None,
             speech_log: Callable[[str], None] | None = None) -> list[RenderedClip]:
+        initial_stage = (
+            "Retrying AI analysis" if resume_analysis
+            else ("Preparing download" if is_youtube_url(options.source) else "Preparing local video")
+        )
+        initial_progress = 40 if resume_analysis else 1
         if resume_analysis:
             if not self.database.claim_analysis_retry(project_id, asdict(options)):
                 raise RuntimeError("This project is no longer waiting for a highlight analysis retry.")
         else:
-            self.database.update_project(project_id, status="processing", progress=1, error="", stage="Starting")
+            self.database.update_project(project_id, status="processing", progress=initial_progress, error="", stage=initial_stage)
         LOG.info("Project %s %s", project_id, "retrying highlight analysis" if resume_analysis else "started")
         job_dir = CACHE_DIR / "jobs" / project_id
         checkpoint = job_dir / "analysis.json"
         keep_job = False
         analysis_pending = resume_analysis
         last_download_state: list[DownloadState | None] = [None]
+        live_progress_state: list[Any] = [initial_progress, initial_stage, time.monotonic()]
+
+        def _persist_live_stage(pct: int, label: str, *, force: bool = False) -> None:
+            safe_pct = max(int(live_progress_state[0]), max(0, min(100, int(pct))))
+            clean_label = redact(label).partition("\n")[0].strip() or str(live_progress_state[1])
+            now = time.monotonic()
+            stage_changed = clean_label != live_progress_state[1]
+            pct_changed = safe_pct != live_progress_state[0]
+            if force or stage_changed or (pct_changed and now - live_progress_state[2] >= 1.0):
+                live_progress_state[0] = safe_pct
+                live_progress_state[1] = clean_label
+                live_progress_state[2] = now
+                self.database.update_project(project_id, progress=safe_pct, stage=clean_label)
+
+        def _forward_download_progress(dl: DownloadProgress) -> None:
+            pct, op_label, _ = map_download_overall_progress(dl, int(live_progress_state[0]))
+            _persist_live_stage(pct, op_label)
+            if download_progress is not None:
+                download_progress(dl)
+
+        def _forward_speech_progress(sp: SpeechProgress) -> None:
+            pct, op_label, _ = map_speech_overall_progress(sp, int(live_progress_state[0]))
+            _persist_live_stage(pct, op_label)
+            if speech_progress is not None:
+                speech_progress(sp)
 
         def _on_download_state(dl_state: DownloadState) -> None:
             last_download_state[0] = dl_state
@@ -106,7 +177,7 @@ class Pipeline:
                 )
                 acquire_kwargs: dict[str, object] = {
                     "job_dir": job_dir,
-                    "progress": download_progress,
+                    "progress": _forward_download_progress,
                 }
                 sig = inspect.signature(acquire_source)
                 if "project_id" in sig.parameters:
@@ -160,7 +231,7 @@ class Pipeline:
                     transcript = transcribe(
                         source, options.whisper_model, options.whisper_device, options.language,
                         options.cache_enabled, self.manager, speech_log or self._logger(progress, 13),
-                        settings=speech, progress=speech_progress, profile_limits=limits,
+                        settings=speech, progress=_forward_speech_progress, profile_limits=limits,
                     )
                 self._update(project_id, 40, "Selecting the strongest highlights", progress)
             self.manager.check_cancelled()
@@ -202,6 +273,22 @@ class Pipeline:
             analysis_pending = False
             if not highlights:
                 raise RuntimeError("No usable highlights were found. Try a shorter minimum duration or a video with more speech.")
+            for h_idx, item in enumerate(highlights, 1):
+                if (
+                    not math.isfinite(item.start)
+                    or not math.isfinite(item.end)
+                    or item.start < 0.0
+                    or item.end <= item.start
+                ):
+                    raise ValueError(
+                        f"Highlight {h_idx}/{len(highlights)} has invalid timestamps "
+                        f"(start={item.start!r}, end={item.end!r})."
+                    )
+                if metadata.duration > 0 and item.start >= metadata.duration:
+                    raise ValueError(
+                        f"Highlight {h_idx}/{len(highlights)} starts at {item.start:.3f}s, "
+                        f"beyond source duration {metadata.duration:.3f}s."
+                    )
             resolved_dir_label = options.project_name.strip() or derive_project_name(
                 options.source,
                 youtube_title=yt_meta_obj.title if yt_meta_obj else "",
@@ -248,6 +335,9 @@ class Pipeline:
                     caption_offset_ms=options.caption_offset_ms,
                     caption_y_ratio=options.caption_y_ratio,
                     caption_avoid_faces=options.caption_avoid_faces,
+                    caption_platform_guide=options.caption_safe_area_platform,
+                    clip_index=index,
+                    total_clips=len(highlights),
                 )
                 rendered_clip = RenderedClip(output, highlight, duration)
                 rendered.append(rendered_clip)
@@ -384,7 +474,8 @@ class Pipeline:
 
     def _update(self, project_id: str, value: int, message: str, callback: Progress) -> None:
         LOG.info("Project %s: %s", project_id, message)
-        self.database.update_project(project_id, progress=value)
+        clean_stage = redact(message).partition("\n")[0].strip()
+        self.database.update_project(project_id, progress=value, stage=clean_stage)
         callback(value, message)
 
     @staticmethod

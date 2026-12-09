@@ -19,7 +19,7 @@ class _HeatmapGraph(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedHeight(112)
+        self.setFixedHeight(88)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Audience replay graph")
@@ -51,7 +51,7 @@ class _HeatmapGraph(QWidget):
         return bool(self._points)
 
     def _plot(self) -> QRectF:
-        return QRectF(self.rect()).adjusted(34, 12, -34, -28)
+        return QRectF(self.rect()).adjusted(28, 10, -28, -24)
 
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip and self.toolTip():
@@ -212,54 +212,59 @@ class AudienceHeatmapWidget(QFrame):
         super().__init__(objectName="projectReplay")
         self._empty_visible = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(SPACING["sm"])
+
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(SPACING["sm"])
         self._icon_label = QLabel()
-        self._icon_label.setFixedSize(16, 16)
-        self.title_label = VectorLabel("Audience Replay", objectName="cardTitle")
+        self._icon_label.setFixedSize(15, 15)
+        self.title_label = VectorLabel("Audience Replay", objectName="projectSubheading")
         self.loading_spinner = BusySpinner()
         self.loading_spinner.hide()
-        header.addWidget(self._icon_label)
-        header.addWidget(self.title_label)
-        header.addWidget(self.loading_spinner)
-        header.addStretch(1)
+        self.peaks_label = VectorLabel(wordWrap=False, objectName="helperText")
+        self.peaks_label.setMinimumWidth(0)
+        self.selection_label = VectorLabel(objectName="helperText", wordWrap=False)
+        self.selection_label.setMinimumWidth(0)
+        header.addWidget(self._icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.loading_spinner, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.peaks_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.selection_label, 1, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
         layout.addLayout(header)
+
         self.graph = _HeatmapGraph()
         self.graph.peak_selected.connect(self._show_selection)
         layout.addWidget(self.graph)
-        self.peaks_label = VectorLabel(wordWrap=True, objectName="muted")
-        self.peaks_label.setMinimumWidth(0)
-        layout.addWidget(self.peaks_label)
-        self.selection_label = VectorLabel(objectName="muted", wordWrap=True)
-        layout.addWidget(self.selection_label)
+
         theme_manager().theme_changed.connect(self.apply_theme)
         self.apply_theme()
-        self.show_placeholder("Load a video to view replay activity")
+        self.show_placeholder("Load a YouTube video to inspect replay peaks.")
 
-    def show_loading(self, message: str = "Fetching audience replay data...") -> None:
+    def show_loading(self, message: str = "Fetching audience replay data…") -> None:
         self._empty_visible = True
         self.title_label.show()
         self._icon_label.show()
         self.loading_spinner.show()
         self.graph.set_data([], [])
         self.graph.set_placeholder(message)
-        self.graph.show()
-        self.peaks_label.hide()
+        self.graph.hide()
+        self.peaks_label.setText(message)
+        self.peaks_label.show()
         self.selection_label.hide()
         self.show()
 
-    def show_placeholder(self, message: str = "Load a video to view replay activity") -> None:
+    def show_placeholder(self, message: str = "Load a YouTube video to inspect replay peaks.") -> None:
         self._empty_visible = True
         self.loading_spinner.hide()
         self.title_label.show()
         self._icon_label.show()
         self.graph.set_data([], [])
         self.graph.set_placeholder(message)
-        self.graph.show()
-        self.peaks_label.hide()
+        self.graph.hide()
+        self.peaks_label.setText(message)
+        self.peaks_label.show()
         self.selection_label.hide()
         self.show()
 
@@ -284,17 +289,17 @@ class AudienceHeatmapWidget(QFrame):
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
         self._icon_label.setPixmap(
-            lucide_icon("chart-no-axes-column", t["text_secondary"], 16).pixmap(
-                QSize(16, 16), self._icon_label.devicePixelRatioF()
+            lucide_icon("chart-no-axes-column", t["text_secondary"], 15).pixmap(
+                QSize(15, 15), self._icon_label.devicePixelRatioF()
             )
         )
         self.graph.update()
 
     def _show_selection(self, region: HighlightRegion | None) -> None:
         if region is None:
-            message = "Click a peak or use the arrow keys to inspect it."
+            message = "Click a peak or use ←/→ to inspect"
         else:
-            message = f"Selected peak {format_clock(region.peak_time)} · {region.peak_intensity:.0%} relative intensity"
+            message = f"Peak {format_clock(region.peak_time)} · {region.peak_intensity:.0%} intensity"
         self.selection_label.setText(message)
 
     def set_heatmap(self, raw_heatmap: object, *, duration: float | None = None,

@@ -301,15 +301,6 @@ class AnimatedProfileCard(QPushButton):
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
-        if 0.01 < self._sel_t < 0.99:
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            c = QColor(self._accent_color)
-            c.setAlphaF(0.65 * self._sel_t)
-            painter.setPen(QPen(c, 2.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(QRectF(1.0, 1.0, max(1.0, self.width() - 2.0), max(1.0, self.height() - 2.0)), 8.0, 8.0)
-            painter.end()
 
 
 class BusySpinner(QWidget):

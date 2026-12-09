@@ -85,18 +85,26 @@ class DownloadView(QWidget):
             self.cancel_button.hide()
         layout.addLayout(top_row)
 
-        self.metrics_grid = MetricGrid(
-            (
+        if self._embedded:
+            specs = (
+                ("size", "Downloaded / Total"),
+                ("rate", "Transfer Speed"),
+                ("eta", "Time Remaining"),
+                ("elapsed", "Elapsed"),
+            )
+            key_order = ("size", "rate", "eta", "elapsed")
+        else:
+            specs = (
                 ("rate", "Transfer Rate"),
                 ("downloaded", "Downloaded Size"),
                 ("total", "Total File Size"),
                 ("eta", "Time Left"),
-            ),
-            parent=self,
-        )
+            )
+            key_order = ("rate", "downloaded", "total", "eta")
+        self.metrics_grid = MetricGrid(specs, parent=self)
         self.metrics = self.metrics_grid.grid
-        self.metric_labels = [self.metrics_grid.labels[k] for k in ("rate", "downloaded", "total", "eta")]
-        self.metric_values = [self.metrics_grid.values[k] for k in ("rate", "downloaded", "total", "eta")]
+        self.metric_labels = [self.metrics_grid.labels[k] for k in key_order]
+        self.metric_values = [self.metrics_grid.values[k] for k in key_order]
         layout.addWidget(self.metrics_grid)
 
         self.stale_timer = QTimer(self, interval=3000, singleShot=True)
@@ -114,6 +122,18 @@ class DownloadView(QWidget):
     def apply_theme(self, _resolved: str = "") -> None:
         sync_button_icon(self.cancel_button, "x", "destructive", 14)
 
+    def set_elapsed(self, seconds: float | None) -> None:
+        if not self._embedded:
+            return
+        if seconds is None or seconds < 0:
+            self.metrics_grid.set_value("elapsed", "—")
+            return
+        total = max(0, int(seconds))
+        hours, rem = divmod(total, 3600)
+        minutes, secs = divmod(rem, 60)
+        text = f"{hours}:{minutes:02d}:{secs:02d}" if hours > 0 else f"{minutes:02d}:{secs:02d}"
+        self.metrics_grid.set_value("elapsed", text)
+
     def reset(self) -> None:
         self._stream = ""
         self.snapshot = None
@@ -122,7 +142,7 @@ class DownloadView(QWidget):
         self.status.setText("Preparing download…")
         self.cancel_button.setEnabled(True)
         self.percent.setText("—")
-        self.progress_header.set_subtitle("— downloaded")
+        self.progress_header.set_subtitle("" if self._embedded else "— downloaded")
         self.progress_header.set_indeterminate(False)
         self.bar.setAccessibleDescription("Waiting for download progress")
         self.bar.setValue(0)
@@ -186,13 +206,16 @@ class DownloadView(QWidget):
         total = format_bytes(progress.total)
         if progress.estimated and progress.total is not None:
             total = f"≈ {total}"
-        subtitle_text = (
-            "— downloaded"
-            if progress.downloaded is None
-            else (f"{downloaded} of {total}" if progress.total else f"{downloaded} downloaded")
-        )
-        if self.summary.text() != subtitle_text:
-            self.progress_header.set_subtitle(subtitle_text)
+        if self._embedded:
+            self.progress_header.set_subtitle("")
+        else:
+            subtitle_text = (
+                "— downloaded"
+                if progress.downloaded is None
+                else (f"{downloaded} of {total}" if progress.total else f"{downloaded} downloaded")
+            )
+            if self.summary.text() != subtitle_text:
+                self.progress_header.set_subtitle(subtitle_text)
 
         percent = None
         if progress.finished:
@@ -209,13 +232,22 @@ class DownloadView(QWidget):
         if self.bar.accessibleDescription() != description:
             self.bar.setAccessibleDescription(description)
 
-        self.progress_header.set_indeterminate(False)
+        self.progress_header.set_indeterminate(percent is None)
         target = round(percent * 10) if percent is not None else 0
-        if self.bar.value() != target:
+        if percent is not None and self.bar.value() != target:
             self.bar.setValue(target)
 
         self.metrics_grid.set_value("rate", format_bytes(progress.bytes_per_second, rate=True))
-        self.metrics_grid.set_value("downloaded", downloaded)
-        self.metrics_grid.set_value("total", total)
+        if self._embedded:
+            if progress.downloaded is None:
+                size_text = "—"
+            elif progress.total:
+                size_text = f"{downloaded} / {total}"
+            else:
+                size_text = downloaded
+            self.metrics_grid.set_value("size", size_text)
+        else:
+            self.metrics_grid.set_value("downloaded", downloaded)
+            self.metrics_grid.set_value("total", total)
         self.metrics_grid.set_value("eta", format_time(0 if progress.finished else progress.eta_seconds))
         return progress

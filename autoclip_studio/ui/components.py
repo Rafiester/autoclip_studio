@@ -146,6 +146,64 @@ class StatusBadge(QLabel):
             self.update()
 
 
+class SourceBadge(QFrame):
+    """Shared compact source platform indicator (neutral surface, icon + label, non-interactive)."""
+
+    _SOURCE_META: dict[str, tuple[str, str]] = {
+        "YouTube": ("youtube", "brand_primary"),
+        "Manual Clipping": ("scissors", "text_secondary"),
+        "Local File": ("film", "text_supporting"),
+    }
+
+    def __init__(
+        self,
+        kind: str = "YouTube",
+        *,
+        compact: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("sourceBadgeCompact" if compact else "sourceBadge")
+        self._compact = compact
+        self._kind = kind
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6 if compact else 8, 1 if compact else 3, 6 if compact else 8, 1 if compact else 3)
+        lay.setSpacing(5)
+        icon_px = 12 if compact else 14
+        self._icon = QLabel(self)
+        self._icon.setFixedSize(icon_px, icon_px)
+        self._icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._label = QLabel(kind, self)
+        self._label.setObjectName("sourceBadgeText")
+        lay.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self._label, 0, Qt.AlignmentFlag.AlignVCenter)
+        theme_manager().theme_changed.connect(self.apply_theme)
+        self.set_source_kind(kind)
+
+    def text(self) -> str:
+        return self._kind
+
+    def setText(self, kind: str) -> None:
+        self.set_source_kind(kind)
+
+    def set_source_kind(self, kind: str) -> None:
+        clean = (kind or "Local File").strip()
+        if self._kind == clean and self._label.text() == clean and self._icon.pixmap() is not None:
+            return
+        self._kind = clean
+        self._label.setText(clean)
+        self.apply_theme()
+
+    def apply_theme(self, _resolved: str = "") -> None:
+        t = theme_manager().tokens
+        icon_name, color_key = self._SOURCE_META.get(self._kind, ("film", "text_supporting"))
+        icon_px = 12 if self._compact else 14
+        self._icon.setPixmap(
+            lucide_icon(icon_name, t[color_key], icon_px).pixmap(QSize(icon_px, icon_px), self._icon.devicePixelRatioF())
+        )
+
+
 class InlineMessage(QFrame):
     """ADS-inspired inline semantic message banner with icon, concise title, and optional detail."""
 

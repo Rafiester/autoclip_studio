@@ -90,7 +90,7 @@ class _NavItemButton(QPushButton):
         self.setObjectName("nav")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(40)
+        self.setFixedHeight(44)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._label_text = label
         self._icon_name = icon_name
@@ -147,12 +147,12 @@ class _NavItemButton(QPushButton):
             painter.drawRoundedRect(bg_rect, r, r)
 
         if self.hasFocus():
-            focus_pen = QPen(QColor(t["focus_ring"]), 1.5)
+            focus_pen = QPen(QColor(t["focus_ring"]), 1.0)
             painter.setPen(focus_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(bg_rect.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
 
-        icon_size = 18
+        icon_size = 20
         cy = self.height() / 2.0
         if self._collapsed:
             ix = (self.width() - icon_size) / 2.0
@@ -168,10 +168,10 @@ class _NavItemButton(QPushButton):
 
         if not self._collapsed:
             right_reserve = 26 if self._has_chevron else 10
-            text_x = int(round(ix + icon_size + 10))
+            text_x = int(round(ix + icon_size + 11))
             text_w = max(0, self.width() - text_x - right_reserve)
             font = QFont(self.font())
-            font.setPixelSize(13)
+            font.setPixelSize(14)
             font.setWeight(QFont.Weight.Medium if active else QFont.Weight.Normal)
             painter.setFont(font)
             text_color = t["brand_selected_fg"] if active else (t["text_primary"] if hovered else t["text_secondary"])
@@ -200,7 +200,7 @@ class _NavItemButton(QPushButton):
 class FloatingSidebar(QFrame):
     """Structured neutral navigation sidebar with collapse toggle and bottom Settings trigger."""
 
-    EXPANDED_WIDTH = 240
+    EXPANDED_WIDTH = 244
     COLLAPSED_WIDTH = 68
 
     route_selected = Signal(str)
@@ -292,7 +292,7 @@ class FloatingSidebar(QFrame):
         self._nav_host.setStyleSheet("background: transparent;")
         self._nav_layout = QVBoxLayout(self._nav_host)
         self._nav_layout.setContentsMargins(0, 4, 0, 2)
-        self._nav_layout.setSpacing(4)
+        self._nav_layout.setSpacing(5)
 
         self.primary_buttons: dict[str, _NavItemButton] = {}
         self._route_buttons_by_index: dict[int, QPushButton] = {}

@@ -345,14 +345,14 @@ class _TranscriptionProfileCard(AnimatedProfileCard):
         status_tone = t["brand_selected_fg"] if self.profile.model == DEFAULT_TRANSCRIPTION_MODEL else t["text_secondary"]
         self.setStyleSheet(f"""
             QPushButton#transcriptionProfileCard {{
-                background: {t['bg_surface']}; border: 1.5px solid {t['border_subtle']};
+                background: {t['bg_surface']}; border: 1px solid {t['border_subtle']};
                 border-radius: {RADIUS['lg']}px; min-height: 0; padding: 0;
             }}
             QPushButton#transcriptionProfileCard:hover {{ background: {t['bg_nav_hover']}; border-color: {t['border_strong']}; }}
             QPushButton#transcriptionProfileCard:checked {{
-                background: {t['brand_selected_bg']}; border: 2px solid {t['brand_primary']};
+                background: {t['brand_selected_bg']}; border: 1px solid {t['border_subtle']};
             }}
-            QPushButton#transcriptionProfileCard:focus {{ border: 1.5px solid {t['focus_ring']}; outline: none; }}
+            QPushButton#transcriptionProfileCard:focus {{ border: 1px solid {t['focus_ring']}; outline: none; }}
             QLabel#profileStatus {{ color: {status_tone}; font-weight: 500; }}
             QLabel#profileModel {{ color: {t['text_primary']}; font-weight: 500; }}
             QFrame#profileSegment {{ background: {t['border_subtle']}; border-radius: 2px; }}

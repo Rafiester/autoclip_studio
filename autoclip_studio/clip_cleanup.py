@@ -2,20 +2,21 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from PySide6.QtCore import QFile, QUrl
 from PySide6.QtGui import QDesktopServices
 
 from .database import Database
 from .diagnostics import LOG
-from .paths import CACHE_DIR, DATA_ROOT, LOG_DIR
+from .paths import APP_ROOT, CACHE_DIR, DATA_ROOT, LOG_DIR, OUTPUT_DIR
 
 _DEFAULT_PROTECTED_ROOTS: tuple[Path, ...] = (CACHE_DIR, DATA_ROOT / "jobs", LOG_DIR)
 
@@ -31,45 +32,209 @@ class ClipDeletionReport:
     failed_assets: int = 0
 
 
+def resolve_clip_path(
+    clip_or_path: dict[str, Any] | Path | str | None,
+    *,
+    database: Database | None = None,
+    output_roots: tuple[Path, ...] = (),
+) -> Path | None:
+    """Resolve the canonical absolute filesystem path for a generated clip without guessing from titles."""
+    if clip_or_path is None:
+        return None
+
+    if isinstance(clip_or_path, dict):
+        raw_path = str(clip_or_path.get("path") or "").strip()
+        clip_id = str(clip_or_path.get("id") or "").strip()
+        if not raw_path and database is not None and clip_id:
+            fresh = database.get_clip(clip_id)
+            if fresh:
+                raw_path = str(fresh.get("path") or "").strip()
+        if not raw_path or raw_path == ".":
+            return None
+        candidate = _resolve_candidate_path(raw_path, output_roots=output_roots)
+        if not candidate.is_file() and database is not None and clip_id:
+            fresh = database.get_clip(clip_id)
+            fresh_raw = str(fresh.get("path") or "").strip() if fresh else ""
+            if fresh_raw and fresh_raw != raw_path:
+                fresh_candidate = _resolve_candidate_path(fresh_raw, output_roots=output_roots)
+                if fresh_candidate.is_file() or fresh_candidate.parent.is_dir():
+                    candidate = fresh_candidate
+        return _normalize_path(candidate)
+
+    raw_str = str(clip_or_path).strip()
+    if not raw_str or raw_str == ".":
+        return None
+    return _normalize_path(_resolve_candidate_path(raw_str, output_roots=output_roots))
+
+
+def _resolve_candidate_path(raw_path: str, *, output_roots: tuple[Path, ...] = ()) -> Path:
+    candidate = Path(raw_path).expanduser()
+    if candidate.is_absolute():
+        return candidate
+    search_bases = tuple(dict.fromkeys((*output_roots, OUTPUT_DIR, DATA_ROOT / "output", DATA_ROOT, APP_ROOT)))
+    for base in search_bases:
+        joined = base / candidate
+        if joined.is_file():
+            return joined
+    for base in search_bases:
+        joined = base / candidate
+        if joined.parent.is_dir():
+            return joined
+    return DATA_ROOT / candidate
+
+
+def _normalize_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path.absolute()
+
+
+def _win32_shell_select_item(resolved: Path) -> bool:
+    """Highlight an item in Windows Explorer via SHOpenFolderAndSelectItems (handles spaces, commas, Unicode)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+
+        ole32.CoInitializeEx.argtypes = [wintypes.LPVOID, wintypes.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoUninitialize.restype = None
+
+        shell32.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+        shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        shell32.ILFree.restype = None
+
+        hr_init = ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+        pidl = shell32.ILCreateFromPathW(str(resolved))
+        try:
+            if not pidl:
+                return False
+            hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+            return hr == 0
+        finally:
+            if pidl:
+                shell32.ILFree(pidl)
+            if hr_init in (0, 1):
+                ole32.CoUninitialize()
+    except Exception:
+        return False
+
+
+def open_clip_file_checked(path: Path | str | None) -> tuple[bool, str]:
+    """Open an existing generated clip with the OS default media player, returning (ok, error_message)."""
+    resolved = resolve_clip_path(path)
+    if resolved is None:
+        return False, "No generated video file path is associated with this clip."
+    if resolved.is_dir():
+        return False, f"Expected a video file, but the recorded path points to a folder:\n{resolved}"
+    if not resolved.is_file():
+        return False, f"Could not open '{resolved.name}' because the file no longer exists on disk:\n{resolved}"
+    if hasattr(os, "R_OK") and not os.access(resolved, os.R_OK):
+        return False, f"Permission denied when attempting to read '{resolved.name}':\n{resolved}"
+
+    try:
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved))):
+            return True, ""
+    except Exception as exc:
+        LOG.warning("QDesktopServices.openUrl failed for %s: %s", resolved, exc)
+
+    if sys.platform == "win32":
+        try:
+            os.startfile(str(resolved))  # type: ignore[attr-defined]
+            return True, ""
+        except OSError as exc:
+            return False, f"Could not open '{resolved.name}' with your default media player:\n{exc}"
+
+    return False, f"Could not launch the system media player for '{resolved.name}'."
+
+
 def open_clip_file(path: Path) -> bool:
     """Open an existing generated clip with the OS default media player."""
-    if not path.is_file():
-        return False
-    return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve()))))
+    ok, _ = open_clip_file_checked(path)
+    return ok
 
 
-def reveal_in_file_manager(path: Path) -> bool:
-    """Reveal a clip in Windows File Explorer or macOS Finder, falling back to its folder if missing."""
-    try:
-        resolved = path.resolve()
-    except OSError:
-        resolved = path
+def reveal_in_file_manager_checked(path: Path | str | None) -> tuple[bool, str]:
+    """Reveal a clip in Windows File Explorer, macOS Finder, or Linux file manager."""
+    resolved = resolve_clip_path(path)
+    if resolved is None:
+        return False, "No output file path is associated with this clip."
 
     if resolved.is_file():
         if sys.platform == "win32":
+            target_str = str(resolved)
+            # Explorer's `/select,` treats commas as multi-target separators and breaks if quoted around `/select,`.
+            if "," not in target_str and '"' not in target_str:
+                try:
+                    subprocess.Popen(f'explorer.exe /select,"{target_str}"')
+                    return True, ""
+                except OSError:
+                    pass
+            if _win32_shell_select_item(resolved):
+                return True, ""
             try:
-                subprocess.Popen(["explorer.exe", f"/select,{resolved}"])
-                return True
+                os.startfile(str(resolved.parent))  # type: ignore[attr-defined]
+                return True, ""
             except OSError:
                 pass
         elif sys.platform == "darwin":
             try:
                 subprocess.Popen(["open", "-R", str(resolved)])
-                return True
+                return True, ""
             except OSError:
                 pass
-        return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved.parent))))
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved.parent))):
+            return True, ""
+        if sys.platform.startswith("linux") and shutil.which("xdg-open"):
+            try:
+                subprocess.Popen(["xdg-open", str(resolved.parent)])
+                return True, ""
+            except OSError:
+                pass
+        return False, f"Could not open the folder containing '{resolved.name}'."
 
     parent = resolved.parent
     if parent.is_dir():
-        if sys.platform == "darwin":
+        if sys.platform == "win32":
             try:
-                subprocess.Popen(["open", str(parent)])
-                return True
+                subprocess.Popen(["explorer.exe", str(parent)])
+                return True, ""
             except OSError:
                 pass
-        return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(parent))))
-    return False
+        elif sys.platform == "darwin":
+            try:
+                subprocess.Popen(["open", str(parent)])
+                return True, ""
+            except OSError:
+                pass
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(parent))):
+            return True, ""
+        if sys.platform.startswith("linux") and shutil.which("xdg-open"):
+            try:
+                subprocess.Popen(["xdg-open", str(parent)])
+                return True, ""
+            except OSError:
+                pass
+        return False, f"Could not open folder:\n{parent}"
+
+    return False, f"The clip folder no longer exists on disk:\n{parent}"
+
+
+def reveal_in_file_manager(path: Path) -> bool:
+    """Reveal a clip in Windows File Explorer or macOS Finder, falling back to its folder if missing."""
+    ok, _ = reveal_in_file_manager_checked(path)
+    return ok
 
 
 def move_path_to_trash(path: Path) -> tuple[bool, str]:

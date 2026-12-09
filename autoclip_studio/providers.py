@@ -280,7 +280,10 @@ class AIProvider:
                 {"text": prompt},
             ]
             return self._with_models(lambda model: self._gemini_parts(
-                parts, "You are an expert short-form video editor. Return only the requested JSON.", model,
+                parts,
+                "You are an expert short-form video editor. Return only the requested JSON. "
+                "Write all metadata text fields (title, hook, description, reason) in concise, natural Indonesian (Bahasa Indonesia).",
+                model,
                 cancel_event=cancel_event, secrets=(upload_url, str(file_info["uri"])),
             ))
         finally:
@@ -289,6 +292,15 @@ class AIProvider:
                     requests.delete(f"{base}/{file_name}", params={"key": self.api_key}, timeout=30)
                 except requests.RequestException:
                     pass
+
+    def _openai_url(self, resource: str) -> str:
+        """Build an OpenAI-compatible URL without duplicating /v1 or trailing endpoint paths."""
+        base = self.base_url.strip().rstrip("/")
+        for suffix in ("/chat/completions", "/models"):
+            if base.endswith(suffix):
+                base = base[: -len(suffix)].rstrip("/")
+        base = re.sub(r"(/v1){2,}$", "/v1", base)
+        return f"{base}/{resource.lstrip('/')}"
 
     def list_models(self) -> list[str]:
         if not self.api_key:
@@ -302,7 +314,7 @@ class AIProvider:
                 if "generateContent" in item.get("supportedGenerationMethods", [])
             )
         response = self._request(lambda: requests.get(
-            f"{self.base_url.rstrip('/')}/models",
+            self._openai_url("models"),
             headers={"Authorization": f"Bearer {self.api_key}"}, timeout=30,
         ))
         return sorted(str(item["id"]) for item in self._json_object(response).get("data", []))
@@ -372,7 +384,7 @@ class AIProvider:
             return False
 
         response = self._request(lambda: requests.post(
-            f"{self.base_url.rstrip('/')}/chat/completions", json=payload,
+            self._openai_url("chat/completions"), json=payload,
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
             timeout=self.timeout,
         ), model=model, cancel_event=cancel_event, adapt=adapt)

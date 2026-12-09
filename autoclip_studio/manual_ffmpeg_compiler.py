@@ -713,7 +713,28 @@ def compile_combined_transitions(
     Returns (input_args, filter_complex, video_map_label, audio_map_label_or_None).
     """
     n = len(segment_paths)
-    assert n >= 1
+    if n < 1:
+        raise ValueError("Combined transition composition requires at least one clip segment.")
+    if len(segment_durations_ms) != n:
+        raise ValueError(
+            f"Combined transition composition segment count mismatch: "
+            f"segment_paths={n}, segment_durations_ms={len(segment_durations_ms)}."
+        )
+    if len(has_audio_per_segment) != n:
+        raise ValueError(
+            f"Combined transition composition audio flag count mismatch: "
+            f"segment_paths={n}, has_audio_per_segment={len(has_audio_per_segment)}."
+        )
+    if n > 1 and len(timeline.boundaries) < n - 1:
+        raise ValueError(
+            f"Combined transition composition boundary count mismatch: "
+            f"expected at least {n - 1} boundaries for {n} segments, got {len(timeline.boundaries)}."
+        )
+    for seg_idx, dur_ms in enumerate(segment_durations_ms):
+        if dur_ms <= 0:
+            raise ValueError(
+                f"Combined transition composition segment {seg_idx + 1}/{n} has non-positive duration: {dur_ms}ms."
+            )
     fps = timeline.composition_fps or 30.0
     input_args: list[str] = []
     for p in segment_paths:

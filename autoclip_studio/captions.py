@@ -204,6 +204,7 @@ def resolve_caption_y_center(
     split_screen: bool = False,
     face_regions: list[FaceZone] | tuple[FaceZone, ...] | None = None,
     prev_y: float | None = None,
+    platform_guide: str = "all",
 ) -> tuple[float, bool]:
     """Compute stable, frame-safe normalized caption center Y [0..1] avoiding visible faces."""
     box_w, box_h = estimate_caption_bbox(text, template, width, height)
@@ -239,11 +240,13 @@ def resolve_caption_y_center(
         return preferred_y, False
 
     is_portrait = height >= width
-    safe_top = max(min_bound, (0.12 if is_portrait else 0.06) + half_h)
-    safe_bot = min(max_bound, (0.91 if is_portrait else 0.94) - half_h)
+    clean_platform = str(platform_guide or "all").strip().lower()
+    safe = PLATFORM_SAFE_AREAS.get(clean_platform, PLATFORM_SAFE_AREAS["all"])
+    safe_top = max(min_bound, (safe.top if is_portrait else 0.06) + half_h)
+    safe_bot = min(max_bound, (min(0.91, 1.0 - safe.bottom * 0.45) if is_portrait else 0.94) - half_h)
     if safe_bot < safe_top:
         safe_top, safe_bot = min_bound, max_bound
-    chrome_bot_edge = 0.80 if is_portrait else 0.91
+    chrome_bot_edge = (1.0 - safe.bottom) if is_portrait else 0.91
 
     # Track horizontal-overlapping faces for "below speaker's face" preference
     horiz_faces = [f for f in faces if min(cap_x1, f[2]) - max(cap_x0, f[0]) > 0.02]
@@ -721,17 +724,23 @@ def _normalize_cues(
             continue
 
         words = list(cue.words)
+        has_word_timing = cue.has_word_timing
         if words:
             w_list: list[Word] = []
             for w_idx, word in enumerate(words):
-                ws = new_start if w_idx == 0 else max(new_start, word.start, w_list[-1].end)
+                ws = new_start if not w_list else max(new_start, word.start, w_list[-1].end)
                 we = new_end if w_idx == len(words) - 1 else min(new_end, word.end)
-                if we > ws + 0.01:
+                if _cs(we) <= _cs(ws) and w_idx < len(words) - 1 and ws < new_end:
+                    we = min(new_end, ws + 0.02)
+                if _cs(we) > _cs(ws):
                     w_list.append(Word(ws, we, word.text))
-            if w_list:
+            if len(w_list) == len(words):
                 w_list[-1] = Word(w_list[-1].start, max(w_list[-1].start + 0.01, new_end), w_list[-1].text)
-            words = w_list
-        normalized.append(CaptionCue(new_start, new_end, tuple(words), cue.text, cue.has_word_timing))
+                words = w_list
+            else:
+                words = []
+                has_word_timing = False
+        normalized.append(CaptionCue(new_start, new_end, tuple(words), cue.text, has_word_timing))
 
     # Close micro-gaps (<35-50ms, ~1 frame) so consecutive captions never blink blank between cues.
     for idx in range(len(normalized) - 1):
@@ -756,20 +765,24 @@ def _normalize_cues(
             if _cs(q_end) <= _cs(q_start):
                 continue
             q_words: list[Word] = []
+            q_has_word_timing = cue.has_word_timing
             if cue.words:
                 for w_idx, word in enumerate(cue.words):
-                    ws = q_start if w_idx == 0 else max(q_words[-1].end, _quantize_time(word.start, fps, clip_dur))
+                    ws = q_start if not q_words else max(q_words[-1].end, _quantize_time(word.start, fps, clip_dur))
                     if w_idx == len(cue.words) - 1:
                         we = q_end
                     else:
                         we = min(q_end, _quantize_time(word.end, fps, clip_dur))
-                        if we <= ws + 1e-4:
+                        if _cs(we) <= _cs(ws):
                             we = min(q_end, ws + frame_min)
                     if _cs(we) > _cs(ws):
                         q_words.append(Word(ws, we, word.text))
-                if q_words:
+                if len(q_words) == len(cue.words):
                     q_words[-1] = Word(q_words[-1].start, q_end, q_words[-1].text)
-            quantized.append(CaptionCue(q_start, q_end, tuple(q_words), cue.text, cue.has_word_timing))
+                else:
+                    q_words = []
+                    q_has_word_timing = False
+            quantized.append(CaptionCue(q_start, q_end, tuple(q_words), cue.text, q_has_word_timing))
         return quantized
     return normalized
 
@@ -823,6 +836,7 @@ class _CaptionScript:
         y_ratio: float = DEFAULT_CAPTION_Y_RATIO,
         avoid_faces: bool = True,
         face_regions: list[FaceZone] | tuple[FaceZone, ...] | None = None,
+        platform_guide: str = "all",
     ) -> None:
         self.template = template
         self.width = width
@@ -831,6 +845,8 @@ class _CaptionScript:
         self.y_ratio = max(CAPTION_Y_MIN, min(CAPTION_Y_MAX, float(y_ratio)))
         self.avoid_faces = avoid_faces
         self.face_regions = face_regions
+        clean_platform = str(platform_guide or "all").strip().lower()
+        self.platform_guide = clean_platform if clean_platform in PLATFORM_SAFE_AREAS else "all"
         self.events: list[tuple[int, int, int, str]] = []
         self.scale = min(width / 1080, height / 1080)
         self._prev_y: float | None = None
@@ -853,6 +869,7 @@ class _CaptionScript:
             split_screen=self.split_screen,
             face_regions=self.face_regions,
             prev_y=self._prev_y,
+            platform_guide=self.platform_guide,
         )
         self._prev_y = resolved_y
         box_h_px = box_h * self.height
@@ -1079,8 +1096,11 @@ def write_ass(
     y_ratio: float = DEFAULT_CAPTION_Y_RATIO,
     avoid_faces: bool = True,
     face_regions: list[FaceZone] | tuple[FaceZone, ...] | None = None,
+    platform_guide: str = "all",
     on_qc: Callable[[tuple[CaptionQcIssue, ...]], None] | None = None,
 ) -> None:
+    if len(resolution) != 2 or resolution[0] <= 0 or resolution[1] <= 0:
+        raise ValueError(f"Invalid caption output resolution: {resolution!r}")
     template = TEMPLATES.get(template_name, TEMPLATES[TEMPLATE_DEFAULT])
     profile = _SYNC_PROFILES.get(str(sync_mode).lower(), _SYNC_PROFILES["precise"])
     script = _CaptionScript(
@@ -1090,6 +1110,7 @@ def write_ass(
         y_ratio=y_ratio,
         avoid_faces=avoid_faces,
         face_regions=face_regions,
+        platform_guide=platform_guide,
     )
     cues = build_caption_cues(transcript, highlight, template, fps=fps, sync_mode=sync_mode, offset_ms=offset_ms)
     for cue in cues:

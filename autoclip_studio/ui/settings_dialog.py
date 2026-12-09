@@ -50,7 +50,7 @@ class _SettingsCategoryButton(QPushButton):
         self.setObjectName("settingsCategoryBtn")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(36)
+        self.setFixedHeight(40)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAccessibleName(f"{spec.label} settings")
         self.setToolTip(spec.label)
@@ -76,18 +76,18 @@ class _SettingsCategoryButton(QPushButton):
             painter.drawRoundedRect(bg_rect, r, r)
 
         if self.hasFocus():
-            painter.setPen(QPen(QColor(t["focus_ring"]), 1.5))
+            painter.setPen(QPen(QColor(t["focus_ring"]), 1.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(bg_rect.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
 
         # Left accent indicator bar for active category
         if active:
-            bar_rect = QRectF(3.0, 8.0, 3.0, self.height() - 16.0)
+            bar_rect = QRectF(3.0, 9.0, 3.0, self.height() - 18.0)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(t["brand_primary"]))
             painter.drawRoundedRect(bar_rect, 1.5, 1.5)
 
-        icon_size = 16
+        icon_size = 18
         icon_x = 14
         icon_y = int(round((self.height() - icon_size) / 2.0))
         icon_color = t["brand_selected_fg"] if active else (t["text_primary"] if hovered else t["text_secondary"])
@@ -96,10 +96,10 @@ class _SettingsCategoryButton(QPushButton):
         )
         painter.drawPixmap(icon_x, icon_y, pm)
 
-        text_x = icon_x + icon_size + 10
+        text_x = icon_x + icon_size + 11
         text_w = max(0, self.width() - text_x - 10)
         font = QFont(self.font())
-        font.setPixelSize(13)
+        font.setPixelSize(14)
         font.setWeight(QFont.Weight.Medium if active else QFont.Weight.Normal)
         painter.setFont(font)
         text_color = t["brand_selected_fg"] if active else (t["text_primary"] if hovered else t["text_secondary"])
@@ -207,10 +207,10 @@ class SettingsDialog(QDialog):
 
         # Left category rail (compact, never wraps)
         self.nav_rail = QFrame(objectName="settingsNavRail")
-        self.nav_rail.setFixedWidth(196)
+        self.nav_rail.setFixedWidth(208)
         rail_lay = QVBoxLayout(self.nav_rail)
         rail_lay.setContentsMargins(10, 12, 10, 12)
-        rail_lay.setSpacing(4)
+        rail_lay.setSpacing(5)
 
         self._btn_group = QButtonGroup(self)
         self._btn_group.setExclusive(True)
