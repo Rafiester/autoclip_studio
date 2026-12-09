@@ -18,6 +18,7 @@ import keyring.errors
 from .captions import TEMPLATE_DEFAULT
 from .diagnostics import LOG
 from .models import DEFAULT_TRANSCRIPTION_MODEL
+from .youtube_auth import BrowserPreference, DEFAULT_BROWSER
 from .paths import SETTINGS_PATH, ensure_directories
 from .performance import PerformanceSettings
 from .speech_engine import SpeechSettings
@@ -145,6 +146,7 @@ DEFAULTS: dict[str, Any] = {
         "min_hold_seconds": 1.6,
         "split_screen_auto": False,
     },
+    "youtube_auth": {"browser": DEFAULT_BROWSER, "profile": ""},
     "downloader": {
         "preferred_max_height": 1080,
         "prefer_js_runtime": True,
@@ -495,6 +497,14 @@ class SettingsStore:
             self.save_debounced()
         else:
             self.save()
+
+    def youtube_auth(self) -> BrowserPreference:
+        with self._lock:
+            return BrowserPreference.from_settings(self.data.get("youtube_auth"))
+
+    def set_youtube_auth(self, preference: BrowserPreference) -> None:
+        with self._lock:
+            self.data["youtube_auth"] = asdict(preference)
 
     def ui_state(self) -> dict[str, Any]:
         with self._lock:

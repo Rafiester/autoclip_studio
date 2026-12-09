@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
 from math import isfinite
 from pathlib import Path
+from threading import Timer
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
@@ -33,6 +34,10 @@ from .download_state import (
 )
 from .paths import CACHE_DIR, TOOLS_DIR, bundled_binary, make_temp_dir
 from .process import CancelledError, PausedError, ProcessManager, find_media_tool
+from .youtube_auth import (
+    BROWSERS, COOKIELESS_OPTIONS, BrowserPreference, SessionStatus,
+    browser_session_error, cookie_arguments, resolve_browser,
+)
 
 
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
@@ -140,18 +145,21 @@ def _hook_number(raw: str) -> int | float | None:
     return None
 
 
-def _log_transfer(line: str, log: Callable[[str], None], progress: Callable[[DownloadProgress], None]) -> None:
+def _log_transfer(
+    line: str, log: Callable[[str], None], progress: Callable[[DownloadProgress], None], *, authenticated: bool = False,
+) -> None:
     if not line.startswith(_TRANSFER_PREFIX):
-        log(line)
+        if not authenticated:
+            log(redact(line))
         if line.startswith(("[Merger]", "[VideoRemuxer]", "[Fixup", "[ExtractAudio]", "[MoveFiles]")):
             progress(DownloadProgress(None, None, False, None, None, "", False, stage="finalizing"))
         return
     fields = line[len(_TRANSFER_PREFIX):].split("\t", 8)
     if len(fields) != 9:
-        log(line)
         return
     status, downloaded, total, estimate, speed, eta, video_codec, audio_codec, detail = fields
-    log(f"[download] {detail}")
+    if not authenticated:
+        log(redact(f"[download] {detail}"))
     if status not in {"downloading", "finished"}:
         return
     downloaded, total, estimate, speed, eta = map(_hook_number, (downloaded, total, estimate, speed, eta))
@@ -249,6 +257,39 @@ def yt_dlp_command() -> list[str]:
     return command + ["--cache-dir", str(CACHE_DIR / "yt-dlp")]
 
 
+def verify_youtube_session(preference: BrowserPreference, manager: ProcessManager) -> SessionStatus:
+    """Probe YouTube's sign-in-only subscriptions feed without downloading media."""
+    browser = resolve_browser(preference)
+    if isinstance(browser, SessionStatus):
+        return browser
+    if remaining := download_coordinator().cooldown_remaining()[0]:
+        return SessionStatus("Not configured", f"YouTube is rate-limiting requests. Try again in {format_cooldown(remaining)}.")
+    deadline = Timer(30, manager.cancel)
+    deadline.daemon = True
+    try:
+        command = [
+            *yt_dlp_command(), *COOKIELESS_OPTIONS, *cookie_arguments(browser),
+            "--quiet", "--simulate", "--flat-playlist", "--playlist-end", "1",
+            "--retries", "0", "--extractor-retries", "0", "--socket-timeout", "12", "--", ":ytsubs",
+        ]
+        deadline.start()
+        output = manager.run(command, output_tail=80).stdout
+    except CancelledError:
+        return SessionStatus("Not configured", "The session check stopped. Try verifying again.")
+    except subprocess.CalledProcessError as error:
+        status = browser_session_error(error.output or "")
+        LOG.info("YouTube session verification failed (yt-dlp exit %d, %s).",
+                 error.returncode, status.status if status else "feed unavailable")
+        return status or SessionStatus("Not configured", "YouTube could not be reached or checked. Try again or update yt-dlp.")
+    except OSError:
+        return SessionStatus("Not configured", "yt-dlp could not be started. Check Settings → Dependencies.")
+    finally:
+        deadline.cancel()
+    if (status := browser_session_error(output)) and status.status == "Session expired":
+        return status
+    return SessionStatus("Authenticated", f"YouTube accepted the {BROWSERS[browser.browser]} session.")
+
+
 def _first_error_line(output: str) -> str:
     for line in reversed(output.splitlines()):
         stripped = line.strip()
@@ -266,6 +307,7 @@ def classify_download_error(
     exit_code: int | None = None,
     *,
     command_hint: str = "",
+    authenticated: bool = False,
 ) -> DownloadError:
     """Map raw yt-dlp/FFmpeg subprocess output to a structured, user-actionable DownloadError."""
     redacted_out = redact(output or "").strip()
@@ -276,24 +318,10 @@ def classify_download_error(
         f"JS runtime: {f'{js_rt[0]} ({js_rt[1]})' if js_rt else 'none'} | "
         f"exit_code: {exit_code if exit_code is not None else 'n/a'}"
     )
-    if command_hint:
+    if command_hint and not authenticated:
         env_header += f"\nCommand: {redact(command_hint)}"
-    diag = f"{env_header}\n{redacted_out}".strip() if redacted_out else env_header
+    diag = env_header if authenticated or not redacted_out else f"{env_header}\n{redacted_out}"
 
-    if any(tok in low for tok in ("http error 403", "403: forbidden", "403 forbidden")):
-        hint = (
-            "Update yt-dlp in Dependency Manager and ensure a JavaScript runtime (Node.js or Deno) is available."
-            if not js_rt
-            else "Update yt-dlp in Dependency Manager or retry in a moment."
-        )
-        return DownloadError(
-            f"YouTube rejected the media download (HTTP 403 Forbidden). {hint}",
-            category="http_403",
-            details=diag,
-            retryable=True,
-            needs_dependency_repair=True,
-            exit_code=exit_code,
-        )
     if any(tok in low for tok in ("http error 429", "429: too many requests", "too many requests", "rate limit")):
         retry_after = parse_retry_after(redacted_out)
         wait_note = (
@@ -309,18 +337,27 @@ def classify_download_error(
             exit_code=exit_code,
             retry_after_seconds=retry_after,
         )
-    if any(tok in low for tok in (
-        "sign in to confirm", "confirm you’re not a bot", "confirm you're not a bot",
-        "login required", "cookies", "private video", "this video is private",
-        "members-only", "join this channel", "age-restricted", "confirm your age",
-    )):
+    if session_error := browser_session_error(redacted_out):
         return DownloadError(
             "YouTube requires authentication or verification before allowing this download.",
             category="auth_required",
-            details=diag,
-            retryable=False,
+            details=diag if not authenticated else f"{diag}\n{session_error.status}: {session_error.message}",
             exit_code=exit_code,
-            auth_instructions=DEFAULT_AUTH_INSTRUCTIONS,
+            auth_instructions=session_error.message if authenticated else DEFAULT_AUTH_INSTRUCTIONS,
+        )
+    if any(tok in low for tok in ("http error 403", "403: forbidden", "403 forbidden")):
+        hint = (
+            "Update yt-dlp in Dependency Manager and ensure a JavaScript runtime (Node.js or Deno) is available."
+            if not js_rt
+            else "Update yt-dlp in Dependency Manager or retry in a moment."
+        )
+        return DownloadError(
+            f"YouTube rejected the media download (HTTP 403 Forbidden). {hint}",
+            category="http_403",
+            details=diag,
+            retryable=True,
+            needs_dependency_repair=True,
+            exit_code=exit_code,
         )
     if any(tok in low for tok in (
         "no supported javascript runtime", "js challenge", "yt-dlp-ejs", "ejs", "deno", "quickjs",
@@ -401,7 +438,7 @@ def classify_download_error(
             exit_code=exit_code,
         )
 
-    reason = _first_error_line(redacted_out)
+    reason = "" if authenticated else _first_error_line(redacted_out)
     summary = (
         f"YouTube download failed: {reason}"
         if reason
@@ -446,6 +483,7 @@ def acquire_source(
     progress: Callable[[DownloadProgress], None] | None = None,
     project_id: str | None = None,
     explicit_retry: bool = False,
+    youtube_auth: BrowserPreference = BrowserPreference(),
     on_state: Callable[[DownloadState], None] | None = None,
 ) -> Path:
     local = Path(source).expanduser()
@@ -488,7 +526,7 @@ def acquire_source(
     )
     coordinator = download_coordinator()
     allowed, block_cat, remaining, until = coordinator.check_request_allowed(
-        vid, allow_explicit_auth_retry=explicit_retry,
+        vid, allow_explicit_auth_retry=explicit_retry, for_download=True,
     )
     if not allowed:
         disk_bytes, partial_files = inspect_partial_files(workspace)
@@ -563,6 +601,7 @@ def acquire_source(
                 project_id=project_id or "",
                 video_id=vid,
                 workspace_key=workspace_key,
+                youtube_auth=youtube_auth,
                 on_state=on_state,
             )
             if cache:
@@ -596,6 +635,7 @@ def _download_youtube(
     project_id: str = "",
     video_id: str = "",
     workspace_key: str = "",
+    youtube_auth: BrowserPreference = BrowserPreference(),
     on_state: Callable[[DownloadState], None] | None = None,
 ) -> Path:
     try:
@@ -612,7 +652,9 @@ def _download_youtube(
     target.mkdir(parents=True, exist_ok=True)
     template = str(target / f"{key}.%(ext)s")
     receipt = target / "downloaded-path.txt"
-    format_plan = (DEFAULT_FORMAT, DEFAULT_FORMAT, FALLBACK_FORMAT)
+    format_plan: list[tuple[str, BrowserPreference | None]] = [
+        (DEFAULT_FORMAT, None), (DEFAULT_FORMAT, None), (FALLBACK_FORMAT, None),
+    ]
     last_error: DownloadError | None = None
     coordinator = download_coordinator()
     seen_downloaded: list[int] = [0]
@@ -654,8 +696,15 @@ def _download_youtube(
             on_state(state)
         return state
 
-    for attempt, fmt in enumerate(format_plan):
-        manager.check_cancelled()
+    for attempt, (fmt, browser) in enumerate(format_plan):
+        try:
+            manager.check_cancelled()
+        except PausedError:
+            _persist_state("paused", fmt, error_summary="Download paused by user")
+            raise
+        except CancelledError:
+            cleanup_workspace(target)
+            raise
         reused, reason, preserved_bytes = verify_workspace_identity(
             target, video_id=video_id, source_url=source, selected_format=fmt,
         )
@@ -666,7 +715,9 @@ def _download_youtube(
 
         _persist_state("downloading", fmt)
         receipt.unlink(missing_ok=True)
-        command = yt_dlp_command()
+        command = [*yt_dlp_command(), *COOKIELESS_OPTIONS]
+        if browser is not None:
+            command += cookie_arguments(browser)
 
         last_emit_at = [0.0]
         last_stream = [""]
@@ -717,10 +768,10 @@ def _download_youtube(
             else:
                 pending_transfer[0] = _merge_sample(pending_transfer[0], stamped)
 
-        on_output = log
+        on_output = None if browser else lambda line: log(redact(line))
         if progress is not None:
             command += ["--progress", "--progress-delta", "0.2", "--progress-template", _TRANSFER_TEMPLATE]
-            on_output = lambda line: _log_transfer(line, log, _track_progress)
+            on_output = lambda line: _log_transfer(line, log, _track_progress, authenticated=browser is not None)
         command += [
             "--no-playlist", "--no-simulate", "--newline", "--restrict-filenames",
             "--continue", "--part", "--retries", "1", "--fragment-retries", "2",
@@ -754,14 +805,15 @@ def _download_youtube(
             err = classify_download_error(
                 exc.output or "",
                 exit_code=exc.returncode,
-                command_hint=" ".join(str(c) for c in command),
+                command_hint=" ".join(str(c) for c in command) if browser is None else "",
+                authenticated=browser is not None,
             )
             last_error = err
             LOG.warning(
                 "YouTube download attempt %d/%d failed (%s): %s",
                 attempt + 1, len(format_plan), err.category, err.summary,
             )
-            # NEVER hammer YouTube with automatic retries on HTTP 429 or auth/bot verification!
+            # Rate limits apply to both anonymous and authenticated attempts.
             if err.category == "http_429":
                 until, cooldown = coordinator.record_rate_limit(
                     video_id, retry_after_seconds=err.retry_after_seconds,
@@ -790,8 +842,15 @@ def _download_youtube(
                     retry_after_epoch=until,
                     partial_bytes=state.downloaded_bytes,
                     workspace=str(target),
-                ) from exc
+                ) from (exc if browser is None else None)
             if err.category == "auth_required":
+                if browser is None:
+                    selection = resolve_browser(youtube_auth)
+                    if isinstance(selection, BrowserPreference):
+                        log(f"YouTube requested sign-in. Retrying once with {BROWSERS[selection.browser]}.")
+                        format_plan[attempt + 1:] = [(fmt, selection)]
+                        continue
+                    err.auth_instructions = f"{selection.message} {DEFAULT_AUTH_INSTRUCTIONS}"
                 coordinator.record_auth_required(video_id, err.auth_instructions)
                 state = _persist_state(
                     "auth_required",
@@ -809,7 +868,7 @@ def _download_youtube(
                     partial_bytes=state.downloaded_bytes,
                     workspace=str(target),
                     auth_instructions=err.auth_instructions or DEFAULT_AUTH_INSTRUCTIONS,
-                ) from exc
+                ) from (exc if browser is None else None)
 
             can_retry = err.retryable and attempt + 1 < len(format_plan)
             if not can_retry:
@@ -821,7 +880,7 @@ def _download_youtube(
                 )
                 err.partial_bytes = state.downloaded_bytes
                 err.workspace = str(target)
-                raise err from exc
+                raise err from (exc if browser is None else None)
             wait_s = 2 ** attempt
             log(f"Download interrupted ({err.category}); retrying in {wait_s}s ({attempt + 2}/{len(format_plan)})…")
             for _ in range(wait_s * 5):

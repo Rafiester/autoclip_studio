@@ -88,6 +88,7 @@ from .ui.style import (
 )
 from .ui.theme import SPACING
 from .ui.vector_text import VectorLabel
+from .ui.youtube_auth_view import YouTubeAuthCard
 from .ui.youtube_preview import YouTubePreview
 from .worker import FunctionThread, PipelineWorker
 from .youtube_metadata import YouTubeMetadata
@@ -1501,7 +1502,7 @@ class MainWindow(QMainWindow):
     def _general_settings_page(self) -> QWidget:
         outer, page = self._page(
             "General",
-            "Default export folder, hardware encoding, and cache preferences",
+            "Export, cache, and YouTube authentication preferences",
         )
         local = SectionCard("Storage & encoding")
         local_form = configure_form_layout(QFormLayout())
@@ -1535,6 +1536,11 @@ class MainWindow(QMainWindow):
         cache_row.addStretch()
         cache_form.addRow(cache_row)
         page.addWidget(cache_card)
+
+        self.youtube_auth_card = YouTubeAuthCard(self.settings.youtube_auth())
+        self.youtube_auth_card.changed.connect(self._sync_general_dirty)
+        self.youtube_auth_card.idle.connect(self._finish_close)
+        page.addWidget(self.youtube_auth_card)
 
         self.general_status = self._wrapping_label("", object_name="muted")
         self.general_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -4036,6 +4042,7 @@ class MainWindow(QMainWindow):
             or (self._metadata_translate_thread is not None and self._metadata_translate_thread.isRunning())
             or (self.manual_clipping and self.manual_clipping.busy)
             or self.youtube_preview.busy or self.local_preview.busy or self.storage_view.thread or self.dependency_view.busy
+            or self.youtube_auth_card.busy
             or (sys.platform == "win32" and self.speech_settings.probe_running)
         )
 
@@ -4112,6 +4119,7 @@ class MainWindow(QMainWindow):
         dirty = (
             self.output_input.text().strip() != str(self.settings.data.get("output_dir") or "")
             or bool(self.hardware_check.isChecked()) != bool(self.settings.data.get("hardware_encoding", True))
+            or self.youtube_auth_card.preference() != self.settings.youtube_auth()
             or (
                 hasattr(self, "general_cache_check")
                 and bool(self.general_cache_check.isChecked()) != bool(self.settings.cache_enabled())
@@ -4173,6 +4181,7 @@ class MainWindow(QMainWindow):
             self._set_provider_feedback("", tone="info")
             self.output_input.setText(self.settings.data.get("output_dir", ""))
             self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
+            self.youtube_auth_card.load(self.settings.youtube_auth())
             if hasattr(self, "general_cache_check"):
                 self.general_cache_check.setChecked(bool(self.settings.cache_enabled()))
             if hasattr(self, "general_status"):
@@ -4191,6 +4200,7 @@ class MainWindow(QMainWindow):
     def save_local_settings(self) -> None:
         self.settings.data["output_dir"] = self.output_input.text().strip()
         self.settings.data["hardware_encoding"] = self.hardware_check.isChecked()
+        self.settings.set_youtube_auth(self.youtube_auth_card.preference())
         if hasattr(self, "general_cache_check"):
             cache_on = self.general_cache_check.isChecked()
             self.settings.set_cache_enabled(cache_on, debounced=False)
@@ -4219,6 +4229,7 @@ class MainWindow(QMainWindow):
             self.load_provider_form(self._selected_provider_id(), save_current_draft=False)
             self.output_input.setText(self.settings.data.get("output_dir", ""))
             self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
+            self.youtube_auth_card.load(self.settings.youtube_auth())
             self.speech_settings.reload_settings()
             self._sync_speech_defaults()
             if hasattr(self, "general_cache_check"):
@@ -4286,6 +4297,7 @@ class MainWindow(QMainWindow):
                 self._deps_check_thread.wait(1000)
             if self._metadata_translate_thread is not None and self._metadata_translate_thread.isRunning():
                 self._metadata_translate_thread.wait(500)
+            self.youtube_auth_card.cancel()
             self.youtube_preview.cancel()
             self.local_preview.cancel()
             if self.worker:

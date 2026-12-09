@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from autoclip_studio import download_state, media, youtube_metadata, youtube_subtitles
+from autoclip_studio import download_state, media, youtube_auth, youtube_metadata, youtube_subtitles
 from autoclip_studio.database import Database
 from autoclip_studio.download_state import (
     DEFAULT_AUTH_INSTRUCTIONS,
@@ -28,6 +28,7 @@ from autoclip_studio.models import ProjectOptions
 from autoclip_studio.pipeline import Pipeline
 from autoclip_studio.process import CancelledError, PausedError, ProcessManager
 from autoclip_studio.ui.queue_workspace import ActiveJobCard, JobQueuePanel, JobRowCard
+from autoclip_studio.youtube_auth import BrowserPreference, SessionStatus
 
 VIDEO_ID = "dSq0Z5XpoLc"
 VIDEO_URL = f"https://www.youtube.com/watch?v={VIDEO_ID}"
@@ -283,7 +284,8 @@ def test_auth_required_suspends_without_retry_until_explicit_user_retry(monkeypa
 
     monkeypatch.setattr(manager, "run", bot_check_run)
     with pytest.raises(media.DownloadError) as exc:
-        media.acquire_source(VIDEO_URL, True, manager, project_id="proj-auth")
+        media.acquire_source(VIDEO_URL, True, manager, project_id="proj-auth",
+                             youtube_auth=BrowserPreference("disabled"))
     assert calls == 1
     assert exc.value.category == "auth_required"
     assert exc.value.retryable is False
@@ -310,6 +312,93 @@ def test_auth_required_suspends_without_retry_until_explicit_user_retry(monkeypa
     path = media.acquire_source(VIDEO_URL, True, manager, project_id="proj-auth", explicit_retry=True)
     assert calls == 2
     assert path.is_file()
+
+
+def test_browser_cookie_fallback_resumes_same_workspace_after_preview_auth(monkeypatch, tmp_path: Path) -> None:
+    _patch_media_env(monkeypatch, tmp_path)
+    browser = BrowserPreference("edge", "Profile 1")
+    monkeypatch.setattr(media, "resolve_browser", lambda preference: preference)
+    download_coordinator().record_auth_required(VIDEO_ID, supplemental=True)
+    assert not download_coordinator().check_request_allowed(VIDEO_ID)[0]
+    commands: list[list[str]] = []
+    messages: list[str] = []
+    progress: list[media.DownloadProgress] = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        out = Path(command[command.index("-o") + 1].replace("%(ext)s", "mp4"))
+        part = out.with_suffix(".mp4.part")
+        if len(commands) == 1:
+            assert "--cookies-from-browser" not in command
+            assert "--ignore-config" in command
+            part.write_bytes(b"preserved")
+            raise subprocess.CalledProcessError(
+                1, command, output="ERROR: Sign in to confirm you're not a bot.",
+            )
+        assert command[command.index("--cookies-from-browser") + 1] == "edge:Profile 1"
+        assert part.read_bytes() == b"preserved"
+        kwargs["on_output"]("unrecognized diagnostic with private session material")
+        kwargs["on_output"](
+            media._TRANSFER_PREFIX + "downloading\t8\t16\tnull\t5\t2\tavc1\tnone\tprivate trace"
+        )
+        out.write_bytes(b"verified-video")
+        receipt = Path(command[command.index("--print-to-file") + 2])
+        receipt.write_text(str(out) + "\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    manager = ProcessManager()
+    monkeypatch.setattr(manager, "run", run)
+    out = media.acquire_source(VIDEO_URL, True, manager, messages.append, progress=progress.append,
+                               youtube_auth=browser)
+    assert out.is_file() and len(commands) == 2
+    assert any(item.bytes_per_second == 5 and item.eta_seconds == 2 for item in progress)
+    assert not any("private" in message for message in messages)
+    assert download_coordinator().check_request_allowed(VIDEO_ID)[0]
+
+
+def test_failed_cookie_attempt_stops_and_reports_safe_message(monkeypatch, tmp_path: Path) -> None:
+    _patch_media_env(monkeypatch, tmp_path)
+    browser = BrowserPreference("firefox")
+    monkeypatch.setattr(media, "resolve_browser", lambda _pref: browser)
+    commands = []
+
+    def run(command, **_kwargs):
+        commands.append(command)
+        output = "ERROR: Sign in to confirm you're not a bot."
+        if len(commands) == 2:
+            output = "ERROR: could not copy Chrome cookie database\nprivate session material"
+        raise subprocess.CalledProcessError(1, command, output=output)
+
+    manager = ProcessManager()
+    monkeypatch.setattr(manager, "run", run)
+    with pytest.raises(media.DownloadError, match="Close all windows") as failure:
+        media.acquire_source(VIDEO_URL, True, manager, youtube_auth=browser)
+    assert len(commands) == 2
+    assert failure.value.category == "auth_required"
+    assert "private session material" not in failure.value.details
+    assert failure.value.__cause__ is None
+
+
+def test_browser_profile_detection_and_session_probe(monkeypatch, tmp_path: Path) -> None:
+    profile = tmp_path / "edge" / "Profile 1"
+    (profile / "Network").mkdir(parents=True)
+    (profile / "Network/Cookies").touch()
+    monkeypatch.setattr(youtube_auth, "_profile_roots", lambda: {"edge": (tmp_path / "edge",)})
+    browser = BrowserPreference("edge", profile.name)
+    assert youtube_auth.browser_profiles("edge") == ("Profile 1",)
+    assert youtube_auth.resolve_browser(BrowserPreference("auto")).browser == "edge"
+    missing = youtube_auth.resolve_browser(BrowserPreference("edge", "Missing"))
+    assert isinstance(missing, SessionStatus) and missing.status == "Browser unavailable"
+
+    manager = ProcessManager()
+
+    def run(command, **_kwargs):
+        assert command[-1] == ":ytsubs" and "--simulate" in command
+        assert command[command.index("--cookies-from-browser") + 1] == "edge:Profile 1"
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(manager, "run", run)
+    assert media.verify_youtube_session(browser, manager).status == "Authenticated"
 
 
 # 7. No duplicate concurrent subprocesses for the same job or video

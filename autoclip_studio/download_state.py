@@ -21,8 +21,8 @@ T = TypeVar("T")
 DEFAULT_AUTH_INSTRUCTIONS = (
     "YouTube requested verification or sign-in before allowing further downloads. "
     "Automatic retries have been paused to avoid triggering stricter limits. "
-    "Wait a few minutes, verify your YouTube session in your browser (or switch to a local video file), "
-    "then click Retry After Verification."
+    "Sign in to YouTube in your browser and make sure the account can open the video. "
+    "Check the browser and profile in Settings → General → YouTube Authentication, then click Retry After Verification."
 )
 
 # Conservative bounded backoff schedule (seconds) when HTTP 429 has no Retry-After header.
@@ -297,6 +297,7 @@ class DownloadCoordinator:
         self._video_cooldown_until: dict[str, float] = {}
         self._consecutive_429: int = 0
         self._auth_suspended_reason: str = ""
+        self._supplemental_auth_suspended = False
         self._auth_suspended_videos: dict[str, str] = {}
 
     def reset_for_tests(self) -> None:
@@ -308,6 +309,7 @@ class DownloadCoordinator:
             self._video_cooldown_until.clear()
             self._consecutive_429 = 0
             self._auth_suspended_reason = ""
+            self._supplemental_auth_suspended = False
             self._auth_suspended_videos.clear()
 
     def is_download_active(self, *, project_id: str = "", video_id: str = "") -> bool:
@@ -382,6 +384,7 @@ class DownloadCoordinator:
                 self._video_cooldown_until.pop(video_id, None)
                 self._auth_suspended_videos.pop(video_id, None)
             self._auth_suspended_reason = ""
+            self._supplemental_auth_suspended = False
 
     def record_rate_limit(
         self,
@@ -416,9 +419,12 @@ class DownloadCoordinator:
                     self._video_cooldown_until.get(video_id, 0.0), retry_after_epoch,
                 )
 
-    def record_auth_required(self, video_id: str = "", reason: str = "") -> None:
+    def record_auth_required(self, video_id: str = "", reason: str = "", *, supplemental: bool = False) -> None:
         message = reason or DEFAULT_AUTH_INSTRUCTIONS
         with self._lock:
+            if supplemental:
+                self._supplemental_auth_suspended = True
+                return
             self._auth_suspended_reason = message
             if video_id:
                 self._auth_suspended_videos[video_id] = message
@@ -426,6 +432,7 @@ class DownloadCoordinator:
     def clear_auth_suspension(self, video_id: str = "") -> None:
         with self._lock:
             self._auth_suspended_reason = ""
+            self._supplemental_auth_suspended = False
             if video_id:
                 self._auth_suspended_videos.pop(video_id, None)
 
@@ -448,6 +455,7 @@ class DownloadCoordinator:
         video_id: str = "",
         *,
         allow_explicit_auth_retry: bool = False,
+        for_download: bool = False,
         now: float | None = None,
     ) -> tuple[bool, str, float, float | None]:
         """Check whether a YouTube request is currently permitted.
@@ -459,9 +467,11 @@ class DownloadCoordinator:
             return False, "http_429", remaining, until
         with self._lock:
             auth_blocked = bool(self._auth_suspended_reason or (video_id and video_id in self._auth_suspended_videos))
-            if auth_blocked:
+            # An anonymous preview error cannot preempt the downloader's cookie fallback.
+            if auth_blocked or (self._supplemental_auth_suspended and not for_download):
                 if allow_explicit_auth_retry:
                     self._auth_suspended_reason = ""
+                    self._supplemental_auth_suspended = False
                     if video_id:
                         self._auth_suspended_videos.pop(video_id, None)
                 else:

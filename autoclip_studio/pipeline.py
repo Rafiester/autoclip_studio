@@ -184,6 +184,8 @@ class Pipeline:
                     acquire_kwargs["project_id"] = project_id
                 if "explicit_retry" in sig.parameters:
                     acquire_kwargs["explicit_retry"] = explicit_retry
+                if youtube_source and "youtube_auth" in sig.parameters:
+                    acquire_kwargs["youtube_auth"] = self.settings.youtube_auth()
                 if "on_state" in sig.parameters:
                     acquire_kwargs["on_state"] = _on_download_state
                 source = acquire_source(

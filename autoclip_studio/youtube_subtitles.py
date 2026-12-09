@@ -240,7 +240,7 @@ def fetch_youtube_transcript(
                 if any(tok in low for tok in ("http error 429", "too many requests", "rate limit")):
                     coordinator.record_rate_limit(video_id, retry_after_seconds=parse_retry_after(raw))
                 elif any(tok in low for tok in ("sign in to confirm", "confirm you're not a bot", "confirm you’re not a bot")):
-                    coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
+                    coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS, supplemental=True)
                 if log:
                     log(f"Could not download YouTube {kind_label} ({lang_code}): {raw or error}")
                 return None

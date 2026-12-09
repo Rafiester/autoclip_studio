@@ -284,7 +284,7 @@ def _extract(video_id: str, manager: ProcessManager, *, explicit_retry: bool = F
                         retry_after_epoch=until,
                     ) from full_error
                 if category == "auth_required" and _is_bot_verification_error(raw):
-                    coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
+                    coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS, supplemental=True)
                 raise YouTubeMetadataError(msg, category=category, temporary=temporary) from full_error
         else:
             if category == "http_429":
@@ -298,7 +298,7 @@ def _extract(video_id: str, manager: ProcessManager, *, explicit_retry: bool = F
                     retry_after_epoch=until,
                 ) from error
             if category == "auth_required" and _is_bot_verification_error(raw):
-                coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
+                coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS, supplemental=True)
             raise YouTubeMetadataError(msg, category=category, temporary=temporary) from error
     lines = output.splitlines()
     info = next((line for line in reversed(lines) if line.startswith("{")), "")
@@ -317,7 +317,7 @@ def _extract(video_id: str, manager: ProcessManager, *, explicit_retry: bool = F
                 retry_after_epoch=until,
             ) from None
         if category == "auth_required" and _is_bot_verification_error(diagnostics):
-            coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS)
+            coordinator.record_auth_required(video_id, DEFAULT_AUTH_INSTRUCTIONS, supplemental=True)
         raise YouTubeMetadataError(msg, category=category, temporary=temporary) from None
     availability = data.get("availability")
     if availability == "private":
