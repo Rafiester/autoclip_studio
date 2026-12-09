@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+import sys
 from time import perf_counter
 
 import av
@@ -232,6 +233,18 @@ def test_source_containers(tmp_path, extension, codec):
     project.clips = (_clip_ms(300, 1400, "Media", 1),)
     output, = export_manual(project, Path(project.editing.export.folder), manager, lambda *_: None)
     assert abs(output.duration_ms - 1100) <= 160
+
+
+def test_probe_keeps_diagnostics_out_of_json(tmp_path):
+    class DiagnosticProbe(ProcessManager):
+        def run(self, command, **kwargs):
+            return super().run([
+                sys.executable, "-c",
+                'import sys; print("[mpegts] corrupt packet", file=sys.stderr, flush=True); '
+                'print(\'{ "format": {"format_name": "mpegts"}, "streams": [] }\')',
+            ], **kwargs)
+
+    assert probe(tmp_path / "recording.ts", DiagnosticProbe(), detailed=True)["format"]["format_name"] == "mpegts"
 
 
 @pytest.mark.parametrize("case", ("continuous", "forward-jump", "backward-jump", "missing-duration"))

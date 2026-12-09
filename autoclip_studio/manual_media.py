@@ -16,6 +16,8 @@ from .process import ProcessManager, find_media_tool
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".ts", ".mts", ".m2ts"}
 TS_DISCONTINUITY_SECONDS = 1
+TS_INSPECTION_PACKETS = 24_000
+TS_PREVIEW_COPY_LIMIT = 128 * 1024 * 1024
 
 
 _GENERIC_AUDIO_HANDLERS = frozenset({
@@ -76,13 +78,15 @@ def inspect_source(filename: Path, manager: ProcessManager) -> MediaSource:
 def _probe_source(path: Path, stat: stat_result, manager: ProcessManager) -> MediaSource:
     try:
         info = probe(path, manager, detailed=True)
-    except CalledProcessError as error:
+    except (CalledProcessError, ValueError) as error:
         raise ValueError(f"FFprobe could not read {path.name}. Check whether it plays in another player.") from error
     streams = info.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"
                   and not s.get("disposition", {}).get("attached_pic")), None)
     if not video:
         raise ValueError("The file has no playable video track.")
+    if video.get("index") is None or not video.get("width") or not video.get("height"):
+        raise ValueError("FFprobe could not determine the video stream or frame dimensions.")
     container = info.get("format", {})
     origin = microseconds(container.get("start_time"), microseconds(video.get("start_time")))
     video_start = microseconds(video.get("start_time"), origin)
@@ -131,7 +135,7 @@ def _stream_indexes(source: MediaSource) -> list[int]:
 
 
 def _has_timestamp_jumps(source: MediaSource, manager: ProcessManager) -> bool:
-    """Check decode timestamps in packet order without decoding the recording."""
+    """Sample the start of the recording for obvious decode timestamp jumps."""
     import av
 
     expected = {}
@@ -139,6 +143,8 @@ def _has_timestamp_jumps(source: MediaSource, manager: ProcessManager) -> bool:
         with av.open(str(source.path)) as container:
             streams = [container.streams[index] for index in _stream_indexes(source)]
             for index, packet in enumerate(container.demux(streams)):
+                if index >= TS_INSPECTION_PACKETS:
+                    break
                 if index % 1024 == 0:
                     manager.check_cancelled()
                 if packet.dts is None or not packet.time_base:

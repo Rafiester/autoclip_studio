@@ -113,7 +113,9 @@ class ProcessManager:
             on_output: Callable[[str], None] | None = None,
             env: dict[str, str] | None = None,
             output_tail: int | None = None,
+            separate_stderr: bool = False,
             creationflags_extra: int | None = None) -> subprocess.CompletedProcess[str]:
+        """Run an owned process. Separate stderr capture buffers both streams without progress callbacks."""
         extra = self.default_creationflags if creationflags_extra is None else creationflags_extra
         flags = subprocess_creation_flags(extra)
         with self._lock:
@@ -130,7 +132,7 @@ class ProcessManager:
                     "env": env,
                     "stdin": subprocess.DEVNULL,
                     "stdout": subprocess.PIPE,
-                    "stderr": subprocess.STDOUT,
+                    "stderr": subprocess.PIPE if separate_stderr else subprocess.STDOUT,
                     "text": True,
                     "encoding": "utf-8",
                     "errors": "replace",
@@ -158,20 +160,30 @@ class ProcessManager:
                     process.kill()
                     process.wait()
                     process.stdout.close()
+                    if process.stderr is not None:
+                        process.stderr.close()
                 raise
         lines = [] if output_tail is None else deque(maxlen=output_tail)
+        diagnostics = ""
         try:
             assert process.stdout is not None
-            for line in iter(process.stdout.readline, ""):
-                self.check_cancelled()
-                stripped = line.rstrip()
-                lines.append(stripped)
-                if on_output and stripped:
-                    on_output(stripped)
-            code = process.wait()
+            if separate_stderr:
+                output, diagnostics = process.communicate()
+                code = process.returncode
+            else:
+                for line in iter(process.stdout.readline, ""):
+                    self.check_cancelled()
+                    stripped = line.rstrip()
+                    lines.append(stripped)
+                    if on_output and stripped:
+                        on_output(stripped)
+                code = process.wait()
+                output = "\n".join(lines)
             self.check_cancelled()
         finally:
             process.stdout.close()
+            if process.stderr is not None:
+                process.stderr.close()
             with self._lock:
                 self._processes.pop(process, None)
                 if job is not None:
@@ -179,10 +191,9 @@ class ProcessManager:
                 elif process.poll() is None:
                     self._terminate(process)
             process.wait()
-        output = "\n".join(lines)
-        result = subprocess.CompletedProcess(command, code, output, "")
+        result = subprocess.CompletedProcess(command, code, output, diagnostics)
         if code:
-            raise subprocess.CalledProcessError(code, command, output=output)
+            raise subprocess.CalledProcessError(code, command, output=output, stderr=diagnostics)
         return result
 
     def terminate_all(self) -> None:

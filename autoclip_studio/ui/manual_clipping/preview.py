@@ -8,7 +8,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget
 
-from ...manual_media import VIDEO_EXTENSIONS, decode_frame, remux_transport_stream
+from ...manual_media import TS_PREVIEW_COPY_LIMIT, VIDEO_EXTENSIONS, decode_frame, remux_transport_stream
 from ...manual_project import MediaSource, timestamp
 from ..clips_workspace import _FullscreenPlayerWindow
 from ..components import CONTROL_HEIGHT, make_button, sync_button_icon
@@ -174,7 +174,7 @@ class ManualPreview(QWidget):
             self.player.errorOccurred.connect(self._error)
         self._set_volume(self.volume.value())
         self._set_mute(self.mute.isChecked())
-        if source.uses_raw_transport_stream:
+        if source.uses_raw_transport_stream and source.size_bytes <= TS_PREVIEW_COPY_LIMIT:
             # Qt can report TS as seekable while landing on a later GOP. Give the player an index.
             self._queued_transport = source
             self._start_transport_preview()

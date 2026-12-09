@@ -937,8 +937,18 @@ def probe(path: Path, manager: ProcessManager | None = None, *, detailed: bool =
     entries = ("format=duration,start_time:stream=index,codec_type,codec_name,width,height,"
                "avg_frame_rate,r_frame_rate,duration,start_time:stream_side_data=rotation")
     fields = ["-show_format", "-show_streams"] if detailed else ["-show_entries", entries]
-    result = runner.run([find_media_tool("ffprobe"), "-v", "error", *fields, "-of", "json", path])
-    return json.loads(result.stdout)
+    result = runner.run([find_media_tool("ffprobe"), "-v", "error", *fields, "-of", "json", path],
+                        separate_stderr=True)
+    try:
+        info = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError("FFprobe returned unreadable metadata.") from error
+    if (not isinstance(info, dict)
+            or not isinstance(info.get("format", {}), dict)
+            or not isinstance(info.get("streams", []), list)
+            or any(not isinstance(stream, dict) for stream in info.get("streams", []))):
+        raise ValueError("FFprobe returned incomplete media metadata.")
+    return info
 
 
 def validate_mp4(path: Path, manager: ProcessManager | None = None) -> float:
