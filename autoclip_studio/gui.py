@@ -60,7 +60,6 @@ from .ui.clips_workspace import ClipDeleteDialog, ClipDetailPlayerPanel, ClipLib
 from .ui.components import InlineMessage, ResponsivePanes, make_button, set_validation_state
 from .ui.dependency_view import DependencyManagerView
 from .ui.dropdown import configure_rich_combo, set_combo_item_meta
-from .ui.download_view import DownloadView
 from .ui.heatmap_view import AudienceHeatmapWidget
 from .ui.icons import lucide_icon, provider_icon
 from .ui.local_preview import LocalVideoDropZone, LocalVideoMetadata, LocalVideoPreview
@@ -74,13 +73,13 @@ from .ui.project_workspace import (
 from .ui.publishing_workspace import PublishingStudio
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
-    ActiveJobCard, CollapsibleLogsPanel, ErrorDetailsDialog, JobCompletedDialog, JobDetailsDialog,
-    JobQueuePanel, QueueOverviewBar, parse_download_state, parse_project_options, project_display_name, project_thumbnail_path,
+    CollapsibleLogsPanel, JobCompletedDialog,
+    JobQueuePanel, QueueOverviewBar, parse_download_state, parse_project_options, project_display_name,
 )
 from .ui.sidebar import (
     ALL_ROUTES_BY_INDEX, ALL_ROUTES_BY_KEY, LEGACY_ROUTE_ALIASES, FloatingSidebar, ThemePreviewCard,
 )
-from .ui.speech_view import SpeechProgressView, SpeechSettingsView
+from .ui.speech_view import SpeechSettingsView
 from .ui.storage_view import StorageView
 from .ui.style import (
     SectionCard, configure_form_layout, configure_input,
@@ -159,9 +158,9 @@ class MainWindow(QMainWindow):
         self.clip_rows: list[dict] | None = None
         self.queue_paused = False
         self._active_project_id: str | None = None
+        self._model_initializing = False
         self._active_job_progress: int = 0
         self._active_job_stage: str = ""
-        self._active_job_stage_detail: str = ""
         self._completed_popups_shown: set[str] = set()
         self._active_completion_dialog: JobCompletedDialog | None = None
         self.closing = False
@@ -506,8 +505,6 @@ class MainWindow(QMainWindow):
             self.queue_overview.apply_theme(resolved)
         if hasattr(self, "queue_pause_header_btn"):
             self._sync_queue_header_buttons()
-        if hasattr(self, "active_job_card"):
-            self.active_job_card.apply_theme(resolved)
         if hasattr(self, "queue_panel"):
             self.queue_panel.apply_theme(resolved)
         if hasattr(self, "logs_panel"):
@@ -1257,31 +1254,20 @@ class MainWindow(QMainWindow):
         self.queue_overview.pause_toggled.connect(self.toggle_queue_paused)
         page.addWidget(self.queue_overview)
 
-        self.active_job_card = ActiveJobCard(self.cancel_processing, self.pause_processing)
-        self.active_job_card.new_project_requested.connect(lambda: self.show_page(self.PAGE_PROJECT))
-        page.addWidget(self.active_job_card)
-
-        self.processing_status_row = self.active_job_card.processing_status_row
-        self.processing_progress_row = self.active_job_card.processing_progress_row
-        self.queue_status = self.active_job_card.queue_status
-        self.pause_button = self.active_job_card.pause_button
-        self.cancel_button = self.active_job_card.cancel_button
-        self.progress_bar = self.active_job_card.progress_bar
-        self.progress_text = self.active_job_card.progress_text
-        self.download_view = self.active_job_card.download_view
-        self.speech_progress = self.active_job_card.speech_progress
-
         self.queue_panel = JobQueuePanel()
         self.queue_panel.selection_changed.connect(self._update_retry_button)
         self.queue_panel.action_triggered.connect(self._handle_queue_action)
         self.queue_overview.filter_selected.connect(self.queue_panel.set_filter)
         self.queue_panel.filter_changed.connect(self.queue_overview.set_active_filter)
-        self.queue_panel.set_log_provider(self._related_logs_for_project)
         self.retry_analysis_button = self.queue_panel.retry_analysis_button
         self.retry_analysis_button.clicked.connect(self.retry_analysis)
         page.addWidget(self.queue_panel, 0)
 
-        self.logs_panel = CollapsibleLogsPanel(self.export_logs)
+        self.logs_panel = CollapsibleLogsPanel(self.export_logs, LOG_DIR / "jobs")
+        self.logs_panel.dependencies_requested.connect(lambda: self.show_route("settings.dependencies"))
+        self.queue_panel.selection_changed.connect(self._sync_job_activity)
+        self.download_view = self.logs_panel.download_view
+        self.speech_progress = self.logs_panel.speech_progress
         self.live_logs = self.logs_panel.live_logs
         page.addWidget(self.logs_panel, 0)
         page.addStretch(1)
@@ -1307,17 +1293,8 @@ class MainWindow(QMainWindow):
             self.queue_new_project_btn.setIcon(lucide_icon("plus", t["text_on_brand"], 14))
             self.queue_new_project_btn.setIconSize(QSize(14, 14))
 
-    def _related_logs_for_project(self, project: dict) -> list[str]:
-        if not hasattr(self, "live_logs"):
-            return []
-        pid = str(project.get("id") or "").lower()
-        title = project_display_name(project).lower()
-        entries = list(getattr(self.live_logs, "_entries", ()))
-        matched = [
-            line for _lvl, line in entries
-            if (pid and pid in line.lower()) or (title and len(title) >= 4 and title in line.lower())
-        ]
-        return matched[-15:]
+    def _sync_job_activity(self) -> None:
+        self.logs_panel.set_project(self.queue_panel.selected_project())
 
     def export_logs(self) -> None:
         filename, _ = QFileDialog.getSaveFileName(self, "Export logs", "autoclip-logs.txt", "Text files (*.txt)")
@@ -2466,7 +2443,6 @@ class MainWindow(QMainWindow):
         progress = 40 if resume_analysis else (3 if is_youtube_url(options.source) and not options.manual_export else 1)
         self._active_job_progress = progress
         self._active_job_stage = initial_stage
-        self._active_job_stage_detail = ""
         self.database.update_project(project_id, status="processing", progress=progress, error="", stage=initial_stage)
         self.worker_thread = QThread(self)
         self.worker = PipelineWorker(
@@ -2487,21 +2463,13 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.worker_thread.quit)
         self.worker.finished.connect(self.worker.deleteLater)
         self.worker_thread.finished.connect(self._worker_finished)
-        self.cancel_button.setEnabled(True)
         self.retry_analysis_button.setEnabled(False)
-        project_row = next((p for p in self.database.projects() if p["id"] == project_id), None)
-        thumb_path = project_thumbnail_path(project_row, self.clip_rows or self.database.clips())
-        self.active_job_card.start_job(
-            project_row,
-            options_dict=asdict(options),
-            profile_name=self.settings.performance().profile,
-            initial_progress=progress,
-            status_message=initial_stage,
-            thumb_path=thumb_path,
-        )
+        self.logs_panel.begin_job(project_id)
         self.show_speech(False)
         self.show_download(not resume_analysis and is_youtube_url(options.source))
         self.refresh_all()
+        self.queue_panel.select_project(project_id)
+        self._log("INFO", initial_stage, project_id=project_id)
         self.worker_thread.start(); self.show_page(self.PAGE_QUEUE)
         return True
 
@@ -2599,27 +2567,10 @@ class MainWindow(QMainWindow):
         project = next((p for p in projects if str(p["id"]) == project_id), None)
         if not project:
             return
-        if action == "view_details":
-            clips = [c for c in (self.clip_rows or self.database.clips()) if str(c.get("project_id") or "") == project_id]
-            JobDetailsDialog(project, len(clips), self).exec()
-        elif action == "view_progress":
-            if hasattr(self, "queue_scroll"):
-                self.queue_scroll.verticalScrollBar().setValue(0)
-        elif action == "view_error":
-            err_msg = redact(str(project.get("error") or "Processing failed.")).strip()
-            st = str(project.get("status") or "failed")
-            dlg = ErrorDetailsDialog(
-                f"Error Details — {project_display_name(project)}",
-                err_msg,
-                allow_retry=st in ("failed", "analysis_failed", "cancelled"),
-                allow_dependencies=any(tok in err_msg.lower() for tok in ("yt-dlp", "ffmpeg", "ffprobe", "dependency")),
-                parent=self,
-            )
-            dlg.exec()
-            if dlg.chosen_action == "dependencies":
-                self.show_route("settings.dependencies")
-            elif dlg.chosen_action == "retry":
-                self._handle_queue_action("retry_analysis" if st == "analysis_failed" else "retry_failed", project_id)
+        if action in ("view_activity", "view_details", "view_progress", "view_error"):
+            self.queue_panel.select_project(project_id)
+            self.logs_panel.set_expanded(True)
+            QTimer.singleShot(0, lambda: self.queue_scroll.ensureWidgetVisible(self.logs_panel.toggle_button))
         elif action == "open_folder":
             folder = self._project_output_folder(project)
             if folder.exists():
@@ -2644,7 +2595,7 @@ class MainWindow(QMainWindow):
         elif action == "cancel_queued":
             if project.get("status") == "queued":
                 self.database.update_project(project_id, status="cancelled", error="Cancelled by user", stage="Cancelled")
-                self._log("WARNING", f"Cancelled queued job {project_id}.")
+                self._log("WARNING", "Cancelled queued job.", project_id=project_id)
                 self.refresh_all()
         elif action == "cancel_paused":
             dl_state = parse_download_state(project)
@@ -2654,7 +2605,7 @@ class MainWindow(QMainWindow):
             self.database.update_project(
                 project_id, status="cancelled", error="Cancelled by user", stage="Cancelled", download_state="",
             )
-            self._log("WARNING", f"Cancelled job {project_id} and cleaned partial files.")
+            self._log("WARNING", "Cancelled job and cleaned partial files.", project_id=project_id)
             self.refresh_all()
         elif action in {"retry_analysis", "switch_smart", "switch_ai"}:
             self.queue_panel.select_project(project_id)
@@ -2677,21 +2628,21 @@ class MainWindow(QMainWindow):
             vid = youtube_id(options.source) if is_youtube_url(options.source) else ""
             coordinator = download_coordinator()
             if coordinator.is_download_active(project_id=project_id, video_id=vid or ""):
-                self._log("WARNING", f"Job {project_id} is already actively downloading.")
+                self._log("WARNING", "This job is already downloading.", project_id=project_id)
                 return
             dl_state = parse_download_state(project)
             rem_state = dl_state.remaining_cooldown() if dl_state else 0.0
             rem_coord, _ = coordinator.cooldown_remaining(vid or "")
             remaining = max(rem_state, rem_coord)
             if remaining > 0.5:
-                self._log("WARNING", f"Rate limit cooldown active: retry available in {format_cooldown(remaining)}.")
+                self._log("WARNING", f"Rate limit cooldown active: retry available in {format_cooldown(remaining)}.", project_id=project_id)
                 return
             explicit = action == "retry_auth"
             if explicit:
                 coordinator.clear_auth_suspension(vid or "")
             if self.worker_thread or self.queue_paused or self.speech_utility_active:
                 self.database.update_project(project_id, status="queued", error="", stage="Queued")
-                self._log("INFO", f"Queued {project_id} to resume when the current task finishes.")
+                self._log("INFO", "Queued to resume when the current task finishes.", project_id=project_id)
                 self.refresh_all()
                 return
             self.database.update_project(project_id, status="queued", error="", stage="Resuming")
@@ -2704,11 +2655,11 @@ class MainWindow(QMainWindow):
             if dl_state and dl_state.workspace_dir:
                 cleanup_workspace(dl_state.workspace_dir)
             if self.database.delete_project_history(project_id):
+                self.logs_panel.remove_project_log(project_id)
                 self.refresh_all()
 
-    def _log(self, level: str, message: str) -> None:
-        self.live_logs.add_entry(level, message)
-        self.logs_panel.refresh_count()
+    def _log(self, level: str, message: str, *, project_id: str = "") -> None:
+        self.logs_panel.add_entry(level, message, project_id=project_id)
 
     def _refresh_queue_overview(self, stage_message: str = "") -> None:
         projects = self.project_rows or self.database.projects()
@@ -2731,13 +2682,11 @@ class MainWindow(QMainWindow):
         )
 
     def pause_processing(self) -> None:
-        downloading = not self.download_view.isHidden()
-        if self.worker and downloading and self.pause_button.isEnabled():
-            self.pause_button.setEnabled(False)
-            self.cancel_button.setEnabled(False)
-            self.download_view.cancel_button.setEnabled(False)
+        if self.worker and self.logs_panel.downloading and not self.pipeline.manager.pause_event.is_set():
+            self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=False, text="Pausing…")
             self.download_view.status.setText("Pausing download (preserving partial files)…")
-            self._log("INFO", "Pausing active download and preserving partial files…")
+            self._log("INFO", "Pausing active download and preserving partial files…",
+                      project_id=self._active_project_id or "")
             self.pipeline.manager.pause()
 
     @Slot(str)
@@ -2746,164 +2695,101 @@ class MainWindow(QMainWindow):
             return
         self._model_initializing = bool(stage)
         if stage and not self.pipeline.manager.is_cancelled():
-            init_tip = "Cancellation is temporarily unavailable while the transcription model loads."
+            message = "Initializing transcription model"
+            hint = "Cancellation is temporarily unavailable while the transcription model loads."
             self.show_speech(True)
-            self.active_job_card.busy_spinner.show()
-            self.speech_progress.stage.setText("Initializing transcription model…")
-            self.speech_progress.progress_header.set_subtitle(init_tip)
+            self.speech_progress.stage.setText(message)
+            self.speech_progress.progress_header.set_subtitle(hint)
             self.speech_progress.percent.setText("—")
             self.speech_progress.progress_header.set_indeterminate(True)
-            self.cancel_button.setEnabled(False)
-            self.cancel_button.setToolTip(init_tip)
-            self.speech_progress.cancel_button.setEnabled(False)
-            self.speech_progress.cancel_button.setToolTip(init_tip)
-            self._sync_active_queue_state(max(12, self._active_job_progress), "Initializing transcription model")
-            if hasattr(self, "queue_panel"):
-                self.queue_panel.set_active_job_cancel_state(
-                    self._active_project_id, enabled=False, tooltip=init_tip,
-                )
+            self._sync_active_queue_state(max(12, self._active_job_progress), message)
+            self._log("INFO", message, project_id=self._active_project_id or "")
+            self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=False, tooltip=hint)
         elif self.pipeline.manager.is_cancelled():
             self._show_cancelling()
         else:
-            self.active_job_card.busy_spinner.hide()
-            self.cancel_button.setEnabled(True)
-            self.cancel_button.setToolTip("")
-            self.speech_progress.cancel_button.setEnabled(True)
-            self.speech_progress.cancel_button.setToolTip("")
             self.speech_progress.stage.setText("Preparing inference backend…")
             self.speech_progress.progress_header.set_subtitle("")
-            if hasattr(self, "queue_panel"):
-                self.queue_panel.set_active_job_cancel_state(
-                    self._active_project_id, enabled=True, text="Cancel Job", tooltip="",
-                )
+            self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=True)
 
     def _show_cancelling(self) -> None:
-        self.active_job_card.busy_spinner.show()
-        for button in (self.pause_button, self.cancel_button, self.download_view.cancel_button,
-                       self.speech_progress.cancel_button):
-            button.setEnabled(False)
-        self.queue_status.setText("Cancelling…")
-        if hasattr(self, "queue_panel") and self._active_project_id:
-            self.queue_panel.set_active_job_cancel_state(
-                self._active_project_id, enabled=False, text="Cancelling…", tooltip="Cancelling active job…",
-            )
-        if not self.download_view.isHidden():
+        message = "Cancelling…"
+        self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=False, text=message)
+        if self.logs_panel.downloading:
             self.download_view.stale_timer.stop()
             self.download_view.status.setText("Cancelling download…")
             self.download_view.progress_header.set_indeterminate(True)
-        elif not self.speech_progress.isHidden():
+        elif self.logs_panel.transcribing:
             self.speech_progress.stage.setText("Cancelling transcription…")
             self.speech_progress.progress_header.set_indeterminate(True)
-        else:
-            self.active_job_card.progress_bar.setRange(0, 0)
-            self.active_job_card.progress_text.setText("—")
+        self._log("INFO", message, project_id=self._active_project_id or "")
 
     def cancel_processing(self, *, force: bool = False) -> None:
-        if not self.worker:
-            return
-        if not force and getattr(self, "_model_initializing", False):
+        if not self.worker or (self._model_initializing and not force):
             return
         cancel_fn = getattr(self.worker, "cancel", None)
         accepted = cancel_fn() if callable(cancel_fn) else self.pipeline.manager.cancel(background=True)
         if accepted:
-            if getattr(self, "_model_initializing", False):
+            if self._model_initializing:
                 self.speech_progress.progress_header.set_subtitle(
                     "Cancellation requested. Model loading must reach a safe stopping point.")
-            else:
-                self._show_cancelling()
+            self._show_cancelling()
 
     def show_download(self, active: bool) -> None:
-        if active:
-            self.active_job_card.ensure_active_visible()
-            if self.download_view.isHidden():
-                self.download_view.reset()
-        else:
-            self.download_view.stale_timer.stop()
-        self.download_view.setVisible(active)
-        self._update_processing_rows()
+        self.logs_panel.set_download(active)
+        self.queue_panel.set_download_active(self._active_project_id, active)
 
     def show_speech(self, active: bool) -> None:
-        if active:
-            self.active_job_card.ensure_active_visible()
-            if self.speech_progress.isHidden():
-                self.speech_progress.begin()
-        else:
-            self.speech_progress.timer.stop()
-        self.speech_progress.setVisible(active)
-        self._update_processing_rows()
+        self.logs_panel.set_speech(active)
 
-    def _update_processing_rows(self) -> None:
-        downloading = not self.download_view.isHidden()
-        transcribing = not self.speech_progress.isHidden()
-        visible = (not downloading) and (not transcribing)
-        self.processing_status_row.setVisible(visible)
-        self.processing_progress_row.setVisible(visible)
-        mode = "download" if downloading else ("speech" if transcribing else "generic")
-        self.active_job_card.set_stage_mode(mode)
-
-    def _sync_active_queue_state(self, overall_pct: int, stage_label: str, *, detail: str = "") -> None:
+    def _sync_active_queue_state(self, overall_pct: int, stage_label: str) -> None:
         if not self._active_project_id:
             return
         safe_pct = max(self._active_job_progress, max(0, min(100, int(overall_pct))))
         clean_stage = redact(stage_label).partition("\n")[0].strip() or self._active_job_stage
         self._active_job_progress = safe_pct
         self._active_job_stage = clean_stage
-        if detail:
-            self._active_job_stage_detail = detail
         if self.project_rows:
             for row in self.project_rows:
                 if str(row.get("id") or "") == self._active_project_id and str(row.get("status") or "") == "processing":
                     row["progress"] = safe_pct
                     row["stage"] = clean_stage
-        tooltip = (
-            f"Overall job progress: {safe_pct}%\nCurrent operation: {clean_stage} ({detail})"
-            if detail else (f"Overall job progress: {safe_pct}%\nCurrent operation: {clean_stage}" if clean_stage else f"{safe_pct}%")
-        )
-        if hasattr(self, "queue_panel"):
-            self.queue_panel.update_project_progress(
-                self._active_project_id, safe_pct, clean_stage, stage_tooltip=tooltip,
-            )
+        self.queue_panel.update_project_progress(self._active_project_id, safe_pct, clean_stage)
+        self.logs_panel.update_progress(self._active_project_id, safe_pct, clean_stage)
 
     @Slot(object)
     def on_download_progress(self, progress: DownloadProgress) -> None:
         if (
             self.worker
             and (self.sender() is None or self.sender() is self.worker)
-            and not self.download_view.isHidden()
+            and self.logs_panel.downloading
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
         ):
             progress = self.download_view.update_transfer(progress)
-            reliable = bool(progress.total and progress.downloaded is not None and progress.eta_seconds is not None)
-            self.active_job_card.set_stage_telemetry(eta_seconds=progress.eta_seconds, reliable=reliable)
-            overall_pct, op_label, stage_pct_txt = map_download_overall_progress(progress, self._active_job_progress)
-            self.active_job_card.sync_overall_progress(overall_pct, op_label, stage_pct_txt)
-            self._sync_active_queue_state(overall_pct, op_label, detail=stage_pct_txt)
+            self.download_view.set_elapsed(self.logs_panel.elapsed_seconds())
+            overall_pct, op_label, _ = map_download_overall_progress(progress, self._active_job_progress)
+            self._sync_active_queue_state(overall_pct, op_label)
 
     @Slot(str)
     def on_download_log(self, message: str) -> None:
         if self.sender() is not None and self.sender() is not self.worker:
             return
-        self._log("INFO", message)
+        self._log("INFO", message, project_id=self._active_project_id or "")
 
     @Slot(object)
     def on_speech_progress(self, progress: SpeechProgress) -> None:
         if (
             self.worker
             and (self.sender() is None or self.sender() is self.worker)
-            and not self.speech_progress.isHidden()
+            and self.logs_panel.transcribing
             and not getattr(self, "_model_initializing", False)
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
         ):
             self.speech_progress.update_transcription(progress)
-            self.active_job_card.set_stage_telemetry(
-                eta_seconds=progress.eta,
-                reliable=bool(progress.reliable_percentage and progress.processed is not None and progress.duration),
-            )
-            overall_pct, op_label, stage_pct_txt = map_speech_overall_progress(progress, self._active_job_progress)
-            self.active_job_card.sync_overall_progress(overall_pct, op_label, stage_pct_txt)
-            self._sync_active_queue_state(overall_pct, op_label, detail=stage_pct_txt)
+            overall_pct, op_label, _ = map_speech_overall_progress(progress, self._active_job_progress)
+            self._sync_active_queue_state(overall_pct, op_label)
 
     def on_progress(self, value: int, message: str) -> None:
         if not self.worker or (self.sender() is not None and self.sender() is not self.worker):
@@ -2911,37 +2797,28 @@ class MainWindow(QMainWindow):
         if self.pipeline.manager.cancel_event.is_set() or self.pipeline.manager.pause_event.is_set():
             return
         if message.startswith(CAPTION_QC_LOG_PREFIX):
-            self._log("INFO", message)
+            self._log("INFO", message, project_id=self._active_project_id or "")
             return
         effective_pct = max(int(value), self._active_job_progress)
         clean_msg = redact(message).partition("\n")[0].strip()
-        if self.worker and self.worker.options.manual_export is not None:
-            self.active_job_card.update_stage(effective_pct, message)
-            self._sync_active_queue_state(effective_pct, clean_msg)
-            self._refresh_queue_overview(message)
-            return
-        if effective_pct >= 12 and not self.download_view.isHidden():
+        if effective_pct >= 12 and self.logs_panel.downloading:
             self.show_download(False)
-        if value == 12:
+        if value == 12 and self.worker.options.manual_export is None:
             self.show_speech(True)
-        elif effective_pct >= 40 and not self.speech_progress.isHidden():
+        elif effective_pct >= 40 and self.logs_panel.transcribing:
             self.show_speech(False)
-        self.active_job_card.update_stage(effective_pct, message)
         self._sync_active_queue_state(effective_pct, clean_msg)
-        self._log("INFO", message)
+        self._log("INFO", message, project_id=self._active_project_id or "")
         self._refresh_queue_overview(message)
 
     def on_completed(self, project_id: str, count: int) -> None:
         if self.sender() is not None and self.sender() is not self.worker:
             return
         self._model_initializing = False
-        self.cancel_button.setToolTip("")
-        self.speech_progress.cancel_button.setToolTip("")
-        elapsed_s = self.active_job_card.elapsed_seconds()
+        elapsed_s = self.logs_panel.elapsed_seconds()
         self.show_download(False)
         self.show_speech(False)
-        self.active_job_card.mark_finished("completed", f"Completed {count} clips")
-        self._log("SUCCESS", "All outputs passed MP4 validation.")
+        self._log("SUCCESS", "All outputs passed MP4 validation.", project_id=project_id)
         self.refresh_all()
         self._show_job_completed_popup(project_id, count, elapsed_s)
 
@@ -2990,90 +2867,34 @@ class MainWindow(QMainWindow):
         self.show_download(False)
         self.show_speech(False)
         self.refresh_all()
-        self.active_job_card.mark_finished("paused", message)
-        self._log("INFO", f"{message} (job {project_id}). Click Resume Download to continue.")
+        self._log("INFO", f"{message} Click Resume to continue.", project_id=project_id)
 
     def on_failed(self, project_id: str, message: str) -> None:
         if self.sender() is not None and self.sender() is not self.worker:
             return
         self._model_initializing = False
-        self.cancel_button.setToolTip("")
-        self.speech_progress.cancel_button.setToolTip("")
         self.show_download(False)
         self.show_speech(False)
         self.refresh_all()
-        cancelled = message == "Processing cancelled"
-        project_status = "failed"
-        for project in self.project_rows or []:
-            if project["id"] == project_id:
-                project_status = str(project.get("status") or "failed")
-                if project_status in ("analysis_failed", "rate_limited", "auth_required"):
-                    self.queue_panel.select_project(project_id)
-                break
-        retryable = project_status == "analysis_failed"
-        rate_limited = project_status == "rate_limited"
-        auth_required = project_status == "auth_required"
-        summary = message.partition("\n")[0]
-        display_msg = f"{summary}\nUse the job actions to retry or switch detection modes." if retryable else summary
-        card_status = (
-            "cancelled" if cancelled
-            else ("analysis_failed" if retryable else (project_status if (rate_limited or auth_required) else "failed"))
-        )
-        self.active_job_card.mark_finished(card_status, display_msg)
-        self._log("WARNING" if (cancelled or rate_limited or auth_required) else "ERROR", message)
-        if not cancelled and not retryable and not self.closing:
-            if self.worker and self.worker.options.manual_export is not None:
-                dialog = ErrorDetailsDialog("Manual export failed", message, allow_retry=True, parent=self)
-                dialog.exec()
-                if dialog.chosen_action == "retry":
-                    self._handle_queue_action("retry_failed", project_id)
-                return
-            low = message.lower()
-            needs_deps = (not rate_limited and not auth_required) and any(
-                tok in low for tok in ("yt-dlp", "ffmpeg", "ffprobe", "dependency manager", "javascript runtime", "403")
-            )
-            # Never offer immediate retry inside modal for active HTTP 429 cooldown or auth verification!
-            can_retry = (not rate_limited and not auth_required) and any(
-                tok in low for tok in ("retry", "403", "network", "timed out", "format", "merging")
-            )
-            title = (
-                "YouTube Rate Limit Active" if rate_limited
-                else ("YouTube Verification Required" if auth_required else "Processing failed")
-            )
-            dlg = ErrorDetailsDialog(
-                title,
-                message,
-                allow_retry=can_retry,
-                allow_dependencies=needs_deps,
-                parent=self,
-            )
-            dlg.exec()
-            if dlg.chosen_action == "dependencies":
-                self.show_route("settings.dependencies")
-            elif dlg.chosen_action == "retry":
-                self._handle_queue_action("resume_download", project_id)
+        project = self.database.get_project(project_id)
+        status = str(project.get("status") or "") if project else ""
+        level = "WARNING" if status in ("cancelled", "rate_limited", "auth_required") else "ERROR"
+        self._log(level, message, project_id=project_id)
+        self.queue_panel.select_project(project_id)
 
     def _worker_finished(self) -> None:
+        self.show_download(False)
+        self.show_speech(False)
         self._model_initializing = False
-        self.pause_button.setEnabled(False)
-        self.cancel_button.setEnabled(False)
-        self.cancel_button.setToolTip("")
-        self.speech_progress.cancel_button.setToolTip("")
-        self.active_job_card.busy_spinner.hide()
-        self.active_job_card.progress_bar.setRange(0, 100)
-        if hasattr(self, "queue_panel"):
-            self.queue_panel.set_active_job_cancel_state(None, enabled=True)
+        self.queue_panel.set_active_job_cancel_state(None, enabled=True)
         if self.worker_thread:
             self.worker_thread.deleteLater()
         self.worker_thread = None; self.worker = None; self._active_project_id = None
         self._active_job_progress = 0
         self._active_job_stage = ""
-        self._active_job_stage_detail = ""
         self._storage_lock.unlock()
         self.refresh_all()
-        started_next = self.dispatch_next_queued_job()
-        if not started_next:
-            self.active_job_card.show_idle()
+        self.dispatch_next_queued_job()
         self._update_retry_button()
         self._refresh_queue_overview()
         self._finish_close()
@@ -3097,6 +2918,7 @@ class MainWindow(QMainWindow):
                 if selected_project:
                     self.queue_panel.select_project(str(selected_project["id"]))
             self.project_rows = projects
+            self._sync_job_activity()
             self._update_retry_button()
             self._refresh_queue_overview()
         if not clips_changed:
@@ -3986,14 +3808,12 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _provider_warning(self, message: str) -> None:
-        self._log("WARNING", message)
-        if not self.pipeline.manager.cancel_event.is_set():
-            self.active_job_card.set_retry_status(message)
+        self._log("WARNING", message, project_id=self._active_project_id or "")
 
     @Slot(str)
     def _utility_warning(self, message: str) -> None:
         clean = redact(message, self.api_key_input.text().strip()) if hasattr(self, "api_key_input") else message
-        self.live_logs.add_entry("WARNING", clean)
+        self.logs_panel.add_entry("WARNING", clean)
         if not self.closing:
             self._set_provider_feedback(clean.rpartition("\n")[2], tone="warning")
 
@@ -4002,14 +3822,14 @@ class MainWindow(QMainWindow):
         if self.utility_done and not self.closing:
             self.utility_done(result)
             operation = "Speech-to-Text operation" if self.speech_utility_active else "AI provider operation"
-            self.live_logs.add_entry("SUCCESS", f"{operation} completed.")
+            self.logs_panel.add_entry("SUCCESS", f"{operation} completed.")
             LOG.log(SUCCESS, "%s completed", operation)
 
     @Slot(str)
     def _utility_failed(self, message: str) -> None:
         secret = self.api_key_input.text().strip() if hasattr(self, "api_key_input") else ""
         safe_msg = redact(message, secret)
-        self.live_logs.add_entry("ERROR", safe_msg)
+        self.logs_panel.add_entry("ERROR", safe_msg)
         operation = "Speech-to-Text operation" if self.speech_utility_active else "AI provider operation"
         LOG.error("%s failed\n%s", operation, safe_msg)
         if self.speech_utility_active:

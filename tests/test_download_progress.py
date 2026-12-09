@@ -2,8 +2,7 @@ import os
 from pathlib import Path
 
 import pytest
-from PySide6.QtGui import QFontDatabase, QFontMetrics
-from PySide6.QtTest import QTest
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication
 
 from autoclip_studio.database import Database
@@ -67,78 +66,47 @@ def test_downloader_hook_fields_and_raw_fragment_activity():
     assert all("AUTOCLIP_TRANSFER" not in line for line in logs)
 
 
-def test_download_card_metrics_activity_and_cancellation(app, monkeypatch, tmp_path):
-    monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "projects.db"))
+def test_download_activity_metrics_and_cancellation(app, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    db = Database(tmp_path / "projects.db")
+    source = "https://www.youtube.com/watch?v=dSq0Z5XpoLc"
+    project_id = db.create_project(source, {"source": source})
+    monkeypatch.setattr("autoclip_studio.gui.Database", lambda: db)
+    monkeypatch.setattr("autoclip_studio.gui.LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr("autoclip_studio.config.SettingsStore.api_key", lambda *_args: "")
     window = MainWindow()
-    window.resize(760, 560)
+    db.update_project(project_id, status="processing", progress=3, stage="Downloading")
+    window.refresh_all()
     window.show()
     window.show_page(window.PAGE_QUEUE)
+    window._active_project_id = project_id
+    window.worker = SimpleNamespace(cancel=lambda: window.pipeline.manager.cancel(background=True))
+    window.logs_panel.begin_job(project_id)
+    window._handle_queue_action("view_activity", project_id)
     window.show_download(True)
     app.processEvents()
+
     view = window.download_view
-    assert view.isVisible() and not window.processing_progress_row.isVisible()
-    assert not view.cancel_button.icon().isNull()
-    assert window.stack.currentWidget().minimumSizeHint().width() <= window.stack.currentWidget().width()
-    metrics = QFontMetrics(view.percent.font())
-    assert metrics.horizontalAdvance("111.1%") == metrics.horizontalAdvance("888.8%")
+    assert view.isVisible() and not view.cancel_button.isVisible()
     window.on_download_progress(DownloadProgress(450_250_000, 2_350_000_000, False, 1_030_000, 160, "video", False))
     assert view.status.text() == "Downloading video"
     assert view.percent.text() == "19.2%"
-    assert view.summary.text() == "450.25 MB of 2.35 GB"
-    assert [label.text() for label in view.metric_values] == ["1.03 MB/s", "450.25 MB", "2.35 GB", "2 min 40 sec"]
-    window.on_download_progress(DownloadProgress(500_000_000, 2_350_000_000, True, 1_030_000, 160, "video", False))
-    window.on_download_progress(DownloadProgress(None, None, False, None, None, "", False))
-    assert view.metric_values[0].text() == "1.03 MB/s"
-    assert view.metric_values[3].text() == "2 min 40 sec"
-    QTest.qWait(250)
-    assert view.bar.value() == 213
-    assert view.metric_values[2].text() == "≈ 2.35 GB"
-    window.on_download_progress(DownloadProgress(2_350_000_000, 2_350_000_000, False, None, None, "video", True))
-    assert view.status.text() == "Video downloaded"
-    assert view.percent.text() == "100.0%"
-    window.on_download_progress(DownloadProgress(1_000_000, None, False, 90_000, None, "audio", False))
-    assert view.status.text() == "Downloading audio"
-    assert view.percent.text() == "—"
-    assert view.summary.text() == "1.00 MB downloaded"
-    assert view.bar.value() == 0
+    assert view.metrics_grid.values["rate"].text() == "1.03 MB/s"
+    assert view.metrics_grid.values["size"].text() == "450.25 MB / 2.35 GB"
+    assert view.metrics_grid.values["eta"].text() == "2 min 40 sec"
     window.on_download_log("[download] transferred fragment 3/11")
     assert "fragment 3/11" in window.live_logs.log_text()
     assert "fragment" not in view.status.text()
 
-    from types import SimpleNamespace
-    window.worker = SimpleNamespace(cancel=lambda: window.pipeline.manager.cancel(background=True))
-    view.cancel_button.click()
+    window._handle_queue_action("cancel_active", project_id)
     assert window.pipeline.manager.cancel_event.is_set()
-    assert not view.cancel_button.isEnabled()
+    assert not window.queue_panel._cards[project_id]._cancel_enabled
     assert view.status.text() == "Cancelling download…"
     window.on_download_progress(DownloadProgress(2_000_000, None, False, None, None, "audio", False))
     assert view.status.text() == "Cancelling download…"
-    window.on_failed("test-project", "Processing cancelled")
-    assert not view.isVisible() and window.processing_progress_row.isVisible()
-
     window.worker = None
-    window.pipeline.manager.reset()
-    from autoclip_studio.models import ProjectOptions
-    from autoclip_studio.worker import PipelineWorker
-
-    worker = PipelineWorker(window.pipeline, "test-project", ProjectOptions(source="fixture.mp4"))
-    window.worker = worker
-    worker.initialization_changed.connect(window._on_model_initialization)
-    worker.initialization_changed.emit("Loading Whisper model")
-    assert not window.cancel_button.isEnabled()
-    assert window.speech_progress.bar.maximum() == 0
-    assert not window.active_job_card.busy_spinner.isHidden()
-    worker.initialization_changed.emit("")
-    assert window.cancel_button.isEnabled()
-    assert window.active_job_card.busy_spinner.isHidden()
-    window.worker = None
-    window.show_speech(False)
-    window.show_download(True)
-    window.on_progress(12, "Generating timestamped transcript")
-    assert not view.isVisible()
-    assert window.speech_progress.isVisible()
-    assert window.progress_text.text() == "12%"
+    window.show_download(False)
     window.close()
 
 
@@ -146,33 +114,28 @@ def test_download_progress_edge_cases_stale_retry_streams_and_coalescing(app, mo
     from types import SimpleNamespace
     from autoclip_studio import media
 
-    monkeypatch.setattr("autoclip_studio.gui.Database", lambda: Database(tmp_path / "projects.db"))
-    monkeypatch.setattr("autoclip_studio.config.SettingsStore.api_key", lambda *_args: "")
-    window = MainWindow()
-    window.resize(760, 560)
-    window.show_page(window.PAGE_QUEUE)
-    window.show_download(True)
-    view = window.download_view
+    from autoclip_studio.ui.download_view import DownloadView
 
+    view = DownloadView()
     try:
         # Valid zero values accepted & retained when followed by partial/malformed updates
-        window.on_download_progress(DownloadProgress(0, None, False, 0.0, 0.0, "video", False))
+        view.update_transfer(DownloadProgress(0, None, False, 0.0, 0.0, "video", False))
         assert view.metrics_grid.values["rate"].text() == "0.00 KB/s"
         assert view.metrics_grid.values["downloaded"].text() == "0.00 KB"
         assert view.metrics_grid.values["eta"].text() == "0 sec"
         assert view.summary.text() == "0.00 KB downloaded"
 
-        window.on_download_progress(DownloadProgress(5_000_000, 100_000_000, False, 2_500_000.0, 38.0, "video", False))
+        view.update_transfer(DownloadProgress(5_000_000, 100_000_000, False, 2_500_000.0, 38.0, "video", False))
         # Partial updates missing speed or ETA preserve valid existing values
-        window.on_download_progress(DownloadProgress(10_000_000, 100_000_000, False, None, 36.0, "video", False))
+        view.update_transfer(DownloadProgress(10_000_000, 100_000_000, False, None, 36.0, "video", False))
         assert view.metrics_grid.values["rate"].text() == "2.50 MB/s"
         assert view.metrics_grid.values["eta"].text() == "36 sec"
-        window.on_download_progress(DownloadProgress(15_000_000, 100_000_000, False, 3_000_000.0, None, "video", False))
+        view.update_transfer(DownloadProgress(15_000_000, 100_000_000, False, 3_000_000.0, None, "video", False))
         assert view.metrics_grid.values["rate"].text() == "3.00 MB/s"
         assert view.metrics_grid.values["eta"].text() == "36 sec"
 
         # Malformed NaN / Inf / negative / bool values are ignored without wiping valid display
-        window.on_download_progress(DownloadProgress(-10, -5, False, float("nan"), float("inf"), "", False))
+        view.update_transfer(DownloadProgress(-10, -5, False, float("nan"), float("inf"), "", False))
         assert view.metrics_grid.values["rate"].text() == "3.00 MB/s"
         assert view.metrics_grid.values["downloaded"].text() == "15.00 MB"
         assert view.metrics_grid.values["eta"].text() == "36 sec"
@@ -181,26 +144,26 @@ def test_download_progress_edge_cases_stale_retry_streams_and_coalescing(app, mo
         view._show_stale()
         assert "waiting for progress" in view.status.text()
         assert view.metrics_grid.values["rate"].text() == "3.00 MB/s"
-        window.on_download_progress(DownloadProgress(20_000_000, 100_000_000, False, 3_200_000.0, 25.0, "video", False))
+        view.update_transfer(DownloadProgress(20_000_000, 100_000_000, False, 3_200_000.0, 25.0, "video", False))
         assert view.status.text() == "Downloading video"
 
         # Separate audio stream resets video totals cleanly
-        window.on_download_progress(DownloadProgress(100_000_000, 100_000_000, False, None, 0.0, "video", True))
+        view.update_transfer(DownloadProgress(100_000_000, 100_000_000, False, None, 0.0, "video", True))
         assert view.percent.text() == "100.0%"
-        window.on_download_progress(DownloadProgress(500_000, 5_000_000, False, 500_000.0, 9.0, "audio", False))
+        view.update_transfer(DownloadProgress(500_000, 5_000_000, False, 500_000.0, 9.0, "audio", False))
         assert view.status.text() == "Downloading audio"
         assert view.percent.text() == "10.0%"
         assert view.metrics_grid.values["total"].text() == "5.00 MB"
 
         # Finalizing/merging transition clears rate/eta & sets indeterminate
-        window.on_download_progress(DownloadProgress(None, None, False, None, None, "", False, stage="finalizing"))
+        view.update_transfer(DownloadProgress(None, None, False, None, None, "", False, stage="finalizing"))
         assert view.bar.maximum() == 0
         assert view.percent.text() == "—"
         assert view.metrics_grid.values["rate"].text() == "—"
         assert view.metrics_grid.values["eta"].text() == "—"
 
         # New retry attempt resets previous attempt metrics
-        window.on_download_progress(DownloadProgress(None, None, False, None, None, "", False, attempt=1, stage="preparing"))
+        view.update_transfer(DownloadProgress(None, None, False, None, None, "", False, attempt=1, stage="preparing"))
         assert view.status.text() == "Preparing download…"
         assert view.metrics_grid.values["downloaded"].text() == "—"
         assert view.bar.maximum() == 1000 and view.bar.value() == 0
@@ -246,12 +209,7 @@ def test_download_progress_edge_cases_stale_retry_streams_and_coalescing(app, mo
         assert any(p.finished for p in emitted)
         assert emitted[-1].stage == "finalizing"
     finally:
-        probe = getattr(window.speech_settings, "_probe_thread", None)
-        if probe is not None:
-            probe.wait(10_000)
-        window.close()
-        window.deleteLater()
-        app.processEvents()
+        view.close()
 
 
 def test_gui_init_guard_controller_and_sequential_queue_after_cancel(app, monkeypatch, tmp_path):
@@ -272,6 +230,7 @@ def test_gui_init_guard_controller_and_sequential_queue_after_cancel(app, monkey
         p1 = db.create_project("https://www.youtube.com/watch?v=dSq0Z5XpoLc", {"source": "https://www.youtube.com/watch?v=dSq0Z5XpoLc", "project_name": "Job One"})
         p2 = db.create_project("fixture2.mp4", {"source": "fixture2.mp4", "project_name": "Job Two"})
         db.update_project(p2, status="queued", stage="Queued")
+        db.update_project(p1, status="processing", progress=12, stage="Transcribing")
 
         # 1. Verify UI + controller restriction during model initialization
         from autoclip_studio.worker import PipelineWorker
@@ -284,9 +243,8 @@ def test_gui_init_guard_controller_and_sequential_queue_after_cancel(app, monkey
         worker.initialization_changed.emit("Initializing transcription model...")
         app.processEvents()
         assert "Initializing transcription model" in window.speech_progress.stage.text()
-        assert not window.cancel_button.isEnabled()
-        assert not window.speech_progress.cancel_button.isEnabled()
-        assert "after model initialization" in window.cancel_button.toolTip().lower()
+        assert not window.queue_panel._cards[p1]._cancel_enabled
+        assert "model loads" in window.queue_panel._cards[p1]._cancel_tooltip
         # Controller layer also rejects interactive cancel while initializing
         window.cancel_processing()
         window._handle_queue_action("cancel_active", p1)
@@ -294,9 +252,8 @@ def test_gui_init_guard_controller_and_sequential_queue_after_cancel(app, monkey
         # Init failure/end unlocks UI cleanly
         worker.initialization_changed.emit("")
         app.processEvents()
-        assert window.cancel_button.isEnabled()
-        assert window.cancel_button.toolTip() == ""
-        assert window.active_job_card.busy_spinner.isHidden()
+        assert window.queue_panel._cards[p1]._cancel_enabled
+        assert window.queue_panel._cards[p1]._cancel_tooltip == ""
         window.worker = None
         window.show_speech(False)
         window.pipeline.manager.reset()
@@ -344,11 +301,10 @@ def test_gui_init_guard_controller_and_sequential_queue_after_cancel(app, monkey
 
         # Cancel on GUI thread must return immediately & show Cancelling... while terminate_all is still blocked
         t0 = time.monotonic()
-        window.cancel_button.click()
+        window._handle_queue_action("cancel_active", p1)
         assert (time.monotonic() - t0) < 0.2
-        assert window.queue_status.text() == "Cancelling…"
-        assert not window.cancel_button.isEnabled()
-        assert not window.active_job_card.busy_spinner.isHidden()
+        assert window.queue_panel._cards[p1]._status_pill.text() == "Cancelling…"
+        assert not window.queue_panel._cards[p1]._cancel_enabled
         # Repeated click attempts are ignored
         window.cancel_processing()
         # While cleanup is running, Job 2 must NOT have started yet

@@ -1547,7 +1547,7 @@ QLabel#queueMetricLabel {{
 QLabel#queueMetricValue {{
     font-family: "{family}";
     color: {t["text_primary"]};
-    font-size: 24px;
+    font-size: 18px;
     font-weight: 500;
     background: transparent;
 }}
@@ -1557,7 +1557,7 @@ QLabel#queueEngineStatus {{
     font-weight: 400;
     background: transparent;
 }}
-QFrame#queueIdlePanel, QFrame#queueActivePanel, QFrame#queueTableCard, QFrame#queueLogsPanel {{
+QFrame#queueTableCard, QFrame#queueLogsPanel {{
     background: {t["bg_surface"]};
     border: 1px solid {t["border_subtle"]};
     border-radius: {r_lg}px;
@@ -1597,31 +1597,6 @@ QLabel#queueColHeader {{
     font-size: 11px;
     font-weight: 500;
     background: transparent;
-}}
-QPushButton#queueExpandBtn {{
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: {r_sm}px;
-    padding: 0;
-    min-width: 22px;
-    max-width: 22px;
-    min-height: 22px;
-    max-height: 22px;
-}}
-QPushButton#queueExpandBtn:hover {{
-    background: {t["bg_hover"]};
-    border-color: transparent;
-}}
-QPushButton#queueExpandBtn:pressed {{
-    background: {t["bg_pressed"]};
-}}
-QPushButton#queueExpandBtn:focus {{
-    border: 1px solid {t["focus_ring"]};
-    outline: none;
-}}
-QPushButton#queueExpandBtn:disabled {{
-    background: transparent;
-    border-color: transparent;
 }}
 QFrame#sourceBadge, QFrame#sourceBadgeCompact {{
     background: {t["bg_elevated"]};
@@ -1678,30 +1653,6 @@ QFrame#pipelineStepper {{
     border: 1px solid {t["border_subtle"]};
     border-radius: {r_lg}px;
 }}
-QLabel#queueErrorSummary {{
-    font-size: 12px;
-    color: {t["semantic_danger_fg"]};
-    background: transparent;
-}}
-QLabel#queueErrorDetails {{
-    background-color: {t["bg_surface"]};
-    border: 1px solid {t["semantic_danger_border"]};
-    border-radius: {r_md}px;
-    padding: 8px 10px;
-    font-family: {mono_font};
-    font-size: 11px;
-    color: {t["text_primary"]};
-}}
-QLabel#queueRecoveryBanner {{
-    font-size: 12px;
-    color: {t["semantic_warning"]};
-    margin-left: 28px;
-    background: transparent;
-}}
-QLabel#queueRecoveryBanner[tone="danger"] {{
-    color: {t["semantic_danger_fg"]};
-}}
-
 /* Caption Template cards */
 QFrame#captionCard {{
     background: {t["bg_surface"]};
@@ -1851,8 +1802,11 @@ QFrame#clipLibraryCard[selected="true"] {{
     background: {t["brand_selected_bg"]};
     border: 1px solid {t["border_subtle"]};
 }}
+QFrame#queueRowCard:focus {{
+    border-bottom-color: {t["focus_ring"]};
+}}
 QFrame#queueRowCard[selected="true"] {{
-    background: {t["brand_selected_bg"]};
+    background: {t["bg_alt_row"]};
     border-left: 2px solid {t["brand_primary"]};
 }}
 QLabel#scorePill {{
@@ -2036,17 +1990,15 @@ QPushButton#queueRowAction:disabled {{
     border-color: {t["border_subtle"]};
 }}
 QPushButton#queueRowAction[role="primary"] {{
-    background: {t["brand_primary"]};
+    background: {t["bg_surface"]};
     border-color: {t["brand_primary"]};
-    color: {t["text_on_brand"]};
+    color: {t["text_primary"]};
 }}
 QPushButton#queueRowAction[role="primary"]:hover {{
-    background: {t["brand_primary_hover"]};
-    border-color: {t["brand_primary_hover"]};
+    background: {t["bg_hover"]};
 }}
 QPushButton#queueRowAction[role="primary"]:pressed {{
-    background: {t["brand_primary_pressed"]};
-    border-color: {t["brand_primary_pressed"]};
+    background: {t["bg_pressed"]};
 }}
 QPushButton#queueRowAction[role="primary"]:disabled {{
     background: {t["brand_disabled_bg"]};

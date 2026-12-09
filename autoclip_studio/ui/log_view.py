@@ -53,13 +53,24 @@ class LogView(QPlainTextEdit):
     def apply_theme(self, _resolved: str = "") -> None:
         self.set_filter()
 
-    def add_entry(self, level: str, message: str) -> None:
+    @staticmethod
+    def format_entry(level: str, message: str) -> str:
         timestamp = datetime.now().astimezone().isoformat(sep=" ", timespec="seconds")
-        line = f"[{timestamp}] [{level}] {redact(message)}"
+        return f"[{timestamp}] [{level}] {redact(message)}"
+
+    def set_entries(self, entries: list[tuple[str, str]]) -> None:
+        self.clear()
+        self._entries.extend(entries)
+        self.set_filter()
+
+    def append_entry(self, level: str, line: str) -> None:
         self._entries.append((level, line))
         self._pending.append((level, line))
         if not self._timer.isActive():
             self._timer.start()
+
+    def add_entry(self, level: str, message: str) -> None:
+        self.append_entry(level, self.format_entry(level, message))
 
     def _matches_filter(self, level: str, line: str) -> bool:
         if self._level_filter != "ALL" and level != self._level_filter:

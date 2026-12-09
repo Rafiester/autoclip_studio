@@ -11,9 +11,7 @@ from PySide6.QtWidgets import QApplication, QFormLayout, QLabel
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.database import Database
 from autoclip_studio.gui import MainWindow
-from autoclip_studio.media import DownloadProgress
 from autoclip_studio.models import ProjectOptions
-from autoclip_studio.transcription import SpeechProgress
 from autoclip_studio.ui.components import MetricGrid, StageProgressHeader, StatusBadge, make_button
 from autoclip_studio.ui.queue_workspace import compute_pipeline_stages
 from autoclip_studio.ui.theme import theme_manager
@@ -68,7 +66,7 @@ def test_pipeline_stepper_keeps_download_active_when_message_indicates_downloadi
         progress=12,
         stage_message="Downloading source video",
     )
-    assert stages[0]["key"] == "ingest"
+    assert stages[0]["key"] == "download"
     assert stages[0]["state"] == "running"
     assert stages[1]["state"] == "pending"
 
@@ -119,45 +117,14 @@ def test_unified_controls_active_job_single_cancel_and_small_window_stability(tm
             isinstance(ch, QFormLayout) for ch in win.reframe_combo.parentWidget().findChildren(QFormLayout)
         )
 
-        # Processing Queue: single contextual Cancel CTA (no duplicate visible inner cancel button!)
+        # Processing Queue shows the selected job's milestones in Activity & Logs.
         win.show_page(win.PAGE_QUEUE)
-        win.active_job_card.start_job(
-            {"id": pid, "source": "https://www.youtube.com/watch?v=dSq0Z5XpoLc", "options": {"project_name": "Podcast"}},
-            options_dict={"source": "https://www.youtube.com/watch?v=dSq0Z5XpoLc"},
-            profile_name="balanced",
-            initial_progress=12,
-            status_message="Downloading source video",
-        )
-        win.show_download(True)
-        win.on_download_progress(DownloadProgress(
-            stream="video", downloaded=100_000_000, total=500_000_000,
-            bytes_per_second=12_000_000.0, eta_seconds=33.0, estimated=False, finished=False,
-        ))
-        app.processEvents()
-        assert win.cancel_button.text() == "Cancel Download"
-        assert not win.download_view.cancel_button.isVisible()
-
-        win.on_progress(48, "Rendering clip 1/2")
-        advisory = "Caption quality advisory — estimated row length ×1 (0.20s in clip)"
-        win.on_progress(48, advisory)
-        assert win.queue_status.text() == "Rendering clip 1/2"
-        assert advisory in win.live_logs.log_text()
-
-        win.show_download(False)
-        win.show_speech(True)
-        win.on_speech_progress(SpeechProgress(
-            stage="Transcribing audio", engine="MLX Whisper", model="small", device="mlx", compute="float16",
-            elapsed=12.0, processed=45.0, duration=300.0, eta=60.0, speed=4.0, rtf=0.25, reliable_percentage=True,
-        ))
-        app.processEvents()
-        assert win.cancel_button.text() == "Cancel Transcription"
-        assert not win.speech_progress.cancel_button.isVisible()
-
-        # Small window (920x680) preserves stepper & stage_box readability without collapse!
+        win._handle_queue_action("view_activity", pid)
         win.resize(920, 680)
         app.processEvents()
-        assert win.active_job_card.stepper.height() >= 44
-        assert win.active_job_card.stage_box.height() >= 90
+        assert win.logs_panel.stepper.isVisible()
+        assert win.logs_panel.stepper._last_stages[-1]["state"] == "completed"
+        assert win.queue_panel.scroll.horizontalScrollBar().maximum() == 0
 
         # Generated Clips at small window (920x680) has zero horizontal scroll & non-overlapping transport
         win.show_page(win.PAGE_CLIPS)

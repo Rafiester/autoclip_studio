@@ -36,14 +36,10 @@ def test_pipeline_stepper_adapts_to_local_srt_disabled_steps_and_waiting():
     }
     stages = compute_pipeline_stages(local_opts, "processing", 42, "Selecting highlights")
     by_key = {s["key"]: s for s in stages}
-    assert by_key["ingest"]["title"] == "Local Import"
-    assert by_key["ingest"]["state"] == "skipped"
-    assert by_key["speech"]["title"] == "SRT Import"
-    assert by_key["speech"]["state"] == "skipped"
+    assert "download" not in by_key and "transcription" not in by_key
     assert by_key["analysis"]["state"] == "running"
-    assert by_key["tracking"]["state"] == "skipped"
-    assert by_key["captions"]["state"] == "skipped"
-    assert by_key["export"]["state"] == "pending"
+    assert by_key["rendering"]["state"] == "pending"
+    assert by_key["complete"]["state"] == "pending"
 
     yt_opts = {
         "source": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
@@ -51,7 +47,7 @@ def test_pipeline_stepper_adapts_to_local_srt_disabled_steps_and_waiting():
         "captions": True,
     }
     waiting = compute_pipeline_stages(yt_opts, "processing", 25, "Waiting: gaming mode active")
-    assert {s["key"]: s for s in waiting}["speech"]["state"] == "waiting"
+    assert {s["key"]: s for s in waiting}["transcription"]["state"] == "waiting"
 
     failed = compute_pipeline_stages(yt_opts, "analysis_failed", 40, "Quota exceeded")
     assert {s["key"]: s for s in failed}["analysis"]["state"] == "failed"
@@ -106,6 +102,7 @@ def _setup_window(monkeypatch, tmp_path, *, projects_seed=None):
     monkeypatch.setattr(settings, "api_key", lambda *_args: "")
     monkeypatch.setattr(settings, "set_api_key", lambda *_args: None)
     monkeypatch.setattr("autoclip_studio.gui.Database", lambda: db)
+    monkeypatch.setattr("autoclip_studio.gui.LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: settings)
     if projects_seed:
         projects_seed(db)
@@ -115,107 +112,77 @@ def _setup_window(monkeypatch, tmp_path, *, projects_seed=None):
     return window, db, settings
 
 
-def test_queue_overview_active_card_filters_logs_and_responsive_layout(app, monkeypatch, tmp_path):
-    media_file = tmp_path / "podcast.mp4"
-    media_file.write_bytes(b"mp4")
+def test_compact_queue_and_job_activity(app, monkeypatch, tmp_path):
+    from types import SimpleNamespace
 
-    def seed(db: Database):
-        p_done = db.create_project(
-            "https://www.youtube.com/watch?v=abc123def45",
-            asdict(ProjectOptions("https://www.youtube.com/watch?v=abc123def45", project_name="YouTube Podcast")),
-        )
-        db.update_project(p_done, status="completed", progress=100)
+    from autoclip_studio.download_state import DownloadState
+    from autoclip_studio.media import DownloadProgress
+    from autoclip_studio.ui.queue_workspace import CollapsibleLogsPanel
 
-        p_fail = db.create_project(
-            str(media_file),
-            asdict(ProjectOptions(str(media_file), project_name="Local Talk")),
-        )
-        db.update_project(p_fail, status="failed", progress=48, error="FFmpeg failed\nDetailed codec trace line 2")
-
-        db.create_project(
-            str(media_file),
-            asdict(ProjectOptions(str(media_file), project_name="Queued Webinar")),
-        )
-
-        p_cancel = db.create_project(
-            str(media_file),
-            asdict(ProjectOptions(str(media_file), project_name="Cancelled Clip")),
-        )
-        db.update_project(p_cancel, status="cancelled", progress=20, error="Cancelled by user")
-
-    window, _db, _settings = _setup_window(monkeypatch, tmp_path, projects_seed=seed)
-    app.processEvents()
-
-    # Compact idle state initially
-    assert window.active_job_card.stack.currentIndex() == 0
-    # Dynamic overview counters: 0 processing, 1 queued, 1 completed, 1 failed
+    window, db, _settings = _setup_window(monkeypatch, tmp_path)
     assert window.queue_overview._counters["processing"].text() == "0"
-    assert window.queue_overview._counters["queued"].text() == "1"
-    assert window.queue_overview._counters["completed"].text() == "1"
-    assert window.queue_overview._counters["failed"].text() == "1"
-    assert "Profile:" in window.queue_overview.profile_badge.text()
-
-    # Collapsible logs panel starts collapsed
+    assert window.queue_panel.scroll.height() < 100
     assert not window.logs_panel.drawer.isVisible()
-    window.logs_panel.toggle_button.click()
+
+    options = ProjectOptions("https://www.youtube.com/watch?v=abc123def45", project_name="YouTube Podcast")
+    active, done, failed, queued = [db.create_project(options.source, asdict(options)) for _ in range(4)]
+    db.update_project(active, status="processing", progress=3, stage="Downloading source")
+    db.update_project(done, status="completed", progress=100)
+    db.add_clip(done, str(tmp_path / "clip.mp4"), "Generated clip", "", "", 0, 20)
+    db.update_project(failed, status="auth_required", progress=5, stage="Authentication Required",
+                      error="Sign in required\nComplete browser diagnostics",
+                      download_state=DownloadState(auth_instructions="Verify your browser session.").to_dict())
+    window.refresh_all()
+    assert window.queue_panel._cards[queued]._status_pill.text() == "Queued"
+    assert window.queue_panel._cards[done].primary_action_btn.text() == "View Clips"
+    assert window.queue_panel._cards[failed].primary_action_btn.text() == "Retry"
+    assert not window.queue_panel._cards[failed].findChildren(QLabel, "queueRecoveryBanner")
+
+    window._handle_queue_action("view_activity", failed)
     app.processEvents()
     assert window.logs_panel.drawer.isVisible()
+    assert "Complete browser diagnostics" in window.logs_panel.technical.toPlainText()
+    assert "Verify your browser session." in window.logs_panel.technical.toPlainText()
+    assert window.logs_panel.stepper._last_stages[0]["state"] == "failed"
 
-    # Log filtering by severity and search + bounded capacity
-    window._log("INFO", "Downloading audio stream")
-    window._log("ERROR", "API failed with secret sk-proj-1234567890abcdefghijkl123456")
-    window.logs_panel.level_combo.setCurrentText("ERROR")
-    app.processEvents()
-    shown = window.live_logs.toPlainText()
-    assert "Downloading audio stream" not in shown
-    assert "sk-proj-1234567890abcdefghijkl123456" not in shown
-    assert "[REDACTED]" in shown
-    window.logs_panel.level_combo.setCurrentText("All")
-    window.logs_panel.search_input.setText("audio")
-    app.processEvents()
-    assert "Downloading audio stream" in window.live_logs.toPlainText()
-    assert "All" in [window.logs_panel.level_combo.itemText(i) for i in range(window.logs_panel.level_combo.count())]
-    assert LogView.MAX_LOG_ENTRIES == 4000
+    window._active_project_id = active
+    window.worker = SimpleNamespace(options=options)
+    window.logs_panel.begin_job(active)
+    window.queue_panel.select_project(active)
+    window.show_download(True)
+    window.on_download_progress(DownloadProgress(400, 1000, False, 200, 3, "video", False))
+    assert window.download_view.snapshot.eta_seconds == 3
+    active_row = window.queue_panel._cards[active]
+    assert active_row.download_active
+    window.on_download_log("Transfer message belonging only to the active job")
+    window.on_progress(12, "Transcribing audio")
+    assert window.logs_panel.stepper._last_stages[1]["state"] == "running"
+    window.on_progress(40, "Analyzing highlights")
+    assert window.logs_panel.stepper._last_stages[2]["state"] == "running"
+    assert window.queue_panel._cards[active]._mini_bar.value() == 40
+    assert "40.0%" in window.logs_panel.transfer_label.text()
+    window.on_completed(active, 0)
+    window.worker = None
+    window._active_project_id = None
+    window.queue_panel.select_project(done)
+    assert "belonging only" not in window.live_logs.log_text()
+    assert all(stage["state"] == "completed" for stage in window.logs_panel.stepper._last_stages)
+    stored = CollapsibleLogsPanel(lambda: None, tmp_path / "logs" / "jobs")
+    stored.set_project(db.get_project(active))
+    assert "belonging only" in stored.live_logs.log_text()
+    assert "40.0%" in stored.transfer_label.text()
 
-    # Filter tabs and error expansion
-    failed_tab = next(
-        b for b in window.queue_panel.findChildren(QPushButton, "filterTab") if b.text() == "Failed"
-    )
-    failed_tab.click()
-    app.processEvents()
-    assert len(window.queue_panel._visible_projects) == 1
-    row_card = next(iter(window.queue_panel._cards.values()))
-    assert not row_card.details_box.isVisible()
-    row_card.toggle_err_btn.click()
-    app.processEvents()
-    assert row_card.details_box.isVisible()
-    assert "Detailed codec trace line 2" in row_card.details_box.text()
-
-    # Search filter
-    all_tab = next(
-        b for b in window.queue_panel.findChildren(QPushButton, "filterTab") if b.text() == "All"
-    )
-    all_tab.click()
-    window.queue_panel.search_input.setText("YouTube")
-    app.processEvents()
-    assert len(window.queue_panel._visible_projects) == 1
-    assert project_display_name(window.queue_panel._visible_projects[0]) == "YouTube Podcast"
-    assert project_source_info(window.queue_panel._visible_projects[0])[0] == "YouTube"
-
-    # Active job state and pipeline progress updates
-    window.active_job_card.start_job(
-        window.queue_panel._visible_projects[0],
-        options_dict={"source": str(media_file), "srt_path": "subs.srt", "face_tracking": True, "captions": True},
-        profile_name="balanced",
-    )
-    window.on_progress(42, "Scoring highlights")
-    app.processEvents()
-    assert window.active_job_card.stack.currentIndex() == 1
-    assert window.progress_bar.value() == 42
-
-    # Responsive narrow width check
+    window._handle_queue_action("view_clips", done)
+    assert window.stack.currentIndex() == window.PAGE_CLIPS
+    assert window.clips_library._project_filter_id == done
+    window.show_page(window.PAGE_QUEUE)
+    started = []
+    monkeypatch.setattr(window, "_start_worker", lambda pid, opts, **kw: started.append((pid, kw)))
+    window.queue_panel._cards[failed].primary_action_btn.click()
+    assert started == [(failed, {"explicit_retry": True})]
     window.resize(760, 560)
     app.processEvents()
+    assert window.queue_panel.scroll.horizontalScrollBar().maximum() == 0
     assert window.stack.currentWidget().minimumSizeHint().width() <= window.stack.currentWidget().width()
     window.close()
 

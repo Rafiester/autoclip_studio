@@ -27,7 +27,7 @@ from autoclip_studio.download_state import (
 from autoclip_studio.models import ProjectOptions
 from autoclip_studio.pipeline import Pipeline
 from autoclip_studio.process import CancelledError, PausedError, ProcessManager
-from autoclip_studio.ui.queue_workspace import ActiveJobCard, JobQueuePanel, JobRowCard
+from autoclip_studio.ui.queue_workspace import JobQueuePanel, JobRowCard
 from autoclip_studio.youtube_auth import BrowserPreference, SessionStatus
 
 VIDEO_ID = "dSq0Z5XpoLc"
@@ -574,33 +574,19 @@ def test_database_restart_recovery_and_queue_ui_controls(tmp_path: Path) -> None
     rem, _ = download_coordinator().cooldown_remaining("rate1234567")
     assert rem > 100.0
 
-    # ActiveJobCard shows Pause Download + Cancel Download in download mode
-    paused_clicked = []
-    card = ActiveJobCard(lambda: None, lambda: paused_clicked.append(True))
-    card.start_job(reloaded, options_dict=asdict(opts), profile_name="balanced")
-    card.set_stage_mode("download")
-    assert not card.pause_button.isHidden()
-    assert card.pause_button.isEnabled()
-    assert card.pause_button.text() == "Pause Download"
-    assert card.cancel_button.text() == "Cancel Download"
-    card.pause_button.click()
-    assert paused_clicked == [True]
-
     # JobQueuePanel renders Paused, Rate Limited (disabled during cooldown), and Auth Required rows cleanly
     panel = JobQueuePanel()
     panel.set_data(db.projects(), [])
     card_paused = panel._cards[p_interrupted]
     assert card_paused.primary_action_btn is not None
-    assert card_paused.primary_action_btn.text() == "Resume Download"
+    assert card_paused.primary_action_btn.text() == "Resume"
     assert card_paused.primary_action_btn.isEnabled()
 
     card_rate = panel._cards[p_rate]
     assert card_rate.primary_action_btn is not None
     assert not card_rate.primary_action_btn.isEnabled()
-    assert "Retry in" in card_rate.primary_action_btn.text()
+    assert "Wait" in card_rate.primary_action_btn.text()
 
     card_auth = panel._cards[p_auth]
     assert card_auth.primary_action_btn is not None
-    assert card_auth.primary_action_btn.text() == "Retry After Verification"
-    assert card_auth._recovery_banner_lbl is not None
-    assert "verification" in card_auth._recovery_banner_lbl.text().lower()
+    assert card_auth.primary_action_btn.text() == "Retry"
