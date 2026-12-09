@@ -1,12 +1,14 @@
 """Qt Multimedia adapter and playback controls for a single local source."""
 
+from pathlib import Path
+
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QImage, QPixmap, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget
 
-from ...manual_media import VIDEO_EXTENSIONS, decode_frame
+from ...manual_media import VIDEO_EXTENSIONS, decode_frame, remux_transport_stream
 from ...manual_project import MediaSource, timestamp
 from ..clips_workspace import _FullscreenPlayerWindow
 from ..components import CONTROL_HEIGHT, make_button, sync_button_icon
@@ -40,6 +42,9 @@ class ManualPreview(QWidget):
         self.source: MediaSource | None = None
         self._range_end: int | None = None
         self._pending_source: MediaSource | None = None
+        self._queued_transport: MediaSource | None = None
+        self.load_task = MediaTask(self)
+        self.load_task.idle.connect(self._start_transport_preview)
         self.frame_task = MediaTask(self)
         self.frame_task.idle.connect(self._refresh_controls)
         self.frame = None
@@ -167,16 +172,32 @@ class ManualPreview(QWidget):
             self.player.seekableChanged.connect(self._refresh_controls)
             self.player.playbackStateChanged.connect(self._sync_play_button)
             self.player.errorOccurred.connect(self._error)
-        self._pending_source = source
         self._set_volume(self.volume.value())
         self._set_mute(self.mute.isChecked())
-        self.player.setSource(QUrl.fromLocalFile(str(source.path)))
+        if source.uses_raw_transport_stream:
+            # Qt can report TS as seekable while landing on a later GOP. Give the player an index.
+            self._queued_transport = source
+            self._start_transport_preview()
+        else:
+            self._load_media(source, source.media_path)
+
+    def _start_transport_preview(self) -> None:
+        source = self._queued_transport
+        if source is None or self.load_task.busy:
+            return
+        self._queued_transport = None
+        self.load_task.start("Preparing MPEG-TS preview", lambda manager: remux_transport_stream(source, manager),
+                             lambda path: self._load_media(source, path), self._fail)
+
+    def _load_media(self, source: MediaSource, path: Path) -> None:
+        self._pending_source = source
+        self.player.setSource(QUrl.fromLocalFile(str(path)))
         self._set_speed()
 
     def _media_status(self, status: QMediaPlayer.MediaStatus) -> None:
         if status == QMediaPlayer.MediaStatus.LoadedMedia and self._pending_source is not None:
-            if not self.player.hasVideo() or self.player.duration() <= 0:
-                self._fail("Choose a video with a readable video track and duration.")
+            if not self.player.hasVideo():
+                self._fail("Choose a video with a readable video track.")
                 return
             self.source, self._pending_source = self._pending_source, None
             with QSignalBlocker(self.track):
@@ -324,6 +345,8 @@ class ManualPreview(QWidget):
             self.fullscreen_window.close()
 
     def release(self) -> None:
+        self._queued_transport = None
+        self.load_task.cancel()
         self._leave_still()
         self.track.clear()
         self.source = None

@@ -3,11 +3,12 @@ from pathlib import Path
 from time import perf_counter
 
 import av
+import numpy as np
 import pytest
 
 from autoclip_studio.manual_export import LOSSLESS, export_manual, validate_export
 from autoclip_studio.manual_files import load_project, project_from_record, project_record, save_project
-from autoclip_studio.manual_media import decode_frame, inspect_source, waveform_envelope
+from autoclip_studio.manual_media import decode_frame, inspect_source, probe, waveform_envelope
 from autoclip_studio.manual_project import ClipRange, ManualProject, parse_timestamp
 from autoclip_studio.process import CancelledError, ProcessManager, find_media_tool
 
@@ -231,6 +232,70 @@ def test_source_containers(tmp_path, extension, codec):
     project.clips = (_clip_ms(300, 1400, "Media", 1),)
     output, = export_manual(project, Path(project.editing.export.folder), manager, lambda *_: None)
     assert abs(output.duration_ms - 1100) <= 160
+
+
+@pytest.mark.parametrize("case", ("continuous", "forward-jump", "backward-jump", "missing-duration"))
+def test_transport_stream_preview_and_export(tmp_path, monkeypatch, case):
+    monkeypatch.setattr("autoclip_studio.manual_media.CACHE_DIR", tmp_path / "cache")
+    manager = ProcessManager()
+    path = tmp_path / ("recording.mpg" if case == "missing-duration" else "recording.ts")
+    ffmpeg = find_media_tool("ffmpeg")
+
+    def make_segment(target, color, offset, tone):
+        manager.run([
+            ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=96x64:r=25:d=2",
+            "-f", "lavfi", "-i", f"sine=f={tone}:r=48000:d=2",
+            "-vf", "drawbox=c=white:t=fill:enable='gte(t,0.72)'",
+            "-af", "volume='if(gte(t,0.72),1,0)':eval=frame", "-c:v", "libx264", "-g", "25",
+            "-c:a", "aac", "-output_ts_offset", str(offset), "-f", "mpegts", target,
+        ])
+
+    discontinuous = case.endswith("-jump")
+    if discontinuous:
+        first, second = tmp_path / "first.ts", tmp_path / "second.ts"
+        make_segment(first, "red", 5, 440)
+        make_segment(second, "blue", 21 if case == "forward-jump" else 1, 660)
+        path.write_bytes(first.read_bytes() + second.read_bytes())
+    else:
+        make_segment(path, "blue", 5, 660)
+
+    if case == "missing-duration":
+        def probe_without_duration(filename, manager, *, detailed):
+            info = probe(filename, manager, detailed=detailed)
+            if filename == path:
+                for section in (info["format"], *info["streams"]):
+                    section.pop("duration", None)
+            return info
+
+        monkeypatch.setattr("autoclip_studio.manual_media.probe", probe_without_duration)
+    project = _project(path, tmp_path / "exports")
+    source = project.source
+    assert (source.width, source.height, source.nominal_rate, source.codec) == (96, 64, "25", "h264")
+    assert len(source.audio) == 1 and source.audio[0].codec == "aac"
+    assert source.path == path and source.container == "mpegts"
+    assert bool(source.timeline_path) == (case != "continuous")
+    assert abs(source.duration_ms - (4000 if discontinuous else 2000)) <= 100
+    if case == "continuous":
+        assert source.origin_us > 5_000_000
+        assert source.time_base == "1/90000"
+    start = 2350 if discontinuous else 350
+    frame = decode_frame(source, start * 1000, 0, manager)
+    assert start <= frame.selection_ms <= start + 40
+    assert frame.rgb[0, 0, 2] > 200
+
+    project.clips = (_clip_ms(start, start + 800, "Blue", 1),)
+    saved = project_record(project)
+    assert "timeline_path" not in saved["source"]
+    output, = export_manual(project_from_record(saved), Path(project.editing.export.folder), manager, lambda *_: None)
+    assert abs(output.duration_ms - 800) <= 45
+    with av.open(str(output.path)) as container:
+        frames = container.decode(video=0)
+        assert next(frames).to_ndarray(format="rgb24")[0, 0, 2] > 200
+        flash = next(frame.time for frame in frames if frame.to_ndarray(format="rgb24")[0, 0, 0] > 200)
+    with av.open(str(output.path)) as container:
+        beep = next(frame.time for frame in container.decode(audio=0) if np.max(np.abs(frame.to_ndarray())) > 0.04)
+    assert abs(flash - 0.37) <= 0.08
+    assert abs(flash - beep) <= 0.05
 
 
 def test_actual_hardware_encoder_when_present(source_video, tmp_path):

@@ -49,6 +49,7 @@ class ManualClippingWorkspace(QStackedWidget):
 
         self.preview = ManualPreview()
         self.preview.frame_task.idle.connect(self.tasks_idle)
+        self.preview.load_task.idle.connect(self.tasks_idle)
         self.timeline = ManualTimeline(self.state)
         self.timeline_media = TimelineMedia(self.timeline, self)
         self.timeline_media.thumbs.idle.connect(self.tasks_idle)
@@ -349,7 +350,7 @@ class ManualClippingWorkspace(QStackedWidget):
     @property
     def busy(self) -> bool:
         return (
-            self.probe_task.busy or self.preview.frame_task.busy or self.timeline_media.busy
+            self.probe_task.busy or self.preview.load_task.busy or self.preview.frame_task.busy or self.timeline_media.busy
             or (hasattr(self, "subtitle_review") and self.subtitle_review.busy)
             or (hasattr(self, "editing_review") and self.editing_review.busy)
         )

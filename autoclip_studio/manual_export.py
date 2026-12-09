@@ -139,7 +139,7 @@ def _keyframe(source: MediaSource, ms: int, manager: ProcessManager) -> str:
     import av
 
     target_us = source.origin_us + ms * 1000
-    with av.open(str(source.path)) as container:
+    with av.open(str(source.media_path)) as container:
         stream = container.streams[source.video_index]
         base = stream.time_base
         if base:
@@ -283,6 +283,8 @@ def export_manual(
     source = inspect_source(original.path, manager)
     if source_signature(source) != source_signature(original):
         raise ValueError("The source changed after submission. Reopen it and submit the project again.")
+    if source.timeline_path is not None:
+        project = replace(project, source=source)
 
     editing = project.editing
     options = editing.export
@@ -412,12 +414,12 @@ def export_manual(
             stage = f"Exporting clip {index} of {len(project.clips)}"
             progress(render_start_pct + (completed_ms * render_span_pct // total_ms), stage)
 
-            if source.container == "mpegts" and not lossless:
+            if source.uses_raw_transport_stream and not lossless:
                 anchor_ms = max(0, clip.start_ms - 10_000)
                 demux_seek = ["-ss", _time(anchor_ms)] if anchor_ms else []
-                seek = [*demux_seek, "-i", source.path, "-ss", _time(clip.start_ms - anchor_ms)]
+                seek = [*demux_seek, "-i", source.media_path, "-ss", _time(clip.start_ms - anchor_ms)]
             else:
-                seek = ["-ss", start, "-i", source.path]
+                seek = ["-ss", start, "-i", source.media_path]
 
             last_percent = -1
 

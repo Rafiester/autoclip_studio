@@ -171,7 +171,7 @@ def extract_clip_audio_features(
         ffmpeg, "-hide_banner", "-v", "error", "-nostdin",
         "-ss", f"{clip.start_ms / 1000.0:.4f}",
         "-t", f"{clip.duration_ms / 1000.0:.4f}",
-        "-i", str(source.path),
+        "-i", str(source.media_path),
         "-map", f"0:{track_idx}",
         "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "pipe:1",
     ]
@@ -390,7 +390,7 @@ def sample_candidate_frames(
     import cv2
 
     frames: list[SampledFrame] = []
-    with av.open(str(source.path)) as container:
+    with av.open(str(source.media_path)) as container:
         if not container.streams.video:
             return []
         stream = container.streams.video[0]

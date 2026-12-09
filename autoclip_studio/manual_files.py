@@ -234,6 +234,7 @@ def project_record(project: ManualProject) -> dict:
     data["version"] = SCHEMA_VERSION
     data["time_unit"] = "ms"
     data["source"]["path"] = str(project.source.path)
+    data["source"].pop("timeline_path")
     data["editing_plan"] = plan_to_dict(project.editing_plan)
     data["director_state"] = director_state_to_dict(project.director_state)
     return data
@@ -249,6 +250,7 @@ def project_from_record(data: object) -> ManualProject:
         if not isinstance(path, str) or not path.strip():
             raise ValueError("The source path is missing.")
         source_values["path"] = Path(path)
+        source_values.pop("timeline_path", None)
         source_values["audio"] = tuple(_record(AudioTrack, track) for track in source_values.get("audio", ()))
         source = _record(MediaSource, source_values)
         if type(source.duration_ms) is not int or source.duration_ms <= 0:

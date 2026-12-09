@@ -146,12 +146,12 @@ def extract_selected_audio(
     if duration_ms <= 0:
         raise ValueError("Selected audio range has zero duration.")
     ffmpeg = find_media_tool("ffmpeg")
-    if source.container == "mpegts":
+    if source.uses_raw_transport_stream:
         anchor_ms = max(0, window.pad_start_ms - 10_000)
         demux_seek = ["-ss", _time_str(anchor_ms)] if anchor_ms else []
-        seek = [*demux_seek, "-i", str(source.path), "-ss", _time_str(window.pad_start_ms - anchor_ms)]
+        seek = [*demux_seek, "-i", str(source.media_path), "-ss", _time_str(window.pad_start_ms - anchor_ms)]
     else:
-        seek = ["-ss", _time_str(window.pad_start_ms), "-i", str(source.path)]
+        seek = ["-ss", _time_str(window.pad_start_ms), "-i", str(source.media_path)]
 
     # If the audio track starts after container origin and our seek lands before audio starts,
     # WAV sample 0 begins at the track's actual start_time (WAV has no PTS offset header).

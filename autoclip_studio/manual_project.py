@@ -65,6 +65,15 @@ class MediaSource:
     rotation: int = 0
     timing: str = "undetermined"
     audio: tuple[AudioTrack, ...] = ()
+    timeline_path: Path | None = None
+
+    @property
+    def media_path(self) -> Path:
+        return self.timeline_path or self.path
+
+    @property
+    def uses_raw_transport_stream(self) -> bool:
+        return self.container == "mpegts" and self.timeline_path is None
 
 
 @dataclass(frozen=True)

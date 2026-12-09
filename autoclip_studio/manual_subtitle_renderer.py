@@ -1004,7 +1004,7 @@ def render_accurate_subtitle_frame(
         seek_str = f"{source_ms // 1000}.{source_ms % 1000:03d}"
         command = [
             ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-y",
-            "-ss", seek_str, "-i", str(source.path),
+            "-ss", seek_str, "-i", str(source.media_path),
             "-map", f"0:{source.video_index}",
             "-frames:v", "1",
             "-vf", vf,

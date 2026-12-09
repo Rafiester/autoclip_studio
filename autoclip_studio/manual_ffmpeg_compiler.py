@@ -1003,7 +1003,7 @@ def render_clip_event_preview(
         seek_s = (clip.start_ms + win_s) / 1000.0
         cmd = [
             ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-y",
-            "-ss", f"{seek_s:.4f}", "-t", f"{win_d / 1000.0:.4f}", "-i", str(source.path),
+            "-ss", f"{seek_s:.4f}", "-t", f"{win_d / 1000.0:.4f}", "-i", str(source.media_path),
             *compiled.inputs,
             "-filter_complex", compiled.filter_complex,
             "-map", compiled.video_map,
@@ -1092,8 +1092,8 @@ def render_transition_preview(
         staged = Path(tmp) / "tr.mp4"
         cmd = [
             ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-y",
-            "-ss", f"{(left_clip.end_ms - tail_ms) / 1000.0:.4f}", "-t", f"{tail_ms / 1000.0:.4f}", "-i", str(source.path),
-            "-ss", f"{right_clip.start_ms / 1000.0:.4f}", "-t", f"{head_ms / 1000.0:.4f}", "-i", str(source.path),
+            "-ss", f"{(left_clip.end_ms - tail_ms) / 1000.0:.4f}", "-t", f"{tail_ms / 1000.0:.4f}", "-i", str(source.media_path),
+            "-ss", f"{right_clip.start_ms / 1000.0:.4f}", "-t", f"{head_ms / 1000.0:.4f}", "-i", str(source.media_path),
             "-filter_complex", ";".join(chains),
             *maps,
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
