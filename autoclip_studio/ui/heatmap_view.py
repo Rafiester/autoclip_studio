@@ -133,14 +133,14 @@ class _HeatmapGraph(QWidget):
 
     def paintEvent(self, _event) -> None:
         tokens = theme_manager().tokens
-        accent = QColor(tokens["brand_accent"])
+        accent = QColor(tokens["brand_primary"])
         text = QColor(tokens["text_secondary"])
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        painter.setPen(QColor(tokens["brand_accent"] if self.hasFocus() else tokens["border_subtle"]))
-        painter.setBrush(QColor(tokens["bg_surface"] if self._points else tokens["bg_elevated"]))
-        painter.drawRoundedRect(bounds, 8, 8)
+        painter.setPen(QPen(QColor(tokens["focus_ring"] if self.hasFocus() else tokens["border_subtle"]), 1.5 if self.hasFocus() else 1.0))
+        painter.setBrush(QColor(tokens["bg_surface"] if self._points else tokens["bg_alt_row"]))
+        painter.drawRoundedRect(bounds, 6, 6)
         rect = self._plot()
         if not self._points:
             grid_pen = QPen(QColor(tokens["border_subtle"]), 1, Qt.PenStyle.DashLine)
@@ -283,10 +283,6 @@ class AudienceHeatmapWidget(QFrame):
 
     def apply_theme(self, _resolved: str = "") -> None:
         t = theme_manager().tokens
-        self.setStyleSheet(
-            f"QFrame#projectReplay {{ background: {t['bg_elevated']}; "
-            f"border: 1px solid {t['border_subtle']}; border-radius: 10px; }}"
-        )
         self._icon_label.setPixmap(
             lucide_icon("chart-no-axes-column", t["text_secondary"], 16).pixmap(
                 QSize(16, 16), self._icon_label.devicePixelRatioF()

@@ -80,7 +80,7 @@ class TimelineCanvas(QWidget):
         p = QPainter(self)
         p.setFont(create_ui_font(*TYPOGRAPHY["secondary"]))
         p.fillRect(self.rect(), QColor(t["bg_surface"]))
-        border = "brand_accent" if self.hasFocus() else "border_strong"
+        border = "focus_ring" if self.hasFocus() else "border_strong"
         p.setPen(QColor(t[border]))
         p.drawRect(self.rect().adjusted(0, 0, -1, -1))
         p.setPen(QColor(t["border_strong"]))

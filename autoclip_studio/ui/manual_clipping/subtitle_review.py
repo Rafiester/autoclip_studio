@@ -151,8 +151,9 @@ class SubtitlePreviewCanvas(QWidget):
                 draw_rect.y() + (draw_rect.height() - th) / 2,
                 tw, th,
             )
-            painter.fillRect(target, QColor("#11131A"))
-            painter.setPen(QColor("#64748B"))
+            t = theme_manager().tokens
+            painter.fillRect(target, QColor(t["bg_player"]))
+            painter.setPen(QColor(t["text_supporting"]))
             painter.drawText(target, Qt.AlignmentFlag.AlignCenter, "Select a caption to preview")
 
         # Draw interactive approximation overlay when exact FFmpeg frame is not displayed

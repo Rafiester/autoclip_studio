@@ -12,10 +12,10 @@ from .theme import theme_manager, tokens_for
 
 
 LEVEL_COLORS = {
-    "INFO": "#cfdbed",
-    "SUCCESS": "#7de5a7",
-    "WARNING": "#ffd58a",
-    "ERROR": "#ff9caa",
+    "INFO": "#B6C2CF",
+    "SUCCESS": "#7EE2B8",
+    "WARNING": "#F5CD47",
+    "ERROR": "#FD9891",
 }
 
 MAX_LOG_ENTRIES = 4000

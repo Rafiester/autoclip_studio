@@ -605,24 +605,47 @@ def repair_component(
     *,
     is_job_active: Callable[[], bool] | None = None,
     cloud_only: bool = False,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
     """Selectively repair or install a single managed component without clobbering other versions."""
     if component_id == "yt_dlp":
+        if on_progress is not None:
+            on_progress({"id": "yt_dlp", "state": "Installing", "detail": "Installing latest yt-dlp..."})
         info = update_yt_dlp(is_job_active=is_job_active)
+        if on_progress is not None:
+            on_progress({"id": "yt_dlp", "state": "Ready", "version": info["installed_version"], "detail": "Verified"})
         return f"yt-dlp {info['installed_version']} verified and ready."
     if component_id == "yunet_asd_model":
-        path = install_yunet_asd_model()
+        def _yunet_metrics(m: DownloadMetrics) -> None:
+            if on_progress is None:
+                return
+            pct = (min(100.0, (m.downloaded_bytes / m.total_bytes) * 100.0) if m.total_bytes else None)
+            on_progress({
+                "id": "yunet_asd_model",
+                "state": "Downloading",
+                "detail": "Downloading YuNet landmark model",
+                "downloaded": m.downloaded_bytes,
+                "total": m.total_bytes,
+                "speed_bps": m.speed_bps,
+                "eta_seconds": m.eta_seconds,
+                "percent": pct,
+            })
+        path = install_yunet_asd_model(on_progress=_yunet_metrics if on_progress else None)
+        if on_progress is not None:
+            on_progress({"id": "yunet_asd_model", "state": "Verifying", "detail": "Verifying OpenCV FaceDetectorYN..."})
         return f"YuNet 5-point landmark model installed ({format_bytes(path.stat().st_size)})."
     if component_id == "whisper_model_large_v3_turbo":
         if cloud_only:
             return "Skipped local Whisper model download because Cloud-only mode is enabled."
+        if on_progress is not None:
+            on_progress({"id": component_id, "state": "Downloading", "detail": "Downloading Whisper large-v3-turbo..."})
         path = download_whisper_model_checked("large-v3-turbo")
         return f"Whisper large-v3-turbo ready at {path}"
 
     setup_py = APP_ROOT / "scripts" / "setup.py"
     if not setup_py.is_file():
         raise FileNotFoundError("scripts/setup.py was not found.")
-    args = [sys.executable, str(setup_py), "--repair-only", "--no-tests"]
+    args = [sys.executable, "-u", str(setup_py), "--repair-only", "--no-tests"]
     if cloud_only:
         args.append("--cloud-only")
     res = subprocess.run(

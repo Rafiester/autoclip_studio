@@ -16,10 +16,10 @@ from PySide6.QtCore import QLockFile, QPoint, QSignalBlocker, QSize, QThread, QT
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QSplitter, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox,
+    QSplitter, QStackedWidget, QTabBar, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from .caption_qc import CAPTION_QC_LOG_PREFIX
@@ -46,15 +46,15 @@ from .transcription import SpeechProgress
 from .ui.caption_library import CaptionLibrary
 from .ui.clips_view import ExportThumbnailDialog, FramePickerDialog, ThumbnailTaskRunner
 from .ui.clips_workspace import ClipDeleteDialog, ClipDetailPlayerPanel, ClipLibraryPanel
-from .ui.components import ResponsivePanes, make_button
+from .ui.components import InlineMessage, ResponsivePanes, make_button, set_validation_state
 from .ui.dependency_view import DependencyManagerView
 from .ui.dropdown import configure_rich_combo, set_combo_item_meta
 from .ui.download_view import DownloadView
 from .ui.heatmap_view import AudienceHeatmapWidget
-from .ui.icons import lucide_icon
+from .ui.icons import lucide_icon, provider_icon
 from .ui.local_preview import LocalVideoDropZone, LocalVideoMetadata, LocalVideoPreview
 from .ui.log_view import LogView
-from .ui.motion import AnimatedChevronToggle, MOTION, animate_collapsible
+from .ui.motion import AnimatedChevronToggle, BusySpinner, MOTION, animate_collapsible
 from .ui.performance_view import PerformanceView
 from .ui.project_workspace import (
     OutputComposition, ProjectActionBar, ProjectChoices, ResponsiveProjectPair,
@@ -80,6 +80,24 @@ from .ui.vector_text import VectorLabel
 from .ui.youtube_preview import YouTubePreview
 from .worker import FunctionThread, PipelineWorker
 from .youtube_metadata import YouTubeMetadata
+
+
+_PROVIDER_DROPDOWN_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("gemini", "Google Gemini", "Google's native Gemini API."),
+    ("openai", "OpenAI", "Official OpenAI API."),
+    ("custom", "Custom Provider", "OpenAI-compatible APIs and third-party gateways."),
+)
+
+
+class _ProviderComboBox(QComboBox):
+    """Provider selector displaying brand names while accepting internal provider IDs."""
+
+    def setCurrentText(self, text: str) -> None:
+        idx = self.findData(text)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+            return
+        super().setCurrentText(text)
 
 
 class MainWindow(QMainWindow):
@@ -134,6 +152,9 @@ class MainWindow(QMainWindow):
         self.closing = False
         self._hydrating_ui = True
         self._loading_provider_form = False
+        self._settings_dirty_wired = False
+        self._provider_drafts: dict[str, dict[str, object]] = {}
+        self._active_form_provider: str = ""
         self._model_load_seq = 0
         self._deps_banner_dismissed = False
         self._deps_check_thread: FunctionThread | None = None
@@ -151,12 +172,14 @@ class MainWindow(QMainWindow):
         self.resize(win_w, win_h)
         self.setMinimumSize(760, 560)
         self._theme = theme_manager()
-        self._theme.apply(str(self.settings.data.get("appearance") or "dark"))
+        self._theme.apply(str(self.settings.data.get("appearance") or "light"))
         install_global_wheel_protection()
         if on_startup_stage is not None:
             on_startup_stage("Building studio workspace…", 0.84)
         self._build_ui()
         self._hydrating_ui = False
+        self._wire_settings_dirty_tracking()
+        self.settings_dialog.mark_all_clean()
         self._theme.theme_changed.connect(self._on_theme_changed)
         self._on_theme_changed(self._theme.resolved)
 
@@ -182,7 +205,7 @@ class MainWindow(QMainWindow):
         sidebar_gutter = QWidget()
         sidebar_gutter.setStyleSheet("background: transparent;")
         gutter_layout = QVBoxLayout(sidebar_gutter)
-        gutter_layout.setContentsMargins(14, 14, 4, 14)
+        gutter_layout.setContentsMargins(12, 12, 4, 12)
         gutter_layout.setSpacing(0)
         gutter_layout.addWidget(self.sidebar)
 
@@ -235,7 +258,7 @@ class MainWindow(QMainWindow):
                 (
                     SettingsCategorySpec(
                         "settings.ai_providers", "AI Providers", "globe",
-                        "Provider endpoints, API credentials, and model defaults",
+                        "Connect and manage the AI models used for clip analysis.",
                         explicit_save=True,
                         footer_note="Click Save Changes to store provider configuration securely.",
                     ),
@@ -286,6 +309,7 @@ class MainWindow(QMainWindow):
                 ),
             ],
             on_category_activated=self._on_settings_category_activated,
+            on_discard=self._discard_unsaved_settings,
             parent=self,
         )
         self.settings_dialog.finished.connect(self._on_settings_closed)
@@ -426,7 +450,7 @@ class MainWindow(QMainWindow):
             self.settings.update_ui_state({"settings_expanded": bool(expanded)}, debounced=False)
 
     def set_appearance(self, mode: str) -> None:
-        normalized = mode if mode in {"light", "dark", "system"} else "dark"
+        normalized = mode if mode in {"light", "dark", "system"} else "light"
         self.settings.data["appearance"] = normalized
         self.settings.save()
         for mode_id, btn in self.appearance_buttons.items():
@@ -454,6 +478,8 @@ class MainWindow(QMainWindow):
             self._style_project_actions()
         if hasattr(self, "dependency_view"):
             self.dependency_view.apply_theme(resolved)
+        if hasattr(self, "settings_provider"):
+            self._refresh_provider_combo_icons(resolved)
         if hasattr(self, "missing_deps_icon"):
             t_banner = self._theme.tokens
             self.missing_deps_icon.setPixmap(
@@ -471,21 +497,8 @@ class MainWindow(QMainWindow):
             self.clips_library.apply_theme(resolved)
         if hasattr(self, "clip_detail"):
             self.clip_detail.apply_theme(resolved)
-        if hasattr(self, "project_tabs"):
-            t = self._theme.tokens
-            self.project_tabs.setStyleSheet(f"""
-                QTabBar#projectWorkflows::tab {{
-                    padding: 8px 16px;
-                    color: {t['text_secondary']};
-                    border-bottom: 2px solid {t['border_subtle']};
-                }}
-                QTabBar#projectWorkflows::tab:hover {{ background: {t['bg_hover']}; }}
-                QTabBar#projectWorkflows::tab:selected {{
-                    font-weight: 500;
-                    color: {t['text_primary']};
-                    border-bottom-color: {t['brand_accent']};
-                }}
-            """)
+        if hasattr(self, "source_hero"):
+            self._sync_source_hero()
 
     def _page(self, title: str, subtitle: str) -> tuple[QWidget, QVBoxLayout]:
         outer = QWidget()
@@ -606,12 +619,12 @@ class MainWindow(QMainWindow):
         self.youtube_tab_btn.setCheckable(True)
         self.youtube_tab_btn.setChecked(True)
         self.youtube_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.youtube_tab_btn.setFixedHeight(38)
+        self.youtube_tab_btn.setFixedHeight(36)
         self.youtube_tab_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.local_tab_btn = QPushButton("Local File", objectName="sourceSegment")
         self.local_tab_btn.setCheckable(True)
         self.local_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.local_tab_btn.setFixedHeight(38)
+        self.local_tab_btn.setFixedHeight(36)
         self.local_tab_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         sources = QButtonGroup(source_group)
         sources.addButton(self.youtube_tab_btn)
@@ -712,7 +725,6 @@ class MainWindow(QMainWindow):
 
         # 8. Conditional external subtitle file input
         self.srt_panel = QWidget(objectName="projectSrtFields")
-        self.srt_panel.setStyleSheet("QWidget#projectSrtFields { background: transparent; }")
         srt_layout = QVBoxLayout(self.srt_panel)
         srt_layout.setContentsMargins(0, 0, 0, 0)
         srt_layout.setSpacing(SPACING["xs"])
@@ -781,8 +793,7 @@ class MainWindow(QMainWindow):
         preset_group = QButtonGroup(settings_group)
         presets = {}
         for count in (3, 4, 6, 10):
-            button = QPushButton(str(count), objectName="sourceTab", checkable=True)
-            button.setStyleSheet("padding: 0; min-width: 38px; max-width: 38px; min-height: 34px; max-height: 36px; border-radius: 7px;")
+            button = QPushButton(str(count), objectName="clipCountPreset", checkable=True)
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             button.setAccessibleName(f"{count} clips")
             button.clicked.connect(lambda _checked=False, value=count: self.clip_count.setValue(value))
@@ -849,7 +860,6 @@ class MainWindow(QMainWindow):
         creative_panes = []
         for name in ("projectFramingFields", "projectCaptionFields"):
             pane = QWidget(objectName=name)
-            pane.setStyleSheet(f"QWidget#{name} {{ background: transparent; }}")
             layout = configure_form_layout(QFormLayout(pane), vertical_spacing=SPACING["sm"])
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -960,7 +970,6 @@ class MainWindow(QMainWindow):
         hl_group.body_layout().addLayout(self._highlight_form)
         self.highlight_mode_note = self._project_wrapping_label("", object_name="muted")
         self.highlight_recovery = QWidget(objectName="projectReplayActions")
-        self.highlight_recovery.setStyleSheet("QWidget#projectReplayActions { background: transparent; }")
         recovery_actions = QHBoxLayout(self.highlight_recovery)
         recovery_actions.setContentsMargins(0, 0, 0, 0)
         self.highlight_switch_smart = QPushButton("Switch to Smart Detection", objectName="compactButton")
@@ -974,7 +983,6 @@ class MainWindow(QMainWindow):
         self.hybrid_weight_spin = configure_input(self._spin(0, 100, saved_ai_weight, "% AI"))
         self.hybrid_weight_spin.setFixedWidth(112)
         self.hybrid_weight_row = QWidget(objectName="projectHybridWeight")
-        self.hybrid_weight_row.setStyleSheet("QWidget#projectHybridWeight { background: transparent; }")
         weights = QHBoxLayout(self.hybrid_weight_row)
         weights.setContentsMargins(0, 0, 0, 0)
         weights.setSpacing(SPACING["sm"])
@@ -1030,44 +1038,13 @@ class MainWindow(QMainWindow):
     def _style_project_actions(self) -> None:
         t = theme_manager().tokens
         self.project_config_shortcut.setIcon(lucide_icon("settings", t["text_secondary"], 16))
-        if hasattr(self, "_caption_anim_box"):
-            self._caption_anim_box.setStyleSheet(
-                f"QFrame#captionAnimationRow {{ background: {t['bg_elevated']}; "
-                f"border: 1px solid {t['border_subtle']}; border-radius: 8px; }}"
-            )
         if hasattr(self, "_source_tab_track"):
-            self._source_tab_track.setStyleSheet(f"""
-                QFrame#sourceSegmentedTrack {{
-                    background: {t['bg_elevated']};
-                    border: 1px solid {t['border_subtle']};
-                    border-radius: 10px;
-                }}
-                QPushButton#sourceSegment {{
-                    background: transparent;
-                    border: 1px solid transparent;
-                    border-radius: 7px;
-                    color: {t['text_secondary']};
-                    font-size: 13px;
-                    font-weight: 500;
-                    padding: 0 12px;
-                }}
-                QPushButton#sourceSegment:hover {{
-                    background: {t['bg_hover']};
-                    color: {t['text_primary']};
-                }}
-                QPushButton#sourceSegment:checked {{
-                    background: {t['brand_tint']};
-                    border: 1px solid {t['brand_accent']};
-                    color: {t['text_primary']};
-                    font-weight: 500;
-                }}
-            """)
             yt_active = self.youtube_tab_btn.isChecked()
             self.youtube_tab_btn.setIcon(
-                lucide_icon("youtube", t["brand_accent"] if yt_active else t["text_secondary"], 16)
+                lucide_icon("youtube", t["brand_selected_fg"] if yt_active else t["text_secondary"], 16)
             )
             self.local_tab_btn.setIcon(
-                lucide_icon("folder-open", t["brand_accent"] if not yt_active else t["text_secondary"], 16)
+                lucide_icon("folder-open", t["brand_selected_fg"] if not yt_active else t["text_secondary"], 16)
             )
 
     def _queue_page(self) -> QWidget:
@@ -1211,64 +1188,86 @@ class MainWindow(QMainWindow):
         return outer
 
     def _settings_page(self) -> QWidget:
-        outer, page = self._page("AI Providers", f"Credentials are stored securely in {credential_store_name()}")
-        group = self.provider_group = SectionCard("Provider connection")
+        outer, page = self._page(
+            "AI Providers",
+            "Connect and manage the AI models used for clip analysis.",
+        )
+        group = self.provider_group = SectionCard("Provider configuration")
         form = self._provider_form = configure_form_layout(QFormLayout())
         group.body_layout().addLayout(form)
-        self.settings_provider = configure_input(QComboBox())
-        for idx_p, (pname, pdesc, prec) in enumerate((
-            ("gemini", "Google Gemini API (multimodal + fast structured clips)", True),
-            ("openai", "Official OpenAI Chat Completions API", False),
-            ("custom", "Custom OpenAI-compatible endpoint / local gateway", False),
-        )):
-            self.settings_provider.addItem(pname)
-            set_combo_item_meta(self.settings_provider, idx_p, description=pdesc, recommended=prec, icon_name="globe")
-        self.settings_provider.setCurrentText(self.settings.data["active_provider"])
+
+        self.settings_provider = configure_rich_combo(configure_input(_ProviderComboBox()))
+        self.settings_provider.setIconSize(QSize(20, 20))
+        resolved_theme = self._theme.resolved
+        for idx_p, (pid, display_title, pdesc) in enumerate(_PROVIDER_DROPDOWN_SPECS):
+            self.settings_provider.addItem(provider_icon(pid, resolved_theme), display_title, pid)
+            set_combo_item_meta(self.settings_provider, idx_p, description=pdesc)
+        active_id = str(self.settings.data.get("active_provider") or "gemini")
+        idx_active = self.settings_provider.findData(active_id)
+        self.settings_provider.setCurrentIndex(idx_active if idx_active >= 0 else 0)
+
         self.provider_name_input = configure_input(QLineEdit())
-        self.provider_name_input.setPlaceholderText("Display name (e.g. OpenRouter, Local vLLM)")
-        self.api_key_input = configure_input(QLineEdit()); self.api_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.provider_name_input.setPlaceholderText("e.g. OpenRouter, Local vLLM")
+        self.api_key_input = configure_input(QLineEdit())
+        self.api_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.api_key_input.setPlaceholderText(f"Stored securely in {credential_store_name()}")
         self.base_url_input = configure_input(QLineEdit())
-        self.model_input = configure_input(QComboBox(), min_contents_length=24); self.model_input.setEditable(True)
+        self.base_url_input.setPlaceholderText("https://api.example.com/v1")
+
+        self.model_input = configure_input(QComboBox(), min_contents_length=24)
+        self.model_input.setEditable(True)
         self.model_input.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        model_completer = QCompleter(self.model_input.model(), self.model_input)
+        model_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        model_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        model_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.model_input.setCompleter(model_completer)
         if (edit := self.model_input.lineEdit()) is not None:
-            edit.setPlaceholderText("Select from list or type model ID manually")
+            edit.setPlaceholderText("Select, search, or type model ID")
             edit.editingFinished.connect(self._on_settings_model_committed)
         self.model_input.activated.connect(lambda _idx: self._on_settings_model_committed())
-        self.fallback_models_input = configure_input(QLineEdit())
-        self.fallback_models_input.setPlaceholderText("Comma-separated model IDs, in retry order")
-        self.auto_fallback_check = QCheckBox("Automatically try fallback models")
-        self.auto_fallback_check.toggled.connect(self.fallback_models_input.setEnabled)
+
         self.multimodal_check = QCheckBox("Optional Gemini video analysis (uploads source media)")
         self.multimodal_check.setToolTip(
             "Explicit opt-in: uploads the source video to Gemini when analyzing highlights."
         )
         self.multimodal_check.setChecked(
             bool(self.settings.project_defaults().get("multimodal", False))
-            and self.settings_provider.currentText() == "gemini"
+            and self._selected_provider_id() == "gemini"
         )
-        self.settings_provider.currentTextChanged.connect(self.load_provider_form)
+
+        self.settings_provider.currentIndexChanged.connect(
+            lambda _idx: self.load_provider_form(self._selected_provider_id())
+        )
+
         form.addRow("Provider", self.settings_provider)
-        form.addRow("Provider name", self.provider_name_input)
+        form.addRow("Display name", self.provider_name_input)
         form.addRow("API key", self.api_key_input)
-        form.addRow("Base URL", self.base_url_input)
+        form.addRow("API endpoint", self.base_url_input)
         form.addRow("Model", self.model_input)
-        form.addRow("Fallback models", self.fallback_models_input)
-        form.addRow(self.auto_fallback_check)
         form.addRow(self.multimodal_check)
+
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
-        test = QPushButton("Test connection", objectName="subtle"); test.clicked.connect(self.test_provider)
-        models = QPushButton("Load models", objectName="subtle"); models.clicked.connect(self.load_models)
-        buttons.addWidget(test)
-        buttons.addWidget(models)
+        self.test_provider_btn = QPushButton("Test Connection", objectName="subtle")
+        self.test_provider_btn.clicked.connect(self.test_provider)
+        self.refresh_models_btn = QPushButton("Refresh Models", objectName="subtle")
+        self.refresh_models_btn.clicked.connect(self.load_models)
+        self.provider_spinner = BusySpinner()
+        self.provider_spinner.hide()
+        buttons.addWidget(self.test_provider_btn)
+        buttons.addWidget(self.refresh_models_btn)
+        buttons.addWidget(self.provider_spinner)
         buttons.addStretch()
         form.addRow(buttons)
         page.addWidget(group)
-        self.connection_status = self._wrapping_label("", object_name="muted")
-        self.connection_status.setTextFormat(Qt.TextFormat.PlainText)
-        page.addWidget(self.connection_status)
+
+        self.provider_feedback = InlineMessage("", "", tone="info", parent=outer)
+        self.provider_feedback.hide()
+        self.connection_status = self.provider_feedback.title_label
+        page.addWidget(self.provider_feedback)
         page.addStretch()
-        self.load_provider_form(self.settings_provider.currentText())
+        self.load_provider_form(self._selected_provider_id(), save_current_draft=False)
         return outer
 
     def _general_settings_page(self) -> QWidget:
@@ -1330,7 +1329,7 @@ class MainWindow(QMainWindow):
         grid.setContentsMargins(0, 4, 0, 0)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
-        current_appearance = str(self.settings.data.get("appearance") or "dark")
+        current_appearance = str(self.settings.data.get("appearance") or "light")
         specs = (
             ("light", "Light", "Bright canvas & crisp contrast"),
             ("dark", "Dark", "Low-glare studio workspace"),
@@ -1481,8 +1480,11 @@ class MainWindow(QMainWindow):
             self._refresh_project_config_summary()
 
     def open_settings(self, route_key: str = "", *, modal: bool = True) -> SettingsDialog:
-        """Open the dedicated modal Settings dialog on the requested category over the current workspace."""
+        """Open the dedicated modal Settings dialog on General by default (or the requested category)."""
         target = route_key if route_key in ALL_ROUTES_BY_KEY and route_key.startswith("settings.") else "settings.general"
+        if not self.settings_dialog.isVisible():
+            self._reload_settings_from_store()
+            self.settings_dialog.mark_all_clean()
         self.settings_dialog.select_category(target)
         self.sidebar.set_settings_open(True)
         if modal:
@@ -1570,7 +1572,7 @@ class MainWindow(QMainWindow):
                 self.source_meta_stats.setText("Fetching duration, resolution & replay data...")
                 self.source_meta_stats.setStyleSheet("")
             else:
-                skel = f"background-color: {t['bg_elevated']}; border-radius: 6px; padding: 2px 8px; color: {t['text_supporting']};"
+                skel = f"background-color: {t['bg_elevated']}; border-radius: 4px; padding: 2px 8px; color: {t['text_supporting']};"
                 self.source_meta_title.setText("Fetching video information...")
                 self.source_meta_title.setStyleSheet(skel)
                 self.source_meta_channel.hide()
@@ -1591,6 +1593,8 @@ class MainWindow(QMainWindow):
             self.source_meta_channel.hide()
             self.source_meta_stats.setText("Video title, duration, and resolution will appear here.")
             self.source_meta_stats.setStyleSheet("")
+        target_input = self.local_source_input if using_local else self.source_input
+        set_validation_state(target_input, state in {"invalid", "failed"})
 
     def set_source_tab(self, index: int) -> None:
         tab = 1 if index == 1 else 0
@@ -1664,12 +1668,14 @@ class MainWindow(QMainWindow):
         if not self.import_srt_check.isChecked():
             self._srt_result = None
             self._srt_error = ""
+            set_validation_state(self.srt_input, False)
             return
         raw_path = self.srt_input.text().strip()
         t = theme_manager().tokens
         if not raw_path:
             self._srt_result = None
             self._srt_error = "Choose an .srt file or uncheck 'Import existing subtitle (.srt)'."
+            set_validation_state(self.srt_input, False)
             self.srt_status.setStyleSheet(f"color: {t['text_secondary']};")
             self.srt_status.setText("Select an .srt file to validate cues and language.")
             self._refresh_project_footer()
@@ -1678,6 +1684,7 @@ class MainWindow(QMainWindow):
             result = parse_srt_file(Path(raw_path), offset_seconds=self.srt_offset.value())
             self._srt_result = result
             self._srt_error = ""
+            set_validation_state(self.srt_input, False)
             self.srt_status.setStyleSheet(f"color: {t['semantic_success']};")
             self.srt_status.setText(
                 f"✓ Valid SRT: {Path(raw_path).name}  •  {result.cue_count} cues  •  "
@@ -1686,6 +1693,7 @@ class MainWindow(QMainWindow):
         except SrtValidationError as error:
             self._srt_result = None
             self._srt_error = str(error)
+            set_validation_state(self.srt_input, True)
             self.srt_status.setStyleSheet(f"color: {t['semantic_danger_fg']};")
             self.srt_status.setText(f"Invalid SRT: {error}")
         self._refresh_project_footer()
@@ -3123,6 +3131,79 @@ class MainWindow(QMainWindow):
         finally:
             self.resolution.blockSignals(False)
 
+    def _selected_provider_id(self) -> str:
+        if not hasattr(self, "settings_provider"):
+            return str(self.settings.data.get("active_provider") or "gemini")
+        data = self.settings_provider.currentData()
+        if isinstance(data, str) and data in {"gemini", "openai", "custom"}:
+            return data
+        raw = self.settings_provider.currentText().strip()
+        for pid, title, _desc in _PROVIDER_DROPDOWN_SPECS:
+            if raw == pid or raw == title:
+                return pid
+        return str(self.settings.data.get("active_provider") or "gemini")
+
+    def _refresh_provider_combo_icons(self, resolved: str) -> None:
+        if not hasattr(self, "settings_provider"):
+            return
+        for idx_p in range(self.settings_provider.count()):
+            pid = str(self.settings_provider.itemData(idx_p) or "")
+            if pid:
+                self.settings_provider.setItemIcon(idx_p, provider_icon(pid, resolved))
+        self.settings_provider.update()
+
+    def _set_provider_feedback(
+        self,
+        title: str,
+        detail: str = "",
+        *,
+        tone: str = "info",
+    ) -> None:
+        if not hasattr(self, "provider_feedback"):
+            return
+        if not title and not detail:
+            self.provider_feedback.set_message("", "", tone="info")
+            self.provider_feedback.hide()
+            return
+        self.provider_feedback.set_message(title, detail, tone=tone)  # type: ignore[arg-type]
+        self.provider_feedback.show()
+
+    def _saved_provider_form_state(self, name: str) -> dict[str, object]:
+        values = self.settings.provider(name)
+        default_display = {
+            "gemini": "Google Gemini",
+            "openai": "OpenAI",
+            "custom": "",
+        }.get(name, name)
+        return {
+            "display_name": str(values.get("display_name") or default_display),
+            "api_key": self.settings.api_key(name),
+            "base_url": str(values.get("base_url") or ""),
+            "model": str(values.get("model") or "").strip(),
+            "multimodal": bool(self.settings.project_defaults().get("multimodal", False)) if name == "gemini" else False,
+        }
+
+    def _capture_provider_form_state(self, name: str) -> dict[str, object]:
+        return {
+            "display_name": self.provider_name_input.text().strip(),
+            "api_key": self.api_key_input.text().strip(),
+            "base_url": self.base_url_input.text().strip(),
+            "model": self.model_input.currentText().strip(),
+            "multimodal": bool(self.multimodal_check.isChecked()) if (name == "gemini" and hasattr(self, "multimodal_check")) else False,
+        }
+
+    def _set_provider_busy_state(self, busy: bool) -> None:
+        for attr in (
+            "test_provider_btn", "refresh_models_btn", "settings_provider",
+            "provider_name_input", "api_key_input", "base_url_input", "model_input",
+            "multimodal_check",
+        ):
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                widget.setEnabled(not busy)
+        if hasattr(self, "provider_spinner"):
+            self.provider_spinner.setVisible(busy)
+
     def _populate_model_combo(self, saved_model: str, cached_models: list[str]) -> None:
         """Populate model_input cleanly without firing spurious signals or losing manual/saved model IDs."""
         items: list[str] = []
@@ -3138,136 +3219,186 @@ class MainWindow(QMainWindow):
             if items:
                 self.model_input.addItems(items)
             self.model_input.setEditText(cleaned_saved)
+        if (completer := self.model_input.completer()) is not None:
+            completer.setModel(self.model_input.model())
 
-    def load_provider_form(self, name: str) -> None:
+    def load_provider_form(self, name: str, *, save_current_draft: bool = True) -> None:
+        if save_current_draft and self._active_form_provider and self._active_form_provider != name:
+            if not self._loading_provider_form and not self._hydrating_ui:
+                prev = self._active_form_provider
+                draft = self._capture_provider_form_state(prev)
+                if draft != self._saved_provider_form_state(prev):
+                    self._provider_drafts[prev] = draft
+                else:
+                    self._provider_drafts.pop(prev, None)
+
         self._loading_provider_form = True
         try:
-            values = self.settings.provider(name)
+            saved = self._saved_provider_form_state(name)
+            source = self._provider_drafts.get(name, saved)
+            is_custom = name == "custom"
+            is_gemini = name == "gemini"
+
             with QSignalBlocker(self.provider_name_input):
-                self.provider_name_input.setText(str(values.get("display_name") or name))
-                self.provider_name_input.setReadOnly(name != "custom")
+                self.provider_name_input.setText(str(source.get("display_name") if is_custom else saved["display_name"]))
+                self.provider_name_input.setReadOnly(not is_custom)
             with QSignalBlocker(self.api_key_input):
-                self.api_key_input.setText(self.settings.api_key(name))
+                self.api_key_input.setText(str(source.get("api_key") or ""))
             with QSignalBlocker(self.base_url_input):
-                self.base_url_input.setText(values.get("base_url", ""))
-            saved_model = str(values.get("model") or "").strip()
-            cached_models = list(values.get("cached_models") or [])
-            self._populate_model_combo(saved_model, cached_models)
-            with QSignalBlocker(self.fallback_models_input):
-                self.fallback_models_input.setText(", ".join(values.get("fallback_models", [])))
-            enabled = bool(values.get("auto_fallback"))
-            with QSignalBlocker(self.auto_fallback_check):
-                self.auto_fallback_check.setChecked(enabled)
-            self.fallback_models_input.setEnabled(enabled)
+                self.base_url_input.setText(str(source.get("base_url") or ""))
+
+            cached_models = list(self.settings.provider(name).get("cached_models") or [])
+            self._populate_model_combo(str(source.get("model") or ""), cached_models)
+
+            if hasattr(self, "_provider_form"):
+                self._provider_form.setRowVisible(self.provider_name_input, is_custom)
+                self._provider_form.setRowVisible(self.base_url_input, is_custom)
+            self.provider_name_input.setVisible(is_custom)
+            self.base_url_input.setVisible(is_custom)
+
             if hasattr(self, "multimodal_check"):
-                supports_multimodal = (name == "gemini")
                 if hasattr(self, "_provider_form"):
-                    self._provider_form.setRowVisible(self.multimodal_check, supports_multimodal)
-                self.multimodal_check.setVisible(supports_multimodal)
+                    self._provider_form.setRowVisible(self.multimodal_check, is_gemini)
+                self.multimodal_check.setVisible(is_gemini)
                 with QSignalBlocker(self.multimodal_check):
-                    self.multimodal_check.setChecked(
-                        supports_multimodal and bool(self.settings.project_defaults().get("multimodal", False))
-                    )
+                    self.multimodal_check.setChecked(is_gemini and bool(source.get("multimodal", False)))
+
+            self._active_form_provider = name
         finally:
             self._loading_provider_form = False
+        self._sync_ai_providers_dirty()
 
     def _on_settings_model_committed(self) -> None:
         if self._hydrating_ui or self._loading_provider_form:
             return
-        name = self.settings_provider.currentText()
-        model = self.model_input.currentText().strip()
-        if not model:
-            return
-        self.settings.set_provider_model(name, model, persist=True)
-        self._refresh_project_config_summary()
+        self._sync_ai_providers_dirty()
 
-    def _fallback_models(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(
-            model.strip() for model in self.fallback_models_input.text().split(",") if model.strip()
-        ))
+    def save_provider(self) -> bool:
+        name = self._selected_provider_id()
+        current_state = self._capture_provider_form_state(name)
+        to_persist = dict(self._provider_drafts)
+        to_persist[name] = current_state
 
-    def save_provider(self) -> None:
-        name = self.settings_provider.currentText()
-        model = self.model_input.currentText().strip()
-        base_url = self.base_url_input.text().strip()
-        display_name = self.provider_name_input.text().strip() if hasattr(self, "provider_name_input") else name
-        self.settings.set_provider(
-            name,
-            base_url=base_url,
-            model=model,
-            display_name=display_name,
-            fallback_models=list(self._fallback_models()),
-            auto_fallback=self.auto_fallback_check.isChecked(),
-            set_active=True,
-            persist=False,
-        )
         try:
-            self.settings.set_api_key(name, self.api_key_input.text().strip())
-            if hasattr(self, "multimodal_check"):
-                mm = bool(self.multimodal_check.isChecked()) if name == "gemini" else False
-                self.settings.update_project_defaults({"multimodal": mm}, debounced=False)
+            for pid, state in to_persist.items():
+                existing = self.settings.provider(pid)
+                base_url = str(state.get("base_url") or "").strip() if pid == "custom" else str(existing.get("base_url") or "")
+                display_name = str(state.get("display_name") or "").strip() if pid == "custom" else str(existing.get("display_name") or pid)
+                if pid == "custom" and not display_name:
+                    display_name = "Custom Provider"
+                model = str(state.get("model") or "").strip()
+                api_key = str(state.get("api_key") or "").strip()
+                self.settings.set_provider(
+                    pid,
+                    base_url=base_url,
+                    model=model,
+                    display_name=display_name,
+                    set_active=(pid == name),
+                    persist=False,
+                )
+                self.settings.set_api_key(pid, api_key)
+                if pid == "gemini" and "multimodal" in state:
+                    self.settings.update_project_defaults({"multimodal": bool(state["multimodal"])}, debounced=False)
+            if name != "gemini" and hasattr(self, "multimodal_check"):
+                self.settings.update_project_defaults({"multimodal": False}, debounced=False)
             self.settings.save()
         except Exception as error:
-            QMessageBox.critical(self, "Credential error", redact(str(error), self.api_key_input.text()))
-            return
+            self._set_provider_feedback(
+                "Could not save provider settings",
+                redact(str(error), self.api_key_input.text().strip()),
+                tone="danger",
+            )
+            return False
+
+        self._provider_drafts.clear()
+        self._sync_ai_providers_dirty()
         self._refresh_project_config_summary()
+        display_label = dict((pid, title) for pid, title, _ in _PROVIDER_DROPDOWN_SPECS).get(name, name)
+        model = str(current_state.get("model") or "")
         if model:
-            self.connection_status.setText(f"Settings saved securely ({name} • {model}).")
+            self._set_provider_feedback(
+                f"Saved {display_label} configuration ({model}).",
+                tone="success",
+            )
         else:
-            self.connection_status.setText("Connection saved securely. Load models or enter a model ID before running AI analysis.")
+            self._set_provider_feedback(
+                f"Saved {display_label} credentials.",
+                "Select or enter a model ID before running AI analysis.",
+                tone="info",
+            )
+        return True
 
     def _form_provider(self) -> AIProvider:
+        pid = self._selected_provider_id()
         return AIProvider(
-            self.settings_provider.currentText(), self.api_key_input.text().strip(),
-            self.base_url_input.text().strip(), self.model_input.currentText().strip(),
-            fallback_models=self._fallback_models(), auto_fallback=self.auto_fallback_check.isChecked(),
+            pid,
+            self.api_key_input.text().strip(),
+            self.base_url_input.text().strip(),
+            self.model_input.currentText().strip(),
             cancel_event=self.utility_cancel,
         )
 
     def test_provider(self) -> None:
-        provider = self._form_provider()
-        if not provider.model.strip():
-            self.connection_status.setText("Select or enter a model ID before testing the connection.")
+        if self.utility_threads:
             return
-        self.connection_status.setText("Testing connection…")
-        self._run_utility(provider, provider.test, lambda result: self.connection_status.setText(f"Connected: {result}"))
+        provider = self._form_provider()
+        if not provider.api_key.strip():
+            self._set_provider_feedback("Enter an API key before testing the connection.", tone="warning")
+            return
+        if provider.name == "custom" and not provider.base_url.strip():
+            self._set_provider_feedback("Enter an API endpoint for the custom provider.", tone="warning")
+            return
+        if not provider.model.strip():
+            self._set_provider_feedback("Select or enter a model ID before testing the connection.", tone="warning")
+            return
+        self._set_provider_feedback("Testing connection…", tone="info")
+        self._run_utility(
+            provider,
+            provider.test,
+            lambda result: self._set_provider_feedback(f"Connected: {result}", tone="success"),
+        )
 
     def load_models(self) -> None:
-        target_provider = self.settings_provider.currentText()
+        if self.utility_threads:
+            return
+        target_provider = self._selected_provider_id()
         typed_before = self.model_input.currentText().strip()
+        provider = self._form_provider()
+        if not provider.api_key.strip():
+            self._set_provider_feedback("Enter an API key before refreshing models.", tone="warning")
+            return
+        if provider.name == "custom" and not provider.base_url.strip():
+            self._set_provider_feedback("Enter an API endpoint before refreshing models.", tone="warning")
+            return
         self._model_load_seq += 1
         req_seq = self._model_load_seq
-        provider = self._form_provider()
-        self.connection_status.setText(f"Loading models for {target_provider}…")
+        display_label = dict((pid, title) for pid, title, _ in _PROVIDER_DROPDOWN_SPECS).get(target_provider, target_provider)
+        self._set_provider_feedback(f"Refreshing models for {display_label}…", tone="info")
 
         def done(models: object) -> None:
-            # Ignore stale responses from an earlier request.
             if req_seq != self._model_load_seq:
                 return
             values = [str(m).strip() for m in list(models) if str(m).strip()]  # type: ignore[arg-type]
-            # Cache discovered model list separately without ever wiping the user's selected model.
             self.settings.set_cached_models(target_provider, values, persist=True)
-            if self.settings_provider.currentText() != target_provider:
-                self.connection_status.setText(f"Cached {len(values)} models for {target_provider}.")
+            if self._selected_provider_id() != target_provider:
+                self._set_provider_feedback(f"Refreshed {len(values)} models for {display_label}.", tone="success")
                 return
-
             saved_model = str(self.settings.provider(target_provider).get("model") or "").strip()
             live_text = self.model_input.currentText().strip()
-            preserved = live_text or saved_model or typed_before
+            preserved = live_text or typed_before or saved_model
+            self._populate_model_combo(preserved, values)
             if preserved:
-                selected = preserved
+                self._set_provider_feedback(
+                    f"Loaded {len(values)} models — kept {preserved}.",
+                    tone="success",
+                )
             elif values:
-                selected = values[0]
+                self._set_provider_feedback(
+                    f"Loaded {len(values)} models. Select a model and click Save Changes.",
+                    tone="success",
+                )
             else:
-                selected = ""
-
-            self._populate_model_combo(selected, values)
-            if selected:
-                self.settings.set_provider_model(target_provider, selected, persist=True)
-                self._refresh_project_config_summary()
-                self.connection_status.setText(f"Loaded {len(values)} models (selected: {selected}).")
-            else:
-                self.connection_status.setText(f"Loaded {len(values)} models.")
+                self._set_provider_feedback("No models returned by this endpoint.", tone="warning")
 
         self._run_utility(provider, provider.list_models, done)
 
@@ -3312,7 +3443,8 @@ class MainWindow(QMainWindow):
                      done: Callable[[object], None]) -> None:
         if self.utility_threads:
             return
-        self.provider_group.setEnabled(False)
+        if not self.speech_utility_active:
+            self._set_provider_busy_state(True)
         self.utility_done = done
         self.utility_cancel.clear()
         thread = FunctionThread(function, self); self.utility_threads.append(thread)
@@ -3332,9 +3464,10 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _utility_warning(self, message: str) -> None:
-        self.live_logs.add_entry("WARNING", message)
+        clean = redact(message, self.api_key_input.text().strip()) if hasattr(self, "api_key_input") else message
+        self.live_logs.add_entry("WARNING", clean)
         if not self.closing:
-            self.connection_status.setText(message.rpartition("\n")[2])
+            self._set_provider_feedback(clean.rpartition("\n")[2], tone="warning")
 
     @Slot(object)
     def _utility_succeeded(self, result: object) -> None:
@@ -3346,22 +3479,24 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _utility_failed(self, message: str) -> None:
-        self.live_logs.add_entry("ERROR", message)
+        secret = self.api_key_input.text().strip() if hasattr(self, "api_key_input") else ""
+        safe_msg = redact(message, secret)
+        self.live_logs.add_entry("ERROR", safe_msg)
         operation = "Speech-to-Text operation" if self.speech_utility_active else "AI provider operation"
-        LOG.error("%s failed\n%s", operation, message)
+        LOG.error("%s failed\n%s", operation, safe_msg)
         if self.speech_utility_active:
-            self.speech_settings.status.setText(message)
+            self.speech_settings.status.setText(safe_msg)
             return
         if not self.closing:
-            summary = message.partition("\n")[0]
-            self.connection_status.setText(f"{summary}\nSee Processing Queue for details.")
+            summary = safe_msg.partition("\n")[0]
+            self._set_provider_feedback(summary, "See Processing Queue for full logs.", tone="danger")
 
     def _utility_finished(self) -> None:
         thread = self.sender()
         self.utility_threads.remove(thread)
         thread.deleteLater()
         self.utility_done = None
-        self.provider_group.setEnabled(True)
+        self._set_provider_busy_state(False)
         if self.speech_utility_active:
             self.speech_utility_active = False
             self.speech_settings.setEnabled(True)
@@ -3381,6 +3516,155 @@ class MainWindow(QMainWindow):
             or (sys.platform == "win32" and self.speech_settings.probe_running)
         )
 
+    @staticmethod
+    def _connect_dirty_signal(widget: object, slot: Callable[..., None]) -> None:
+        if widget is None:
+            return
+        if isinstance(widget, QLineEdit):
+            widget.textChanged.connect(slot)
+        elif isinstance(widget, QComboBox):
+            if widget.isEditable():
+                widget.currentTextChanged.connect(slot)
+            else:
+                widget.currentIndexChanged.connect(slot)
+        elif isinstance(widget, QCheckBox):
+            widget.toggled.connect(slot)
+        elif isinstance(widget, (QSpinBox, QDoubleSpinBox, QSlider)):
+            widget.valueChanged.connect(slot)
+        elif isinstance(widget, QTextEdit):
+            widget.textChanged.connect(slot)
+        elif isinstance(widget, QPushButton):
+            widget.clicked.connect(slot)
+        else:
+            raise TypeError(f"Unsupported settings widget type for dirty tracking: {type(widget).__name__}")
+
+    def _wire_settings_dirty_tracking(self) -> None:
+        if self._settings_dirty_wired:
+            return
+        self._settings_dirty_wired = True
+
+        for widget in (
+            getattr(self, "output_input", None),
+            getattr(self, "hardware_check", None),
+            getattr(self, "general_cache_check", None),
+        ):
+            self._connect_dirty_signal(widget, self._sync_general_dirty)
+
+        for widget in (
+            getattr(self, "provider_name_input", None),
+            getattr(self, "api_key_input", None),
+            getattr(self, "base_url_input", None),
+            getattr(self, "model_input", None),
+            getattr(self, "multimodal_check", None),
+        ):
+            self._connect_dirty_signal(widget, self._sync_ai_providers_dirty)
+
+        if hasattr(self, "performance_view"):
+            for btn in self.performance_view.profile_buttons.values():
+                self._connect_dirty_signal(btn, self._sync_performance_dirty)
+
+        if hasattr(self, "speech_settings"):
+            sv = self.speech_settings
+            for widget in (
+                sv.language,
+                sv.srt,
+                sv.engine,
+                sv.model,
+                sv.device,
+                sv.compute,
+                sv.batch,
+                sv.fallback,
+                sv.vad,
+                sv.words,
+                sv.model_path,
+                sv.exe_path,
+            ):
+                self._connect_dirty_signal(widget, self._sync_transcription_dirty)
+            for btn in sv.profile_buttons.values():
+                self._connect_dirty_signal(btn, self._sync_transcription_dirty)
+
+    def _sync_general_dirty(self, *_args: object) -> None:
+        if self._hydrating_ui or not hasattr(self, "settings_dialog"):
+            return
+        dirty = (
+            self.output_input.text().strip() != str(self.settings.data.get("output_dir") or "")
+            or bool(self.hardware_check.isChecked()) != bool(self.settings.data.get("hardware_encoding", True))
+            or (
+                hasattr(self, "general_cache_check")
+                and bool(self.general_cache_check.isChecked()) != bool(self.settings.cache_enabled())
+            )
+        )
+        self.settings_dialog.set_category_dirty("settings.general", dirty)
+
+    def _sync_ai_providers_dirty(self, *_args: object) -> None:
+        if self._hydrating_ui or self._loading_provider_form or not hasattr(self, "settings_dialog"):
+            return
+        pid = self._selected_provider_id()
+        active_changed = pid != str(self.settings.data.get("active_provider") or "gemini")
+        current_dirty = self._capture_provider_form_state(pid) != self._saved_provider_form_state(pid)
+        drafts_dirty = any(
+            state != self._saved_provider_form_state(draft_pid)
+            for draft_pid, state in self._provider_drafts.items()
+        )
+        self.settings_dialog.set_category_dirty("settings.ai_providers", active_changed or current_dirty or drafts_dirty)
+
+    def _sync_performance_dirty(self, *_args: object) -> None:
+        if self._hydrating_ui or not hasattr(self, "settings_dialog") or not hasattr(self, "performance_view"):
+            return
+        dirty = self.performance_view.selected_profile() != self.settings.performance().profile
+        self.settings_dialog.set_category_dirty("settings.performance", dirty)
+
+    def _sync_transcription_dirty(self, *_args: object) -> None:
+        if self._hydrating_ui or not hasattr(self, "settings_dialog") or not hasattr(self, "speech_settings"):
+            return
+        sv = self.speech_settings
+        if getattr(sv, "_hydrating", False):
+            return
+        saved = self.settings.speech()
+        saved_dev = str(self.settings.data.get("whisper_device") or "auto")
+        if sys.platform == "darwin" and saved_dev == "cuda":
+            saved_dev = "auto"
+        dirty = (
+            sv.language.text().strip().lower() != str(saved.language or "").strip().lower()
+            or bool(sv.srt.isChecked()) != bool(saved.export_srt)
+            or str(sv.engine.currentData() or "auto") != str(saved.engine)
+            or sv.model.currentText() != str(self.settings.data.get("whisper_model") or "")
+            or sv.device.currentText() != saved_dev
+            or sv.compute.currentText() != str(saved.compute_type)
+            or int(sv.batch.value()) != int(saved.batch_size)
+            or bool(sv.fallback.isChecked()) != bool(saved.cpu_fallback)
+            or bool(sv.vad.isChecked()) != bool(saved.vad)
+            or bool(sv.words.isChecked()) != bool(saved.word_timestamps)
+            or sv.model_path.text().strip() != str(saved.model_directory or "").strip()
+            or sv.exe_path.text().strip() != str(saved.executable or "").strip()
+        )
+        self.settings_dialog.set_category_dirty("settings.transcription", dirty)
+
+    def _reload_settings_from_store(self) -> None:
+        self._hydrating_ui = True
+        self._provider_drafts.clear()
+        try:
+            active_id = str(self.settings.data.get("active_provider") or "gemini")
+            self.settings_provider.setCurrentText(active_id)
+            self.load_provider_form(active_id, save_current_draft=False)
+            self._set_provider_feedback("", tone="info")
+            self.output_input.setText(self.settings.data.get("output_dir", ""))
+            self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
+            if hasattr(self, "general_cache_check"):
+                self.general_cache_check.setChecked(bool(self.settings.cache_enabled()))
+            if hasattr(self, "general_status"):
+                self.general_status.setText("")
+            if hasattr(self, "performance_view"):
+                self.performance_view.set_profile(self.settings.performance().profile)
+            if hasattr(self, "speech_settings"):
+                self.speech_settings.reload_settings()
+        finally:
+            self._hydrating_ui = False
+
+    def _discard_unsaved_settings(self) -> None:
+        self._reload_settings_from_store()
+        self.settings_dialog.mark_all_clean()
+
     def save_local_settings(self) -> None:
         self.settings.data["output_dir"] = self.output_input.text().strip()
         self.settings.data["hardware_encoding"] = self.hardware_check.isChecked()
@@ -3392,7 +3676,8 @@ class MainWindow(QMainWindow):
         self.settings.save()
         if hasattr(self, "general_status"):
             self.general_status.setText("General settings saved.")
-        self.connection_status.setText("Local settings saved.")
+        if hasattr(self, "settings_dialog"):
+            self.settings_dialog.set_category_dirty("settings.general", False)
 
     def reset_all_settings(self) -> None:
         answer = QMessageBox.question(
@@ -3405,9 +3690,10 @@ class MainWindow(QMainWindow):
             return
         self.settings.reset_to_defaults(clear_credentials=False)
         self._hydrating_ui = True
+        self._provider_drafts.clear()
         try:
             self.settings_provider.setCurrentText(self.settings.data["active_provider"])
-            self.load_provider_form(self.settings_provider.currentText())
+            self.load_provider_form(self._selected_provider_id(), save_current_draft=False)
             self.output_input.setText(self.settings.data.get("output_dir", ""))
             self.hardware_check.setChecked(bool(self.settings.data.get("hardware_encoding", True)))
             self.speech_settings.reload_settings()
@@ -3421,10 +3707,12 @@ class MainWindow(QMainWindow):
                 self.sidebar.set_settings_expanded(False, emit_signal=False)
             if hasattr(self, "sidebar_compact_check"):
                 self.sidebar_compact_check.setChecked(False)
-            appearance = str(self.settings.data.get("appearance") or "dark")
+            appearance = str(self.settings.data.get("appearance") or "light")
             for mode_id, btn in self.appearance_buttons.items():
                 with QSignalBlocker(btn):
                     btn.setChecked(mode_id == appearance)
+            if hasattr(self, "performance_view"):
+                self.performance_view.set_profile(self.settings.performance().profile)
             self._theme.apply(appearance)
             if hasattr(self, "clip_detail"):
                 self.clip_detail.set_audio_preferences(80, False)
@@ -3433,9 +3721,11 @@ class MainWindow(QMainWindow):
                 self.caption_library.set_positioning_preferences(*self.settings.caption_positioning())
         finally:
             self._hydrating_ui = False
+        if hasattr(self, "settings_dialog"):
+            self.settings_dialog.mark_all_clean()
         if hasattr(self, "general_status"):
             self.general_status.setText("Settings reset to defaults.")
-        self.connection_status.setText("Settings reset to defaults.")
+        self._set_provider_feedback("Settings reset to defaults.", tone="info")
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.closing:

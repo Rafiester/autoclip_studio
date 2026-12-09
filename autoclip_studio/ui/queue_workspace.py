@@ -31,18 +31,18 @@ from .log_view import LogView
 from .speech_view import SpeechProgressView
 from .style import FlowLayout, protect_from_wheel
 from .motion import BusySpinner
-from .theme import theme_manager
+from .theme import RADIUS, theme_manager
 
 QUEUE_STATUS_META: dict[str, tuple[str, str, str, str]] = {
-    "processing": ("Processing", "#E53935", "rgba(229, 57, 53, 0.16)", "#FF8A80"),
-    "queued": ("Queued", "#F5A623", "rgba(245, 166, 35, 0.14)", "#FFD07D"),
-    "paused": ("Paused", "#F5A623", "rgba(245, 166, 35, 0.16)", "#FFD07D"),
-    "rate_limited": ("Rate Limited", "#F59E0B", "rgba(245, 158, 11, 0.16)", "#FCD34D"),
-    "auth_required": ("Auth Required", "#FF6B7A", "rgba(255, 107, 122, 0.16)", "#FF9EA8"),
-    "completed": ("Completed", "#2ECC71", "rgba(46, 204, 113, 0.14)", "#7BE3A6"),
-    "failed": ("Failed", "#FF6B7A", "rgba(255, 107, 122, 0.14)", "#FF9EA8"),
-    "analysis_failed": ("Failed", "#FF6B7A", "rgba(255, 107, 122, 0.14)", "#FF9EA8"),
-    "cancelled": ("Cancelled", "#A3A8B5", "rgba(163, 168, 181, 0.12)", "#BFC4D0"),
+    "processing": ("Processing", "semantic_info", "semantic_info_bg", "semantic_info"),
+    "queued": ("Queued", "semantic_warning", "semantic_warning_bg", "semantic_warning"),
+    "paused": ("Paused", "semantic_warning", "semantic_warning_bg", "semantic_warning"),
+    "rate_limited": ("Rate Limited", "semantic_warning", "semantic_warning_bg", "semantic_warning"),
+    "auth_required": ("Auth Required", "semantic_danger_fg", "semantic_danger_bg", "semantic_danger_fg"),
+    "completed": ("Completed", "semantic_success", "semantic_success_bg", "semantic_success"),
+    "failed": ("Failed", "semantic_danger_fg", "semantic_danger_bg", "semantic_danger_fg"),
+    "analysis_failed": ("Failed", "semantic_danger_fg", "semantic_danger_bg", "semantic_danger_fg"),
+    "cancelled": ("Cancelled", "text_secondary", "bg_elevated", "text_secondary"),
 }
 
 
@@ -442,27 +442,30 @@ class QueueOverviewBar(QFrame):
         cards_grid.setSpacing(8)
 
         self._counters: dict[str, QLabel] = {}
+        self._dots: list[tuple[QFrame, str]] = []
         self._tiles: list[tuple[QFrame, QLabel, QLabel]] = []
         specs = (
-            ("processing", "Processing", "#E53935"),
-            ("queued", "Queued", "#F5A623"),
-            ("completed", "Completed", "#2ECC71"),
-            ("failed", "Failed", "#FF6B7A"),
+            ("processing", "Processing", "semantic_info"),
+            ("queued", "Queued", "semantic_warning"),
+            ("completed", "Completed", "semantic_success"),
+            ("failed", "Failed", "semantic_danger_fg"),
         )
-        for col, (key, label_text, dot_color) in enumerate(specs):
+        t = theme_manager().tokens
+        for col, (key, label_text, dot_token) in enumerate(specs):
             tile = QFrame(objectName="summaryPill")
             tile.setMinimumWidth(0)
             tile.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             tile_lay = QVBoxLayout(tile)
-            tile_lay.setContentsMargins(10, 5, 10, 5)
-            tile_lay.setSpacing(1)
+            tile_lay.setContentsMargins(10, 6, 10, 6)
+            tile_lay.setSpacing(2)
 
             head = QHBoxLayout()
             head.setContentsMargins(0, 0, 0, 0)
             head.setSpacing(6)
             dot = QFrame()
             dot.setFixedSize(7, 7)
-            dot.setStyleSheet(f"background-color: {dot_color}; border: none; border-radius: 3px;")
+            dot.setStyleSheet(f"background-color: {t[dot_token]}; border: none; border-radius: 3px;")
+            self._dots.append((dot, dot_token))
             lbl = QLabel(label_text, objectName="muted")
             lbl.setMinimumWidth(0)
             head.addWidget(dot)
@@ -497,8 +500,11 @@ class QueueOverviewBar(QFrame):
         root.addLayout(controls)
 
     def apply_theme(self, _resolved: str = "") -> None:
-        icon_fg = theme_manager().tokens["text_primary"]
+        t = theme_manager().tokens
+        icon_fg = t["text_primary"]
         self.pause_queue_button.setIcon(lucide_icon("play" if self._paused else "pause", icon_fg, 14))
+        for dot, dot_token in self._dots:
+            dot.setStyleSheet(f"background-color: {t[dot_token]}; border: none; border-radius: 3px;")
 
     def _toggle_pause(self) -> None:
         self._paused = not self._paused
@@ -544,18 +550,22 @@ class QueueOverviewBar(QFrame):
 
         state_label = "Paused" if paused and engine_state == "Idle" else engine_state
         if state_label in ("Processing", "Active"):
-            tone = "danger"
+            tone = "info"
         elif state_label in ("Waiting", "Paused"):
             tone = "warning"
         else:
             tone = ""
-        self.engine_badge.setText(f"Engine: {state_label}")
-        self.engine_badge.setStyleSheet("")
-        self.engine_badge.setProperty("tone", tone)
-        self.engine_badge.style().unpolish(self.engine_badge)
-        self.engine_badge.style().polish(self.engine_badge)
+        badge_text = f"Engine: {state_label}"
+        if self.engine_badge.text() != badge_text:
+            self.engine_badge.setText(badge_text)
+        if self.engine_badge.property("tone") != tone:
+            self.engine_badge.setProperty("tone", tone)
+            self.engine_badge.style().unpolish(self.engine_badge)
+            self.engine_badge.style().polish(self.engine_badge)
         nice_profile = (profile_name or "Auto").replace("_", " ").title()
-        self.profile_badge.setText(f"Profile: {nice_profile}")
+        profile_text = f"Profile: {nice_profile}"
+        if self.profile_badge.text() != profile_text:
+            self.profile_badge.setText(profile_text)
 
 
 class PipelineStepperWidget(QFrame):
@@ -563,6 +573,7 @@ class PipelineStepperWidget(QFrame):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("pipelineStepper")
         self._last_stages: list[dict[str, str]] = []
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         grid = QGridLayout(self)
@@ -601,11 +612,6 @@ class PipelineStepperWidget(QFrame):
         self.apply_theme()
 
     def apply_theme(self, _resolved: str = "") -> None:
-        t = theme_manager().tokens
-        self.setStyleSheet(
-            f"PipelineStepperWidget {{ background-color: {t['bg_alt_row']}; "
-            f"border: 1px solid {t['border_subtle']}; border-radius: 10px; }}"
-        )
         if self._last_stages:
             self.set_stages(self._last_stages)
 
@@ -619,7 +625,7 @@ class PipelineStepperWidget(QFrame):
             state = item.get("state", "pending")
             accent, fg, bg, border_color = _stage_palette(state)
             chip.setStyleSheet(
-                f"QFrame {{ background-color: {bg}; border: 1px solid {border_color}; border-radius: 8px; }}"
+                f"QFrame {{ background-color: {bg}; border: 1px solid {border_color}; border-radius: {RADIUS['md']}px; }}"
             )
             dot.setStyleSheet(f"background-color: {accent}; border: none; border-radius: 3px;")
             title.setText(item.get("title", ""))
@@ -990,7 +996,7 @@ class JobDetailsDialog(QDialog):
         options = parse_project_options(project)
         src_type, src_detail = project_source_info(project)
         status = str(project.get("status") or "queued")
-        label, _accent, _bg, _fg = QUEUE_STATUS_META.get(status, QUEUE_STATUS_META["queued"])
+        label, _tone = _status_chip_style(status)
 
         t = theme_manager().tokens
         head = QLabel(project_display_name(project), objectName="sectionHeading")
@@ -1223,7 +1229,7 @@ class JobCompletedDialog(QDialog):
         self.stay_btn.clicked.connect(self.reject)
         self.view_btn = QPushButton("View Generated Clips", objectName="primary")
         self.view_btn.setDefault(True)
-        self.view_btn.setIcon(lucide_icon("film", "#FFFFFF", 15))
+        self.view_btn.setIcon(lucide_icon("film", t["text_on_brand"], 15))
         self.view_btn.clicked.connect(self._open_clips)
         buttons.addStretch()
         buttons.addWidget(self.stay_btn)
@@ -1289,10 +1295,9 @@ class JobRowCard(QFrame):
 
         info = QVBoxLayout()
         info.setSpacing(3)
-        title_lbl = QLabel(project_display_name(project))
+        title_lbl = QLabel(project_display_name(project), objectName="queueRowTitle")
         title_lbl.setMinimumWidth(0)
         title_lbl.setWordWrap(True)
-        title_lbl.setStyleSheet(f"font-size: 13px; font-weight: 500; color: {t['text_primary']}; background: transparent;")
         title_lbl.setToolTip(src_detail or project_display_name(project))
 
         sub_parts = [src_type, project_media_summary(project), format_timestamp_short(project.get("created_at"))]
@@ -1376,11 +1381,11 @@ class JobRowCard(QFrame):
         root.addLayout(main)
 
         if status in ("paused", "rate_limited", "auth_required"):
-            banner = QLabel()
+            banner = QLabel(objectName="queueRecoveryBanner")
             banner.setMinimumWidth(0)
             banner.setWordWrap(True)
-            accent_fg = t["semantic_danger_fg"] if status == "auth_required" else t["semantic_warning"]
-            banner.setStyleSheet(f"font-size: 12px; color: {accent_fg}; margin-left: 56px; background: transparent;")
+            if status == "auth_required":
+                banner.setProperty("tone", "danger")
             self._recovery_banner_lbl = banner
             root.addWidget(banner)
             self.refresh_cooldown()
@@ -1393,31 +1398,22 @@ class JobRowCard(QFrame):
             err_bar = QHBoxLayout()
             err_bar.setContentsMargins(56, 0, 0, 0)
             err_bar.setSpacing(8)
-            err_lbl = QLabel(err_summary)
+            err_lbl = QLabel(err_summary, objectName="queueErrorSummary")
             err_lbl.setMinimumWidth(0)
             err_lbl.setWordWrap(True)
-            err_lbl.setStyleSheet(f"font-size: 12px; color: {t['semantic_danger_fg']}; background: transparent;")
             err_bar.addWidget(err_lbl, 1)
 
-            self.details_box = QLabel(err_full)
+            self.details_box = QLabel(err_full, objectName="queueErrorDetails")
             self.details_box.setWordWrap(True)
             self.details_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.details_box.setVisible(False)
-            self.details_box.setStyleSheet(
-                f"background-color: {t['bg_elevated']}; border: 1px solid {t['semantic_danger_border']}; "
-                f"border-radius: 8px; padding: 8px 10px; margin-left: 56px; font-size: 11px; color: {t['text_primary']};"
-            )
 
             copy_err_btn = QPushButton("Copy", objectName="ghost")
             copy_err_btn.setFlat(True)
-            copy_err_btn.setStyleSheet(f"QPushButton {{ color: {t['text_secondary']}; font-size: 11px; padding: 2px 6px; }}")
             copy_err_btn.clicked.connect(lambda _c=False, txt=err_full: QApplication.clipboard().setText(txt))
 
-            self.toggle_err_btn = QPushButton("Show details")
+            self.toggle_err_btn = QPushButton("Show details", objectName="inlineLinkButton")
             self.toggle_err_btn.setFlat(True)
-            self.toggle_err_btn.setStyleSheet(
-                f"QPushButton {{ color: {t['brand_accent']}; font-size: 11px; font-weight: 500; border: none; padding: 2px 6px; }}"
-            )
             self.toggle_err_btn.clicked.connect(self._toggle_error_details)
             err_bar.addWidget(copy_err_btn)
             err_bar.addWidget(self.toggle_err_btn)

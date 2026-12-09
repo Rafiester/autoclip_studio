@@ -20,7 +20,7 @@ from .clips_view import ClipThumbnailPreview, _format_duration
 from .components import EmptyState
 from .icons import lucide_icon
 from .style import protect_from_wheel
-from .theme import theme_manager
+from .theme import DARK_TOKENS, theme_manager
 from .vector_text import draw_vector_text, unhinted_font_metrics
 
 
@@ -250,11 +250,10 @@ class ClipLibraryCard(QFrame):
             thumb.set_data(thumb_path, duration, loading=loading, missing=self._missing)
             root.addWidget(thumb, alignment=Qt.AlignmentFlag.AlignCenter)
 
-            title_lbl = QLabel(title)
+            title_lbl = QLabel(title, objectName="clipCardTitle")
             title_lbl.setWordWrap(True)
             title_lbl.setMinimumWidth(0)
             title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-            title_lbl.setStyleSheet(f"font-weight: 500; font-size: 13px; color: {t['text_primary']};")
             root.addWidget(title_lbl)
 
             badges = QHBoxLayout()
@@ -286,11 +285,10 @@ class ClipLibraryCard(QFrame):
             top_row = QHBoxLayout()
             top_row.setContentsMargins(0, 0, 0, 0)
             top_row.setSpacing(8)
-            title_lbl = QLabel(title)
+            title_lbl = QLabel(title, objectName="clipCardTitleList")
             title_lbl.setWordWrap(True)
             title_lbl.setMinimumWidth(0)
             title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-            title_lbl.setStyleSheet(f"font-weight: 500; font-size: 14px; color: {t['text_primary']};")
 
             meta_col = QVBoxLayout()
             meta_col.setContentsMargins(0, 0, 0, 0)
@@ -431,10 +429,9 @@ class ClipDeleteDialog(QDialog):
         guard_note = QLabel(
             "Protected files never deleted: original source videos, shared downloads, "
             "shared transcripts, other clips, and project folders.",
-            objectName="muted",
+            objectName="clipGuardNote",
         )
         guard_note.setWordWrap(True)
-        guard_note.setStyleSheet(f"color: {t['text_secondary']}; font-size: 12px;")
         layout.addWidget(guard_note)
 
         buttons = QHBoxLayout()
@@ -444,7 +441,7 @@ class ClipDeleteDialog(QDialog):
         self.cancel_btn.clicked.connect(self.reject)
         self.confirm_btn = QPushButton(
             "Clean Up Records" if existing_count == 0 else "Remove from Library",
-            objectName="primary" if existing_count == 0 else "danger",
+            objectName="primary" if existing_count == 0 else "dangerSolid",
         )
         self.confirm_btn.clicked.connect(self._on_confirm)
         buttons.addWidget(self.cancel_btn)
@@ -457,7 +454,7 @@ class ClipDeleteDialog(QDialog):
     def _sync_confirm_style(self) -> None:
         deleting_files = bool(self.radio_delete_files and self.radio_delete_files.isChecked())
         self.confirm_btn.setText("Delete Clip Files" if deleting_files else "Remove from Library")
-        self.confirm_btn.setObjectName("danger" if deleting_files else "primary")
+        self.confirm_btn.setObjectName("dangerSolid" if deleting_files else "primary")
         self.confirm_btn.style().unpolish(self.confirm_btn)
         self.confirm_btn.style().polish(self.confirm_btn)
 
@@ -1119,8 +1116,9 @@ class _FullscreenPlayerWindow(QWidget):
         on_seek: Callable[[int], None],
     ) -> None:
         super().__init__(None, Qt.WindowType.Window)
+        dt = DARK_TOKENS
         self.setWindowTitle("AutoClip Studio — Fullscreen Preview")
-        self.setStyleSheet("background-color: #08090C; color: #F5F5F7;")
+        self.setStyleSheet(f"background-color: {dt['bg_player']}; color: {dt['text_primary']};")
         self._player = player
         self._audio = audio_output
         self._on_toggle_play = on_toggle_play
@@ -1134,12 +1132,12 @@ class _FullscreenPlayerWindow(QWidget):
 
         self.video_widget = QVideoWidget(self)
         self.video_widget.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
-        self.video_widget.setStyleSheet("background-color: #08090C;")
+        self.video_widget.setStyleSheet(f"background-color: {dt['bg_player']};")
         layout.addWidget(self.video_widget, 1)
 
         # Clean bottom control bar (never overlapping video frames!)
         bar = QFrame()
-        bar.setStyleSheet("background-color: #12141A; border-top: 1px solid #262933;")
+        bar.setStyleSheet(f"background-color: {dt['bg_canvas']}; border-top: 1px solid {dt['border_subtle']};")
         bar_lay = QVBoxLayout(bar)
         bar_lay.setContentsMargins(18, 10, 18, 12)
         bar_lay.setSpacing(8)
@@ -1147,7 +1145,7 @@ class _FullscreenPlayerWindow(QWidget):
         tl = QHBoxLayout()
         tl.setSpacing(10)
         self.time_current = QLabel("00:00")
-        self.time_current.setStyleSheet("color: #A0A5B2; font-size: 12px;")
+        self.time_current.setStyleSheet(f"color: {dt['text_secondary']}; font-size: 12px;")
         self.seek_slider = protect_from_wheel(QSlider(Qt.Orientation.Horizontal))
         self.seek_slider.setRange(0, max(0, player.duration()))
         self.seek_slider.setValue(max(0, player.position()))
@@ -1155,7 +1153,7 @@ class _FullscreenPlayerWindow(QWidget):
         self.seek_slider.sliderReleased.connect(self._finish_seek)
         self.seek_slider.sliderMoved.connect(lambda pos: self.time_current.setText(_format_duration(pos / 1000.0)))
         self.time_total = QLabel(_format_duration(player.duration() / 1000.0))
-        self.time_total.setStyleSheet("color: #A0A5B2; font-size: 12px;")
+        self.time_total.setStyleSheet(f"color: {dt['text_secondary']}; font-size: 12px;")
         tl.addWidget(self.time_current)
         tl.addWidget(self.seek_slider, 1)
         tl.addWidget(self.time_total)
@@ -1175,7 +1173,7 @@ class _FullscreenPlayerWindow(QWidget):
         self.vol_slider.setFixedWidth(96)
         self.vol_slider.valueChanged.connect(on_volume)
         self.exit_btn = QPushButton("Exit Fullscreen")
-        self.exit_btn.setIcon(lucide_icon("minimize", "#F5F5F7", 15))
+        self.exit_btn.setIcon(lucide_icon("minimize", dt["text_primary"], 15))
         self.exit_btn.clicked.connect(self.close)
         ctrl.addWidget(self.play_btn)
         ctrl.addStretch()
@@ -1192,10 +1190,11 @@ class _FullscreenPlayerWindow(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, activated=on_toggle_play)
 
     def sync_icons(self) -> None:
+        fg = DARK_TOKENS["text_primary"]
         playing = self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
-        self.play_btn.setIcon(lucide_icon("pause" if playing else "play", "#F5F5F7", 16))
+        self.play_btn.setIcon(lucide_icon("pause" if playing else "play", fg, 16))
         muted = self._audio.isMuted() or self._audio.volume() <= 0.001
-        self.mute_btn.setIcon(lucide_icon("volume-x" if muted else "volume-2", "#F5F5F7", 15))
+        self.mute_btn.setIcon(lucide_icon("volume-x" if muted else "volume-2", fg, 15))
 
     def sync_volume(self, volume_pct: int) -> None:
         clamped = max(0, min(100, int(volume_pct)))
@@ -1420,8 +1419,7 @@ class ClipDetailPlayerPanel(QFrame):
         info_box.addWidget(score_card)
 
         # 5. Description
-        desc_hdr = QLabel("Description", objectName="helperText")
-        desc_hdr.setStyleSheet("font-weight: 500; text-transform: uppercase;")
+        desc_hdr = QLabel("Description", objectName="clipSectionHeader")
         self.desc_label = QLabel("Select a clip from the library to inspect and play.", objectName="muted")
         self.desc_label.setWordWrap(True)
         self.desc_label.setMinimumWidth(0)
@@ -1429,8 +1427,7 @@ class ClipDetailPlayerPanel(QFrame):
         info_box.addWidget(self.desc_label)
 
         # 6. Why this clip was selected
-        self.reason_hdr = QLabel("Why this clip was selected", objectName="helperText")
-        self.reason_hdr.setStyleSheet("font-weight: 500; text-transform: uppercase;")
+        self.reason_hdr = QLabel("Why this clip was selected", objectName="clipSectionHeader")
         self.reason_label = QLabel("", objectName="muted")
         self.reason_label.setWordWrap(True)
         self.reason_label.setMinimumWidth(0)
@@ -1760,7 +1757,7 @@ class ClipDetailPlayerPanel(QFrame):
         self.next_clip_btn.setIcon(lucide_icon("chevron-right", fg, 15))
         self._sync_mute_icon()
         self.fullscreen_btn.setIcon(lucide_icon("maximize", fg, 14))
-        self.primary_btn.setIcon(lucide_icon("external-link", "#FFFFFF", 15))
+        self.primary_btn.setIcon(lucide_icon("external-link", t["text_on_brand"], 15))
         self.open_folder_btn.setIcon(lucide_icon("folder-open", fg, 15))
         self.more_btn.setIcon(lucide_icon("more-horizontal", fg, 16))
         # Menu action icons (theme-aware!)

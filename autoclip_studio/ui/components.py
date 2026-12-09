@@ -29,7 +29,7 @@ from .icons import lucide_icon
 from .style import WheelScrollGuard, configure_form_layout, configure_input, install_global_wheel_protection, protect_from_wheel
 from .theme import SPACING, theme_manager
 
-ButtonVariant = Literal["primary", "secondary", "ghost", "destructive", "subtle"]
+ButtonVariant = Literal["primary", "secondary", "ghost", "destructive", "destructive_solid", "subtle"]
 BadgeStatus = Literal[
     "neutral", "pending", "processing", "queued", "completed", "failed", "cancelled", "ready", "info", "warning", "danger", "success"
 ]
@@ -41,6 +41,7 @@ _VARIANT_OBJECT_NAME: dict[str, str] = {
     "secondary": "",
     "ghost": "ghost",
     "destructive": "danger",
+    "destructive_solid": "dangerSolid",
     "subtle": "subtle",
 }
 
@@ -65,11 +66,23 @@ def button_icon_color(variant: str) -> str:
     t = theme_manager().tokens
     if variant == "primary":
         return t["text_on_brand"]
+    if variant == "destructive_solid":
+        return t["text_on_danger"]
     if variant == "destructive":
         return t["semantic_danger_fg"]
     if variant in ("ghost", "subtle"):
         return t["text_secondary"]
     return t["text_primary"]
+
+
+def set_validation_state(widget: QWidget, invalid: bool) -> None:
+    """Apply or clear the standardized validation-error border state on an input control."""
+    val = "true" if invalid else "false"
+    if widget.property("invalid") != val:
+        widget.setProperty("invalid", val)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
 
 
 def sync_button_icon(button: QPushButton, icon_name: str, variant: str = "secondary", size: int = 15) -> None:
@@ -123,12 +136,81 @@ class StatusBadge(QLabel):
 
     def set_status(self, text: str, status: str = "neutral") -> None:
         self._status = status
-        self.setText(text)
+        if self.text() != text:
+            self.setText(text)
         tone = _STATUS_TO_TONE.get(status, "")
-        self.setProperty("tone", tone)
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.update()
+        if self.property("tone") != tone:
+            self.setProperty("tone", tone)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.update()
+
+
+class InlineMessage(QFrame):
+    """ADS-inspired inline semantic message banner with icon, concise title, and optional detail."""
+
+    _TONE_META: dict[str, tuple[str, str]] = {
+        "info": ("info", "semantic_info"),
+        "success": ("check-circle", "semantic_success"),
+        "warning": ("alert-circle", "semantic_warning"),
+        "danger": ("alert-triangle", "semantic_danger_fg"),
+    }
+
+    def __init__(
+        self,
+        title: str = "",
+        detail: str = "",
+        *,
+        tone: Literal["info", "success", "warning", "danger"] = "info",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent, objectName="inlineBanner")
+        self._tone = tone
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(SPACING["ms"], SPACING["sm"], SPACING["ms"], SPACING["sm"])
+        layout.setSpacing(SPACING["sm"])
+
+        self._icon = QLabel(self)
+        self._icon.setFixedSize(16, 16)
+        layout.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignTop)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(SPACING["2xs"])
+        self.title_label = QLabel(title, self, objectName="missingDepsTitle")
+        self.title_label.setWordWrap(True)
+        self.detail_label = QLabel(detail, self, objectName="missingDepsDetail")
+        self.detail_label.setWordWrap(True)
+        self.detail_label.setVisible(bool(detail))
+        text_col.addWidget(self.title_label)
+        text_col.addWidget(self.detail_label)
+        layout.addLayout(text_col, 1)
+
+        theme_manager().theme_changed.connect(self._sync_visuals)
+        self.set_message(title, detail, tone=tone)
+
+    def set_message(
+        self,
+        title: str,
+        detail: str = "",
+        *,
+        tone: Literal["info", "success", "warning", "danger"] | None = None,
+    ) -> None:
+        self.title_label.setText(title)
+        self.detail_label.setText(detail)
+        self.detail_label.setVisible(bool(detail))
+        if tone is not None:
+            self._tone = tone
+        if self.property("tone") != self._tone:
+            self.setProperty("tone", self._tone)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self._sync_visuals()
+
+    def _sync_visuals(self, _resolved: str = "") -> None:
+        icon_name, color_key = self._TONE_META.get(self._tone, ("info", "semantic_info"))
+        color = theme_manager().tokens[color_key]
+        self._icon.setPixmap(lucide_icon(icon_name, color, 16).pixmap(QSize(16, 16), self.devicePixelRatioF()))
 
 
 class EmptyState(QWidget):
@@ -261,7 +343,10 @@ class MetricGrid(QWidget):
 
     def set_value(self, key: str, text: str) -> None:
         if key in self.values:
-            self.values[key].setText(text or "—")
+            rendered = text or "—"
+            lbl = self.values[key]
+            if lbl.text() != rendered:
+                lbl.setText(rendered)
 
     def reset(self) -> None:
         for val in self.values.values():

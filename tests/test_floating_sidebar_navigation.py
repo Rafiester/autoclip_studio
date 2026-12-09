@@ -108,11 +108,11 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
         # 5. Settings > Appearance switches theme immediately and persists
         win1.settings_dialog.select_category("settings.appearance")
         app.processEvents()
-        win1.appearance_buttons["light"].click()
+        win1.appearance_buttons["dark"].click()
         app.processEvents()
-        assert win1._theme.resolved == "light"
-        assert win1.appearance_buttons["light"].isChecked() is True
-        assert win1.appearance_buttons["dark"].isChecked() is False
+        assert win1._theme.resolved == "dark"
+        assert win1.appearance_buttons["dark"].isChecked() is True
+        assert win1.appearance_buttons["light"].isChecked() is False
         win1.settings_dialog.close()
         app.processEvents()
         assert win1.stack.currentIndex() == active_before
@@ -138,13 +138,13 @@ def test_floating_sidebar_hierarchy_collapse_routing_and_persistence(tmp_path: P
     monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: settings2)
     assert settings2.ui_state()["sidebar_collapsed"] is True
     assert settings2.ui_state()["last_settings_route"] == "settings.dependencies"
-    assert settings2.data["appearance"] == "light"
+    assert settings2.data["appearance"] == "dark"
 
     win2 = MainWindow()
     try:
         assert win2.sidebar.collapsed is True
-        assert win2._theme.resolved == "light"
-        assert win2.appearance_buttons["light"].isChecked() is True
+        assert win2._theme.resolved == "dark"
+        assert win2.appearance_buttons["dark"].isChecked() is True
         opened_categories = []
 
         def close_from_modal():

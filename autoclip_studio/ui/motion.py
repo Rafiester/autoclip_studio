@@ -12,9 +12,9 @@ from PySide6.QtWidgets import QAbstractScrollArea, QPushButton, QScrollArea, QWi
 
 @dataclass(frozen=True, slots=True)
 class MotionTokens:
-    fast_ms: int = 120
-    standard_ms: int = 150
-    expand_ms: int = 190
+    fast_ms: int = 110
+    standard_ms: int = 140
+    expand_ms: int = 170
     easing_out: QEasingCurve.Type = QEasingCurve.Type.OutCubic
     easing_in: QEasingCurve.Type = QEasingCurve.Type.InCubic
 
@@ -161,12 +161,13 @@ def animate_collapsible(
 class AnimatedChevronToggle(QPushButton):
     """Collapsible section header button with smooth 0°→90° chevron rotation."""
 
-    def __init__(self, text: str = "", parent: QWidget | None = None, *, chevron_color: str = "#9CA3AF") -> None:
+    def __init__(self, text: str = "", parent: QWidget | None = None, *, chevron_color: str = "") -> None:
         super().__init__(text, parent)
         self.setObjectName("collapsibleHeader")
         self.setCheckable(True)
         self.setChecked(False)
-        self._chevron_color = chevron_color
+        from .theme import theme_manager
+        self._chevron_color = chevron_color or theme_manager().tokens["text_secondary"]
         self._angle = 0.0  # 0 = pointing right, 90 = pointing down
         self._rot_anim = QVariantAnimation(self)
         self._rot_anim.setDuration(MOTION.expand_ms)
@@ -214,15 +215,16 @@ class AnimatedChevronToggle(QPushButton):
 class AnimatedHoverButton(QPushButton):
     """Standard QSS-styled QPushButton with a subtle 130 ms hover border/tint transition."""
 
-    def __init__(self, text: str = "", parent: QWidget | None = None, *, objectName: str = "", accent_color: str = "#E53935", radius: int = 8) -> None:
+    def __init__(self, text: str = "", parent: QWidget | None = None, *, objectName: str = "", accent_color: str = "", radius: int = 6) -> None:
         super().__init__(text, parent)
         if objectName:
             self.setObjectName(objectName)
-        self._accent_color = accent_color
+        from .theme import theme_manager
+        self._accent_color = accent_color or theme_manager().tokens["brand_primary"]
         self._radius = radius
         self._hover_t = 0.0
         self._hover_anim = QVariantAnimation(self)
-        self._hover_anim.setDuration(130)
+        self._hover_anim.setDuration(MOTION.fast_ms)
         self._hover_anim.setEasingCurve(MOTION.easing_out)
         self._hover_anim.valueChanged.connect(self._on_hover_step)
 
@@ -267,11 +269,12 @@ class AnimatedHoverButton(QPushButton):
 class AnimatedProfileCard(QPushButton):
     """Profile card QPushButton preserving exact QSS geometry with 150 ms hover/selection border transition."""
 
-    def __init__(self, parent: QWidget | None = None, *, accent_color: str = "#E53935") -> None:
+    def __init__(self, parent: QWidget | None = None, *, accent_color: str = "") -> None:
         super().__init__(parent)
         self.setObjectName("transcriptionProfileCard")
         self.setCheckable(True)
-        self._accent_color = accent_color
+        from .theme import theme_manager
+        self._accent_color = accent_color or theme_manager().tokens["brand_primary"]
         self._sel_t = 0.0
         self._sel_anim = QVariantAnimation(self)
         self._sel_anim.setDuration(MOTION.standard_ms)
@@ -305,7 +308,7 @@ class AnimatedProfileCard(QPushButton):
             c.setAlphaF(0.65 * self._sel_t)
             painter.setPen(QPen(c, 2.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(QRectF(1.0, 1.0, max(1.0, self.width() - 2.0), max(1.0, self.height() - 2.0)), 12.0, 12.0)
+            painter.drawRoundedRect(QRectF(1.0, 1.0, max(1.0, self.width() - 2.0), max(1.0, self.height() - 2.0)), 8.0, 8.0)
             painter.end()
 
 
@@ -335,7 +338,7 @@ class BusySpinner(QWidget):
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(theme_manager().tokens["brand_accent"]), 2)
+        pen = QPen(QColor(theme_manager().tokens["brand_primary"]), 2)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawArc(QRectF(self.rect()).adjusted(2, 2, -2, -2), self._angle * 16, 265 * 16)

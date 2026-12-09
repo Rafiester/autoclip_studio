@@ -465,6 +465,7 @@ def _base_env() -> dict[str, str]:
         "DEEPFILTERNET_CACHE": str(rt / "models" / "deepfilternet"),
         "DF_CACHE_DIR": str(rt / "models" / "deepfilternet"),
         "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
     }
     if sys.platform == "darwin":
         brew_prefix = "/opt/homebrew/opt/ffmpeg-full/bin:/opt/homebrew/bin:/usr/local/opt/ffmpeg-full/bin:/usr/local/bin"
@@ -517,6 +518,7 @@ def _run_streaming_install(
         text=True,
         encoding="utf-8",
         errors="replace",
+        bufsize=1,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         env=_base_env(),
     )
@@ -598,6 +600,21 @@ def download(
                 downloaded = existing
                 started = time.perf_counter()
                 last_emit = 0.0
+                if component:
+                    init_pct = min(100.0, (downloaded / total) * 100.0) if total else None
+                    init_overall = (
+                        stage_start
+                        if (total and stage_end > stage_start)
+                        else None
+                    )
+                    _emit(
+                        "progress", id=component, stage_id=stage_id or "media_tools",
+                        stage_index=stage_index, stage_total=8, state="Downloading",
+                        current_file=target.name, detail=f"Downloading {target.name}",
+                        downloaded=downloaded, total=total, component_percent=init_pct,
+                        percent=init_pct, speed_bps=None, eta_seconds=None, elapsed_seconds=0.0,
+                        overall_percent=init_overall, overall_mode="measured" if total else "stage",
+                    )
                 with part.open(mode) as stream:
                     while True:
                         chunk = response.read(65536)
@@ -825,7 +842,7 @@ def ensure_uv() -> Path:
             component="uv", stage_id="virtual_env", stage_index=3, stage_start=17.0, stage_end=21.0,
         )
         _emit("progress", id="uv", stage_id="virtual_env", stage_index=3, stage_total=8,
-              state="Configuring", detail="Extracting uv bootstrapper", overall_percent=21.5, overall_mode="stage")
+              state="Installing", detail="Extracting uv bootstrapper", overall_percent=21.5, overall_mode="stage")
         if ext == ".tar.gz":
             with tarfile.open(archive, "r:gz") as tar:
                 member = next(m for m in tar.getmembers() if Path(m.name).name == "uv")
@@ -843,7 +860,11 @@ def ensure_uv() -> Path:
                 with payload.open(member) as source, executable.open("wb") as target:
                     shutil.copyfileobj(source, target)
             executable.replace(UV)
+    _emit("progress", id="uv", stage_id="virtual_env", stage_index=3, stage_total=8,
+          state="Verifying", detail="Verifying uv executable", overall_percent=21.8, overall_mode="stage")
     ver = _probe_tool_version(UV, "--version").replace("uv ", "")
+    if not ver:
+        raise RuntimeError("Downloaded uv executable failed verification.")
     _emit("progress", id="uv", stage_id="virtual_env", stage_index=3, stage_total=8,
           state="Ready", version=ver, detail=str(UV), component_percent=100, overall_percent=22, overall_mode="estimated")
     return UV
@@ -893,7 +914,7 @@ def ensure_ffmpeg() -> str:
         except OSError:
             download(fallback, archive, digest, component="ffmpeg", stage_id="media_tools", stage_index=5, stage_start=58.0, stage_end=71.0)
         _emit("progress", id="ffmpeg", stage_id="media_tools", stage_index=5, stage_total=8,
-              state="Configuring", detail="Extracting FFmpeg and FFprobe binaries", overall_percent=72.5, overall_mode="stage")
+              state="Installing", detail="Extracting FFmpeg and FFprobe binaries", overall_percent=72.5, overall_mode="stage")
         with zipfile.ZipFile(archive) as payload:
             payload.extractall(folder)
         extracted = folder / FFMPEG_RELEASE
@@ -911,7 +932,11 @@ def ensure_ffmpeg() -> str:
         finally:
             if backup.exists():
                 shutil.rmtree(backup, ignore_errors=True)
+    _emit("progress", id="ffmpeg", stage_id="media_tools", stage_index=5, stage_total=8,
+          state="Verifying", detail="Verifying FFmpeg and FFprobe executables", overall_percent=74.0, overall_mode="stage")
     ver = _probe_tool_version(FFMPEG / "bin" / "ffmpeg.exe")
+    if not ver:
+        raise RuntimeError("FFmpeg failed post-install executable verification.")
     _emit("progress", id="ffmpeg", stage_id="media_tools", stage_index=5, stage_total=8,
           state="Ready", version=ver, detail=f"FFmpeg & FFprobe {ver} verified",
           component_percent=100, overall_percent=75, overall_mode="estimated")

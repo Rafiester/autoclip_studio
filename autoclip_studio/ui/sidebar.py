@@ -15,7 +15,7 @@ from .. import __version__
 from ..paths import asset_path
 from .icons import lucide_icon
 from .style import install_global_wheel_protection
-from .theme import DARK_TOKENS, LIGHT_TOKENS, theme_manager
+from .theme import DARK_TOKENS, LIGHT_TOKENS, RADIUS, theme_manager
 from .vector_text import draw_vector_text, elided_vector_text
 
 
@@ -76,7 +76,7 @@ LEGACY_ROUTE_ALIASES: dict[str, str] = {
 
 
 class _NavItemButton(QPushButton):
-    """Floating sidebar row with fixed 30x30 icon container that turns solid red with white icon when active."""
+    """Structured ADS-inspired sidebar row with restrained brand accent bar and crisp icon."""
 
     def __init__(
         self,
@@ -90,7 +90,7 @@ class _NavItemButton(QPushButton):
         self.setObjectName("nav")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(44)
+        self.setFixedHeight(40)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._label_text = label
         self._icon_name = icon_name
@@ -129,58 +129,52 @@ class _NavItemButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
 
-        # Draw crisp pill background natively so macOS QMacStyle never drops soft red tints
+        # Draw crisp ADS-style background natively across Windows and macOS
         bg_rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = float(RADIUS["md"])
         if active:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["brand_tint"]))
-            painter.drawRoundedRect(bg_rect, 8, 8)
+            painter.setBrush(QColor(t["brand_selected_bg"]))
+            painter.drawRoundedRect(bg_rect, r, r)
+            # Restrained 3px left brand accent indicator
+            bar_x = 2.0 if self._collapsed else 3.0
+            bar_rect = QRectF(bar_x, 8.0, 3.0, self.height() - 16.0)
+            painter.setBrush(QColor(t["brand_primary"]))
+            painter.drawRoundedRect(bar_rect, 1.5, 1.5)
         elif hovered:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(t["bg_nav_hover"]))
-            painter.drawRoundedRect(bg_rect, 8, 8)
+            painter.drawRoundedRect(bg_rect, r, r)
 
         if self.hasFocus():
-            focus_pen = QPen(QColor(t["brand_border_soft"] if active else t["border_strong"]), 1.0)
+            focus_pen = QPen(QColor(t["focus_ring"]), 1.5)
             painter.setPen(focus_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(bg_rect, 8, 8)
+            painter.drawRoundedRect(bg_rect.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
 
-        box_size = 32
-        icon_size = 20
+        icon_size = 18
         cy = self.height() / 2.0
-        box_y = cy - box_size / 2.0
-
         if self._collapsed:
-            box_x = (self.width() - box_size) / 2.0
+            ix = (self.width() - icon_size) / 2.0
         else:
-            box_x = 8.0
+            ix = 14.0
+        iy = cy - icon_size / 2.0
 
-        box_rect = QRectF(box_x, box_y, box_size, box_size)
-        if active:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["brand_primary"]))
-            painter.drawRoundedRect(box_rect, 8, 8)
-            icon_color = "#FFFFFF"
-        else:
-            icon_color = t["text_primary"] if hovered else t["text_secondary"]
-
+        icon_color = t["brand_selected_fg"] if active else (t["text_primary"] if hovered else t["text_secondary"])
         icon_pm = lucide_icon(self._icon_name, icon_color, icon_size).pixmap(
             QSize(icon_size, icon_size), self.devicePixelRatioF()
         )
-        ix = box_x + (box_size - icon_size) / 2.0
-        iy = box_y + (box_size - icon_size) / 2.0
         painter.drawPixmap(int(round(ix)), int(round(iy)), icon_pm)
 
         if not self._collapsed:
             right_reserve = 26 if self._has_chevron else 10
-            text_x = int(round(box_x + box_size + 12))
+            text_x = int(round(ix + icon_size + 10))
             text_w = max(0, self.width() - text_x - right_reserve)
             font = QFont(self.font())
-            font.setPixelSize(14)
+            font.setPixelSize(13)
             font.setWeight(QFont.Weight.Medium if active else QFont.Weight.Normal)
             painter.setFont(font)
-            text_color = t["text_primary"] if (active or hovered) else t["text_secondary"]
+            text_color = t["brand_selected_fg"] if active else (t["text_primary"] if hovered else t["text_secondary"])
             elided = elided_vector_text(
                 font, self._label_text, Qt.TextElideMode.ElideRight, text_w,
             )
@@ -194,7 +188,7 @@ class _NavItemButton(QPushButton):
 
             if self._has_chevron:
                 chev_name = "chevron-up" if self._chevron_expanded else "chevron-down"
-                chev_color = t["text_primary"] if active else t["text_secondary"]
+                chev_color = t["brand_selected_fg"] if active else t["text_secondary"]
                 chev_pm = lucide_icon(chev_name, chev_color, 14).pixmap(14, 14)
                 cx = self.width() - 22
                 cy_i = int(round((self.height() - 14) / 2.0))
@@ -204,10 +198,10 @@ class _NavItemButton(QPushButton):
 
 
 class FloatingSidebar(QFrame):
-    """Premium inset floating navigation sidebar with collapse toggle and bottom Settings trigger."""
+    """Structured neutral navigation sidebar with collapse toggle and bottom Settings trigger."""
 
-    EXPANDED_WIDTH = 260
-    COLLAPSED_WIDTH = 72
+    EXPANDED_WIDTH = 240
+    COLLAPSED_WIDTH = 68
 
     route_selected = Signal(str)
     settings_requested = Signal()
@@ -233,8 +227,8 @@ class FloatingSidebar(QFrame):
         self.setFixedWidth(self.COLLAPSED_WIDTH if self._collapsed else self.EXPANDED_WIDTH)
 
         self._root = QVBoxLayout(self)
-        self._root.setContentsMargins(14, 14, 14, 14)
-        self._root.setSpacing(10)
+        self._root.setContentsMargins(12, 12, 12, 12)
+        self._root.setSpacing(8)
 
         # 1. Brand header (compact top-right collapse button + prominent centered AutoClip Studio logo)
         self._header_widget = QWidget()
@@ -297,8 +291,8 @@ class FloatingSidebar(QFrame):
         self._nav_host = QWidget()
         self._nav_host.setStyleSheet("background: transparent;")
         self._nav_layout = QVBoxLayout(self._nav_host)
-        self._nav_layout.setContentsMargins(0, 6, 0, 2)
-        self._nav_layout.setSpacing(6)
+        self._nav_layout.setContentsMargins(0, 4, 0, 2)
+        self._nav_layout.setSpacing(4)
 
         self.primary_buttons: dict[str, _NavItemButton] = {}
         self._route_buttons_by_index: dict[int, QPushButton] = {}
@@ -388,9 +382,9 @@ class FloatingSidebar(QFrame):
     def _sync_collapsed_visuals(self) -> None:
         self.setFixedWidth(self.COLLAPSED_WIDTH if self._collapsed else self.EXPANDED_WIDTH)
         if self._collapsed:
-            self._root.setContentsMargins(10, 14, 10, 12)
+            self._root.setContentsMargins(8, 12, 8, 12)
         else:
-            self._root.setContentsMargins(14, 14, 14, 14)
+            self._root.setContentsMargins(12, 12, 12, 12)
 
         self._header_top_host.setVisible(not self._collapsed)
         self.collapse_btn.setVisible(not self._collapsed)
@@ -468,12 +462,13 @@ class FloatingSidebar(QFrame):
                             and c.blue() > 155
                             and abs(c.red() - c.blue()) < 35
                         ):
-                            image.setPixelColor(x, y, QColor(23, 24, 28, c.alpha()))
+                            ink = QColor(LIGHT_TOKENS["text_primary"])
+                            image.setPixelColor(x, y, QColor(ink.red(), ink.green(), ink.blue(), c.alpha()))
             if max_x >= min_x and max_y >= min_y:
                 image = image.copy(QRect(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
             pixmap = QPixmap.fromImage(image)
             scaled = pixmap.scaledToWidth(
-                int(round(186 * dpr)),
+                int(round(172 * dpr)),
                 Qt.TransformationMode.SmoothTransformation,
             )
             scaled.setDevicePixelRatio(dpr)
@@ -499,7 +494,7 @@ class _ThemeMiniPreview(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         clip = QPainterPath()
-        clip.addRoundedRect(rect, 8, 8)
+        clip.addRoundedRect(rect, 6, 6)
         painter.setClipPath(clip)
 
         if self._mode_id == "system":
@@ -507,7 +502,7 @@ class _ThemeMiniPreview(QWidget):
             self._paint_half(painter, rect, LIGHT_TOKENS, QRectF(rect.x(), rect.y(), half, rect.height()))
             self._paint_half(painter, rect, DARK_TOKENS, QRectF(rect.x() + half, rect.y(), half, rect.height()))
             painter.setClipPath(clip)
-            painter.setPen(QPen(QColor("#8892A4"), 1.0))
+            painter.setPen(QPen(QColor(theme_manager().tokens["border_strong"]), 1.0))
             painter.drawLine(int(rect.x() + half), int(rect.y()), int(rect.x() + half), int(rect.bottom()))
         else:
             tok = LIGHT_TOKENS if self._mode_id == "light" else DARK_TOKENS
@@ -516,7 +511,7 @@ class _ThemeMiniPreview(QWidget):
         painter.setClipping(False)
         painter.setPen(QPen(QColor(theme_manager().tokens["border_subtle"]), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(rect, 8, 8)
+        painter.drawRoundedRect(rect, 6, 6)
         painter.end()
 
     @staticmethod
@@ -612,7 +607,7 @@ class ThemePreviewCard(QPushButton):
             self.check_badge.setStyleSheet(
                 f"background: {t['brand_primary']}; border-radius: 10px; border: none;"
             )
-            self.check_badge.setPixmap(lucide_icon("check", "#FFFFFF", 12).pixmap(12, 12))
+            self.check_badge.setPixmap(lucide_icon("check", t["text_on_brand"], 12).pixmap(12, 12))
         else:
             self.check_badge.setStyleSheet(
                 f"background: transparent; border: 1.5px solid {t['border_strong']}; border-radius: 10px;"

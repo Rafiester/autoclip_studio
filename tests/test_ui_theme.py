@@ -26,22 +26,23 @@ def _app() -> QApplication:
 
 
 def test_brand_tokens_and_no_legacy_purple() -> None:
-    assert TOKENS["bg_app"] == "#101116"
-    assert TOKENS["brand_primary"] == "#E53935"
-    assert TOKENS["brand_accent"] == "#FF5A4F"
-    assert TOKENS["text_primary"] == "#F5F5F7"
-    assert TOKENS["bg_surface"] == "#1A1C23"
-    assert TOKENS["bg_elevated"] == "#22242C"
-    assert TOKENS["border_subtle"] == "#30323A"
-    assert TOKENS["text_secondary"] == "#B5B8C2"
-    assert DARK_TOKENS["text_supporting"] == "#979BA8"
-    assert LIGHT_TOKENS["text_primary"] == "#17181C"
-    assert LIGHT_TOKENS["text_secondary"] == "#525866"
-    assert LIGHT_TOKENS["text_supporting"] == "#667085"
+    assert TOKENS["bg_app"] == "#161A1D"
+    assert TOKENS["brand_primary"] == "#E45A64"
+    assert TOKENS["brand_accent"] == "#FF9DA4"
+    assert TOKENS["text_primary"] == "#DEE4EA"
+    assert TOKENS["bg_surface"] == "#22272B"
+    assert TOKENS["bg_elevated"] == "#2C333A"
+    assert TOKENS["border_subtle"] == "#38414A"
+    assert TOKENS["text_secondary"] == "#B6C2CF"
+    assert DARK_TOKENS["text_supporting"] == "#9FADBC"
+    assert LIGHT_TOKENS["text_primary"] == "#172B4D"
+    assert LIGHT_TOKENS["text_secondary"] == "#44546F"
+    assert LIGHT_TOKENS["text_supporting"] == "#626F86"
 
-    lowered = build_theme_stylesheet("dark").lower()
-    for legacy in LEGACY_PURPLE_HEXES:
-        assert legacy not in lowered, f"Legacy purple token still present: {legacy}"
+    for theme_name in ("light", "dark"):
+        lowered = build_theme_stylesheet(theme_name).lower()
+        for legacy in LEGACY_PURPLE_HEXES:
+            assert legacy not in lowered, f"Legacy purple token still present in {theme_name}: {legacy}"
 
 
 def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
@@ -85,17 +86,18 @@ def test_bundled_poppins_fonts_and_qfontinfo_resolution() -> None:
         w.ensurePolished()
 
     assert QFontInfo(body.font()).family() == expected_family
-    assert QFontInfo(body.font()).weight() == 300
-    assert QFontInfo(body.font()).styleName() == "Light"
+    assert QFontInfo(body.font()).weight() == 400
+    assert QFontInfo(body.font()).styleName() == "Regular"
     assert QFontInfo(page_title.font()).family() == expected_family
     assert QFontInfo(page_title.font()).weight() == 600
-    assert QFontInfo(page_title.font()).pixelSize() == 26
+    assert QFontInfo(page_title.font()).pixelSize() == 24
     assert QFontInfo(section_heading.font()).family() == expected_family
     assert QFontInfo(section_heading.font()).weight() == 500
     assert QFontInfo(card_title.font()).family() == expected_family
     assert QFontInfo(card_title.font()).weight() == 500
     assert QFontInfo(helper.font()).family() == expected_family
     assert QFontInfo(helper.font()).pixelSize() == 12
+    assert QFontInfo(helper.font()).weight() == 300
     assert QFontInfo(primary_btn.font()).family() == expected_family
     assert QFontInfo(primary_btn.font()).weight() == 500
     assert QFontInfo(medium_lbl.font()).family() == expected_family

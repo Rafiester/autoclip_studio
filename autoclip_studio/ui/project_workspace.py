@@ -71,10 +71,10 @@ class SourceHeroPreview(QWidget):
         )
         bounds = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         clip = QPainterPath()
-        clip.addRoundedRect(bounds, 10, 10)
+        clip.addRoundedRect(bounds, RADIUS["lg"], RADIUS["lg"])
         painter.save()
         painter.setClipPath(clip)
-        painter.fillRect(bounds, QColor(t["bg_elevated"]))
+        painter.fillRect(bounds, QColor(t["bg_alt_row"]))
 
         if not self.image.isNull():
             iw, ih = self.image.width(), self.image.height()
@@ -92,7 +92,7 @@ class SourceHeroPreview(QWidget):
                 track_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 painter.setPen(track_pen)
                 painter.drawArc(spinner_rect, 0, 360 * 16)
-                arc_pen = QPen(QColor(t["brand_accent"]), 2.5)
+                arc_pen = QPen(QColor(t["brand_primary"]), 2.5)
                 arc_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 painter.setPen(arc_pen)
                 painter.drawArc(spinner_rect, self._spinner_angle * 16, 250 * 16)
@@ -130,7 +130,7 @@ class SourceHeroPreview(QWidget):
         painter.restore()
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(t["border_subtle"]), 1.0))
-        painter.drawRoundedRect(bounds, 10, 10)
+        painter.drawRoundedRect(bounds, RADIUS["lg"], RADIUS["lg"])
 
 
 class ResponsiveSubtitleRow(QWidget):
@@ -138,7 +138,6 @@ class ResponsiveSubtitleRow(QWidget):
 
     def __init__(self, left_widget: QWidget, right_widget: QWidget, *, breakpoint: int = 460) -> None:
         super().__init__(objectName="projectSubtitleRow")
-        self.setStyleSheet("QWidget#projectSubtitleRow { background: transparent; }")
         self.left_widget = left_widget
         self.right_widget = right_widget
         self.breakpoint = breakpoint
@@ -318,17 +317,17 @@ class ProjectChoices(QWidget):
         for key, (button, pic, icon, indicator) in self.cards.items():
             selected = key == self.binding.currentData()
             button.setChecked(selected)
-            color = tokens["brand_accent"] if selected else tokens["text_secondary"]
+            color = tokens["brand_selected_fg"] if selected else tokens["text_secondary"]
             icon_sz = 32 if self.formats else 16
             pic.setPixmap(self.icon_for(icon, color).pixmap(QSize(icon_sz, icon_sz), pic.devicePixelRatioF()))
             if indicator is not None:
                 if selected:
                     indicator.setStyleSheet(
-                        f"background: {tokens['brand_primary']}; border: 2px solid {tokens['brand_accent']}; border-radius: 7px;"
+                        f"background: {tokens['brand_primary']}; border: 2px solid {tokens['brand_primary']}; border-radius: 7px;"
                     )
                 else:
                     indicator.setStyleSheet(
-                        f"background: transparent; border: 1.5px solid {tokens['border_strong']}; border-radius: 7px;"
+                        f"background: transparent; border: 1.5px solid {tokens['border_input']}; border-radius: 7px;"
                     )
 
     def resizeEvent(self, event) -> None:
@@ -357,25 +356,6 @@ class ProjectChoices(QWidget):
             self.grid.addWidget(button, row, column)
 
     def apply_theme(self, _resolved: str = "") -> None:
-        t = theme_manager().tokens
-        # Windows Qt applies the shared QPushButton minimum during stylesheet polish.
-        # Keep the approved tile height, including its one-pixel borders.
-        min_height = f"min-height: {self._choice_height - 2}px;" if sys.platform == "win32" else ""
-        self.setStyleSheet(f"""
-            QPushButton#projectChoice {{
-                background: {t['bg_elevated']}; border: 1px solid {t['border_subtle']};
-                border-radius: {RADIUS['md']}px; padding: 0; {min_height}
-            }}
-            QPushButton#projectChoice:hover {{ background: {t['bg_hover']}; }}
-            QPushButton#projectChoice:checked {{
-                background: {t['brand_tint']}; border-color: {t['brand_accent']};
-            }}
-            QPushButton#projectChoice:focus {{ border: 2px solid {t['brand_accent']}; }}
-            QPushButton#projectChoice:checked:hover {{ background: {t['brand_tint_hover']}; }}
-            QLabel#projectChoiceTitle {{ color: {t['text_primary']}; font-weight: 500; background: transparent; }}
-            QLabel#projectChoiceResolution {{ color: {t['text_primary']}; font-size: 12px; font-weight: 500; background: transparent; }}
-            QLabel#projectChoiceDetail {{ color: {t['text_secondary']}; font-size: {TYPOGRAPHY['secondary'][0]}px; background: transparent; }}
-        """)
         self.sync()
 
 
@@ -433,8 +413,8 @@ class OutputComposition(QWidget):
         viewport = QRectF(self.rect())
         # Single clean neutral preview surface (no nested outer box border)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(t["bg_elevated"]))
-        painter.drawRoundedRect(viewport, 10, 10)
+        painter.setBrush(QColor(t["bg_alt_row"]))
+        painter.drawRoundedRect(viewport, RADIUS["lg"], RADIUS["lg"])
 
         frame = self.frame_rect_for(viewport)
         if frame.isEmpty():
@@ -487,7 +467,7 @@ class OutputComposition(QWidget):
             painter.scale(shrink, shrink)
             painter.translate(-bounds.center())
             outline = QPen(
-                QColor("#17171B"),
+                QColor(t["bg_player"]),
                 max(1.0, template.outline * 0.28),
                 Qt.PenStyle.SolidLine,
                 Qt.PenCapStyle.RoundCap,

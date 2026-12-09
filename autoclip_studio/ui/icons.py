@@ -6,10 +6,26 @@ from functools import lru_cache
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap
 
+from ..paths import ASSETS_DIR
+
 
 @lru_cache(maxsize=256)
 def lucide_icon(name: str, color: str = "#F5F5F7", size: int = 16) -> QIcon:
     return QIcon(_LucideEngine(name, color, size))
+
+
+def provider_icon(provider_id: str, resolved_theme: str = "light") -> QIcon:
+    """Return a local 20x20 SVG brand icon for an AI provider, readable in Light and Dark themes."""
+    suffix = "light" if resolved_theme == "light" else "dark"
+    filename = {
+        "gemini": "provider-gemini.svg",
+        "openai": f"provider-openai-{suffix}.svg",
+        "custom": f"provider-custom-{suffix}.svg",
+    }.get(provider_id, f"provider-custom-{suffix}.svg")
+    svg_path = ASSETS_DIR / "icons" / filename
+    if svg_path.is_file():
+        return QIcon(str(svg_path))
+    return lucide_icon("globe", "#44546F" if resolved_theme == "light" else "#B6C2CF", 20)
 
 
 class _LucideEngine(QIconEngine):

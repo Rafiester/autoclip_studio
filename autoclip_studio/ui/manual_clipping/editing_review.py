@@ -469,7 +469,7 @@ class EditingReviewWorkspace(QWidget):
         prev_card = SectionCard("Short Effect & Transition Preview", vector_text=True)
         self.video_surface = QVideoWidget()
         self.video_surface.setMinimumHeight(190)
-        self.video_surface.setStyleSheet("background: #111318; border-radius: 6px;")
+        self.video_surface.setStyleSheet(f"background: {theme_manager().tokens['bg_player']}; border-radius: 6px;")
         prev_card.body_layout().addWidget(self.video_surface, 1)
         self.preview_info = VectorLabel(
             "Renders only a short surrounding segment via the exact FFmpeg effect compiler (<=720p).",

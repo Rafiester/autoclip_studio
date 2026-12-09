@@ -46,7 +46,7 @@ class SourceThumbnail(QWidget):
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         bounds = QRectF(self.rect())
         clip = QPainterPath()
-        clip.addRoundedRect(bounds, 8, 8)
+        clip.addRoundedRect(bounds, 6, 6)
         painter.setClipPath(clip)
         t = theme_manager().tokens
         painter.fillRect(bounds, QColor(t["bg_elevated"]))
@@ -84,7 +84,6 @@ class SourcePreviewCard(QFrame):
 
     def __init__(self) -> None:
         super().__init__(objectName="projectSourceDetails")
-        self.setStyleSheet("QFrame#projectSourceDetails { background: transparent; }")
         self.thread: FunctionThread | None = None
         self.manager: ProcessManager | None = None
         self._running_key = None

@@ -94,22 +94,24 @@ def _detect_initial_theme_mode() -> str:
     try:
         if SETTINGS_PATH.is_file():
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-            mode = str(data.get("appearance") or "dark").lower()
+            mode = str(data.get("appearance") or "light").lower()
             if mode in {"light", "dark"}:
                 return mode
+            if mode == "system":
+                app = QApplication.instance()
+                if app is not None:
+                    hints = app.styleHints()
+                    scheme = getattr(hints, "colorScheme", None)
+                    if callable(scheme):
+                        try:
+                            if scheme() == Qt.ColorScheme.Dark:
+                                return "dark"
+                        except Exception:
+                            pass
+                return "light"
     except Exception:
         pass
-    app = QApplication.instance()
-    if app is not None:
-        hints = app.styleHints()
-        scheme = getattr(hints, "colorScheme", None)
-        if callable(scheme):
-            try:
-                if scheme() == Qt.ColorScheme.Light:
-                    return "light"
-            except Exception:
-                pass
-    return "dark"
+    return "light"
 
 
 def notify_native_launcher_status(status: str, progress: float | None = None) -> None:
@@ -155,14 +157,15 @@ def signal_native_launcher_ready() -> None:
 
 
 class StartupSplashScreen(QWidget):
-    """Compact frameless startup splash with logo, Poppins typography, dynamic messages, and thin red progress bar."""
+    """Compact frameless startup splash with logo, Poppins typography, dynamic messages, and 6px rounded progress bar."""
 
     WIDTH = 440
-    HEIGHT = 204
-    _PAD_X = 28
-    _PAD_Y = 26
+    HEIGHT = 212
+    _PAD_X = 24
+    _PAD_Y = 24
     _LOGO_BOX = 56
-    _BAR_HEIGHT = 4.0
+    _BAR_HEIGHT = 6.0
+    _CORNER_RADIUS = 16.0
 
     def __init__(self, *, app_version: str = "1.0.0", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -189,6 +192,9 @@ class StartupSplashScreen(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
+        self.setStyleSheet("QWidget#startupSplashScreen { background: transparent; border: none; }")
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self._center_on_screen()
 
@@ -207,16 +213,17 @@ class StartupSplashScreen(QWidget):
 
         # Reserved vertical slot for centered painted logo & ring (56 px)
         self._logo_slot = QWidget()
+        self._logo_slot.setStyleSheet("background: transparent; border: none;")
         self._logo_slot.setFixedHeight(self._LOGO_BOX)
         root.addWidget(self._logo_slot)
 
-        root.addSpacing(10)
+        root.addSpacing(12)
 
         self.title_label = QLabel("AutoClip Studio")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.title_label.setFont(create_ui_font(pixel_size=22, weight=300))
+        self.title_label.setFont(create_ui_font(pixel_size=24, weight=400))
         self.title_label.setStyleSheet(
-            f"color: {self._tokens['text_primary']}; background: transparent; font-weight: 300;"
+            f"color: {self._tokens['text_primary']}; background: transparent; border: none; font-weight: 400;"
         )
         root.addWidget(self.title_label)
 
@@ -228,10 +235,10 @@ class StartupSplashScreen(QWidget):
 
         self.status_label = QLabel(self._status)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.status_label.setFont(create_ui_font(pixel_size=12, weight=400))
-        self.status_label.setMinimumWidth(self.WIDTH - (2 * self._PAD_X) - 58)
+        self.status_label.setFont(create_ui_font(pixel_size=13, weight=400))
+        self.status_label.setMinimumWidth(self.WIDTH - (2 * self._PAD_X) - 64)
         self.status_label.setStyleSheet(
-            f"color: {self._tokens['text_secondary']}; background: transparent; font-weight: 400;"
+            f"color: {self._tokens['text_secondary']}; background: transparent; border: none; font-weight: 400;"
         )
         self._status_opacity = QGraphicsOpacityEffect(self.status_label)
         self._status_opacity.setOpacity(1.0)
@@ -239,26 +246,28 @@ class StartupSplashScreen(QWidget):
 
         self.percent_label = QLabel("0%")
         self.percent_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        pct_font = create_ui_font(pixel_size=12, weight=400)
+        pct_font = create_ui_font(pixel_size=13, weight=500)
         self.percent_label.setFont(pct_font)
-        self.percent_label.setFixedWidth(max(40, QFontMetrics(pct_font).horizontalAdvance("100%") + 6))
+        self.percent_label.setFixedWidth(max(44, QFontMetrics(pct_font).horizontalAdvance("100%") + 6))
         self.percent_label.setStyleSheet(
-            f"color: {self._tokens['text_secondary']}; background: transparent; font-weight: 400;"
+            f"color: {self._tokens['text_secondary']}; background: transparent; border: none; font-weight: 500;"
         )
 
         progress_row.addWidget(self.status_label, 1)
         progress_row.addWidget(self.percent_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(progress_row)
 
-        root.addSpacing(7)
+        root.addSpacing(8)
 
-        # Reserved slot for thin rounded painted progress bar (4 px track + clean alignment)
+        # Reserved slot for fully rounded 6 px progress bar
         self._bar_slot = QWidget()
+        self._bar_slot.setStyleSheet("background: transparent; border: none;")
         self._bar_slot.setFixedHeight(int(self._BAR_HEIGHT))
         root.addWidget(self._bar_slot)
 
         # Error action buttons (only shown on startup failure)
         self._error_actions = QWidget()
+        self._error_actions.setStyleSheet("background: transparent; border: none;")
         self._error_actions.setVisible(False)
         err_lay = QHBoxLayout(self._error_actions)
         err_lay.setContentsMargins(0, 12, 0, 0)
@@ -271,7 +280,7 @@ class StartupSplashScreen(QWidget):
         self.open_logs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_logs_btn.setStyleSheet(
             f"background: {self._tokens['bg_elevated']}; color: {self._tokens['text_primary']};"
-            f" border: 1px solid {self._tokens['border_strong']}; border-radius: 7px;"
+            f" border: 1px solid {self._tokens['border_strong']}; border-radius: 6px;"
             f" padding: 6px 14px;"
         )
         self.open_logs_btn.clicked.connect(self._open_logs)
@@ -281,7 +290,7 @@ class StartupSplashScreen(QWidget):
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setStyleSheet(
             f"background: {self._tokens['brand_primary']}; color: {self._tokens['text_on_brand']};"
-            f" border: none; border-radius: 7px; padding: 6px 16px;"
+            f" border: none; border-radius: 6px; padding: 6px 16px;"
         )
         self.close_btn.clicked.connect(self.close)
 
@@ -448,12 +457,17 @@ class StartupSplashScreen(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-        # Frameless rounded SaaS shell
-        shell_rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+        # Guarantee genuinely transparent outer corners on Windows & macOS
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+
+        # Frameless 16px rounded neutral shell with single subtle 1px border
+        shell_rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
         shell_path = QPainterPath()
-        shell_path.addRoundedRect(shell_rect, 16.0, 16.0)
+        shell_path.addRoundedRect(shell_rect, self._CORNER_RADIUS, self._CORNER_RADIUS)
         painter.fillPath(shell_path, QColor(t["bg_surface"]))
-        painter.setPen(QPen(QColor(t["border_strong"]), 1.0))
+        painter.setPen(QPen(QColor(t["border_subtle"]), 1.0))
         painter.drawPath(shell_path)
 
         # Centered logo slot coordinates driven directly by the layout
@@ -463,14 +477,14 @@ class StartupSplashScreen(QWidget):
 
         if not self._error_mode:
             ring_col = QColor(t["brand_primary"])
-            ring_col.setAlpha(45 if self._reduced_motion else 65)
+            ring_col.setAlpha(45 if self._reduced_motion else 55)
             painter.setPen(QPen(ring_col, 2.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(logo_cx, logo_cy), 26.0, 26.0)
 
             if not self._reduced_motion:
-                arc_col = QColor(t["brand_accent"])
-                arc_col.setAlpha(200)
+                arc_col = QColor(t["brand_primary"])
+                arc_col.setAlpha(220)
                 arc_pen = QPen(arc_col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
                 painter.setPen(arc_pen)
                 start_deg = int(self._phase * 360 * 16)
@@ -478,34 +492,38 @@ class StartupSplashScreen(QWidget):
 
         if not self._logo_pixmap.isNull():
             painter.save()
+            dpr = max(1.0, self.devicePixelRatioF())
             target_rect = QRectF(logo_cx - 19.0, logo_cy - 19.0, 38.0, 38.0)
             clip = QPainterPath()
             clip.addRoundedRect(target_rect, 10.0, 10.0)
             painter.setClipPath(clip)
+            px = int(round(38.0 * dpr))
             scaled = self._logo_pixmap.scaled(
-                76, 76, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
+                px, px, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
             )
+            scaled.setDevicePixelRatio(dpr)
             painter.drawPixmap(target_rect.toRect(), scaled)
             painter.restore()
 
-        # Thin rounded red progress track synchronized directly with _bar_slot geometry
+        # Fully rounded 6px red progress track synchronized directly with _bar_slot geometry
         if not self._error_mode:
             bar_geo = self._bar_slot.geometry()
             track_x = float(bar_geo.left()) if bar_geo.isValid() else float(self._PAD_X)
             track_y = float(bar_geo.top()) if bar_geo.isValid() else (h - self._PAD_Y - self._BAR_HEIGHT)
             track_w = float(bar_geo.width()) if bar_geo.isValid() else (w - 2.0 * self._PAD_X)
+            bar_r = self._BAR_HEIGHT / 2.0
             track_rect = QRectF(track_x, track_y, track_w, self._BAR_HEIGHT)
             track_path = QPainterPath()
-            track_path.addRoundedRect(track_rect, 2.0, 2.0)
+            track_path.addRoundedRect(track_rect, bar_r, bar_r)
             painter.fillPath(track_path, QColor(t["bg_elevated"]))
 
             fill_frac = max(0.0, min(1.0, self._display_progress))
             if fill_frac > 0.0:
-                fill_w = max(6.0, track_w * fill_frac)
+                fill_w = max(self._BAR_HEIGHT, track_w * fill_frac)
                 fill_rect = QRectF(track_x, track_y, fill_w, self._BAR_HEIGHT)
                 painter.setClipPath(track_path)
                 fill_path = QPainterPath()
-                fill_path.addRoundedRect(fill_rect, 2.0, 2.0)
+                fill_path.addRoundedRect(fill_rect, bar_r, bar_r)
                 painter.fillPath(fill_path, QColor(t["brand_primary"]))
 
         painter.end()

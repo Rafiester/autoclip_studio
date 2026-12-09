@@ -47,13 +47,16 @@ class ClipThumbnailPreview(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:
+        from .theme import DARK_TOKENS, RADIUS, theme_manager
+        t = theme_manager().tokens
+        dt = DARK_TOKENS
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         bounds = QRectF(self.rect())
         clip = QPainterPath()
-        clip.addRoundedRect(bounds, 10, 10)
+        clip.addRoundedRect(bounds, RADIUS["lg"], RADIUS["lg"])
         painter.setClipPath(clip)
-        painter.fillRect(bounds, QColor("#22252E" if self._loading else "#101116"))
+        painter.fillRect(bounds, QColor(t["bg_elevated"] if self._loading else t["bg_player"]))
 
         if not self._image.isNull():
             scaled = self._image.size().scaled(
@@ -74,7 +77,7 @@ class ClipThumbnailPreview(QWidget):
                 bounds.adjusted(8, 8, -8, -8),
                 Qt.AlignmentFlag.AlignCenter,
                 label,
-                color=QColor("#A3A8B5"),
+                color=QColor(t["text_secondary"] if self._loading else dt["text_secondary"]),
                 word_wrap=True,
             )
 
@@ -87,9 +90,11 @@ class ClipThumbnailPreview(QWidget):
             width = painter.fontMetrics().horizontalAdvance(self._duration_text) + 12
             badge = QRectF(bounds.width() - width - 8, bounds.height() - 28, width, 20)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(16, 17, 22, 224))
+            bg_col = QColor(dt["bg_player"])
+            bg_col.setAlpha(224)
+            painter.setBrush(bg_col)
             painter.drawRoundedRect(badge, 4, 4)
-            painter.setPen(QColor("#F5F5F7"))
+            painter.setPen(QColor(dt["text_primary"]))
             painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, self._duration_text)
 
 

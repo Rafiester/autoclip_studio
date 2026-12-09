@@ -174,21 +174,25 @@ class DownloadView(QWidget):
             self.snapshot = finalized
             return finalized
         self.snapshot = progress
-        if progress.finished:
-            self.status.setText(f"{progress.stream.title() or 'File'} downloaded")
-        else:
-            self.status.setText(f"Downloading {progress.stream or 'file'}")
+        status_text = (
+            f"{progress.stream.title() or 'File'} downloaded"
+            if progress.finished
+            else f"Downloading {progress.stream or 'file'}"
+        )
+        if self.status.text() != status_text:
+            self.status.setText(status_text)
 
         downloaded = format_bytes(progress.downloaded)
         total = format_bytes(progress.total)
         if progress.estimated and progress.total is not None:
             total = f"≈ {total}"
-        if progress.downloaded is None:
-            self.progress_header.set_subtitle("— downloaded")
-        else:
-            self.progress_header.set_subtitle(
-                f"{downloaded} of {total}" if progress.total else f"{downloaded} downloaded"
-            )
+        subtitle_text = (
+            "— downloaded"
+            if progress.downloaded is None
+            else (f"{downloaded} of {total}" if progress.total else f"{downloaded} downloaded")
+        )
+        if self.summary.text() != subtitle_text:
+            self.progress_header.set_subtitle(subtitle_text)
 
         percent = None
         if progress.finished:
@@ -196,15 +200,19 @@ class DownloadView(QWidget):
         elif progress.total and progress.downloaded is not None:
             ceiling = 99.9 if progress.estimated else 100
             percent = min(ceiling, 100 * progress.downloaded / progress.total)
-        self.percent.setText(f"{percent:.1f}%" if percent is not None else "—")
-        description = "Total size is unknown" if percent is None else f"{self.percent.text()} downloaded"
+        pct_text = f"{percent:.1f}%" if percent is not None else "—"
+        if self.percent.text() != pct_text:
+            self.percent.setText(pct_text)
+        description = "Total size is unknown" if percent is None else f"{pct_text} downloaded"
         if progress.estimated:
             description += " (estimated)"
-        self.bar.setAccessibleDescription(description)
+        if self.bar.accessibleDescription() != description:
+            self.bar.setAccessibleDescription(description)
 
         self.progress_header.set_indeterminate(False)
         target = round(percent * 10) if percent is not None else 0
-        self.bar.setValue(target)
+        if self.bar.value() != target:
+            self.bar.setValue(target)
 
         self.metrics_grid.set_value("rate", format_bytes(progress.bytes_per_second, rate=True))
         self.metrics_grid.set_value("downloaded", downloaded)

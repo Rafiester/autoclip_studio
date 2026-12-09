@@ -135,33 +135,17 @@ class AIProvider:
         return text, meta
 
     def _with_models(self, send: Callable[[str], str]) -> str:
-        models = [self.model]
-        if self.auto_fallback:
-            models = [self._preferred_model or self.model, self.model, *self.fallback_models]
+        """Execute request strictly against the user-selected model (never switching to fallback models)."""
+        model = (self.model or "").strip()
         if self.kind == "gemini":
-            models = [model.strip().removeprefix("models/") for model in models]
-        models = list(dict.fromkeys(model.strip() for model in models if model and model.strip()))
-        if not models:
+            model = model.removeprefix("models/")
+        if not model:
             raise ProviderError(
                 f"No model ID is configured for the '{self.kind}' provider. "
-                "Open AI Provider Settings, select or enter a model ID, and click Save settings.",
+                "Open Settings -> AI Providers, select or enter a model ID, and click Save Changes.",
                 category="model",
             )
-        failures = []
-        for index, model in enumerate(models):
-            try:
-                result = send(model)
-                self._preferred_model = model
-                return result
-            except ProviderError as error:
-                failures.append(str(error))
-                if error.category not in FALLBACK_ERRORS or index + 1 == len(models):
-                    if len(failures) == 1:
-                        raise
-                    details = "\n\n".join([failures[-1], *failures[:-1]])
-                    raise ProviderError(details, category=error.category, status=error.status) from None
-                self._warn(f"{error}\nTrying fallback model {models[index + 1]}.")
-        raise AssertionError("Provider requires at least one model")
+        return send(model)
 
     def _warn(self, message: str) -> None:
         safe = redact(message, self.api_key)
@@ -180,8 +164,31 @@ class AIProvider:
             try:
                 response = send()
             except requests.Timeout:
-                raise ProviderError("Network failure: the provider request timed out. Check the connection and retry.",
-                                    category="network") from None
+                if attempt >= 2:
+                    raise ProviderError(
+                        "Network failure: the provider request timed out. Check the connection and retry.",
+                        category="network",
+                    ) from None
+                delay = 0.5
+                self._warn(f"Provider request timed out.\nRetrying in {delay:g} seconds (attempt {attempt + 1}/{MAX_ATTEMPTS}).")
+                if cancel_event is None:
+                    time.sleep(delay)
+                elif cancel_event.wait(delay):
+                    raise CancelledError("Processing cancelled")
+                continue
+            except requests.ConnectionError:
+                if attempt >= 2:
+                    raise ProviderError(
+                        "Network failure: could not reach the provider. Check the connection and API endpoint.",
+                        category="network",
+                    ) from None
+                delay = 0.5
+                self._warn(f"Transient connection error.\nRetrying in {delay:g} seconds (attempt {attempt + 1}/{MAX_ATTEMPTS}).")
+                if cancel_event is None:
+                    time.sleep(delay)
+                elif cancel_event.wait(delay):
+                    raise CancelledError("Processing cancelled")
+                continue
             except requests.RequestException:
                 raise ProviderError("Network failure: could not reach the provider. Check the connection and base URL.",
                                     category="network") from None

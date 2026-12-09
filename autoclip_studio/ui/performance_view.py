@@ -152,32 +152,12 @@ class _ProfileOptionCard(QPushButton):
 
     def _sync_visuals(self, checked: bool) -> None:
         t = theme_manager().tokens
-        bg = t["brand_tint"] if checked else t["bg_elevated"]
-        border = t["brand_accent"] if checked else t["border_subtle"]
-        hover_bg = t["brand_tint"] if checked else t["bg_nav_hover"]
-        hover_border = t["brand_accent"] if checked else t["border_strong"]
-        self.setStyleSheet(
-            f"QPushButton#perfProfileCard {{"
-            f"  background: {bg};"
-            f"  border: 1px solid {border};"
-            f"  border-radius: 10px;"
-            f"  text-align: left;"
-            f"}}"
-            f"QPushButton#perfProfileCard:hover {{"
-            f"  background: {hover_bg};"
-            f"  border-color: {hover_border};"
-            f"}}"
-            f"QPushButton#perfProfileCard:focus {{"
-            f"  border: 1px solid {t['brand_accent']};"
-            f"}}"
-        )
-
-        tile_bg = t["brand_tint_hover"] if checked else t["bg_surface"]
+        tile_bg = t["brand_tint_hover"] if checked else t["bg_elevated"]
         tile_border = t["brand_border_soft"] if checked else t["border_subtle"]
         self._icon_tile.setStyleSheet(
-            f"background: {tile_bg}; border: 1px solid {tile_border}; border-radius: 8px;"
+            f"background: {tile_bg}; border: 1px solid {tile_border}; border-radius: 6px;"
         )
-        icon_color = t["brand_accent"] if checked else t["text_secondary"]
+        icon_color = t["brand_selected_fg"] if checked else t["text_secondary"]
         self._icon_label.setPixmap(lucide_icon(self._icon_name, icon_color, 18).pixmap(QSize(18, 18)))
 
         self._title_label.setStyleSheet(
@@ -185,10 +165,10 @@ class _ProfileOptionCard(QPushButton):
         )
         if self._rec_label is not None:
             self._rec_label.setStyleSheet(
-                f"color: {t['brand_accent']}; font-size: 12px; font-weight: 500; background: transparent; border: none;"
+                f"color: {t['brand_selected_fg']}; font-size: 12px; font-weight: 500; background: transparent; border: none;"
             )
         self._desc_label.setStyleSheet(
-            f"color: {t['text_secondary']}; font-size: 13px; font-weight: 300; background: transparent; border: none;"
+            f"color: {t['text_secondary']}; font-size: 13px; font-weight: 400; background: transparent; border: none;"
         )
         self._support_label.setStyleSheet(
             f"color: {t['text_supporting']}; font-size: 12px; font-weight: 300; background: transparent; border: none;"
@@ -196,11 +176,11 @@ class _ProfileOptionCard(QPushButton):
 
         if checked:
             self._indicator.setStyleSheet("background: transparent; border: none;")
-            self._indicator.setPixmap(lucide_icon("check-circle", t["brand_accent"], 18).pixmap(QSize(18, 18)))
+            self._indicator.setPixmap(lucide_icon("check-circle", t["brand_primary"], 18).pixmap(QSize(18, 18)))
         else:
             self._indicator.setPixmap(lucide_icon("check-circle", "transparent", 1).pixmap(QSize(1, 1)))
             self._indicator.setStyleSheet(
-                f"background: {t['border_strong']}; border: none; border-radius: 7px;"
+                f"background: transparent; border: 1.5px solid {t['border_input']}; border-radius: 7px;"
                 f"min-width: 14px; max-width: 14px; min-height: 14px; max-height: 14px;"
             )
 
@@ -532,32 +512,14 @@ class PerformanceView(QWidget):
         for card in self.profile_buttons.values():
             card.apply_theme()
 
-        self._device_icon_tile.setStyleSheet(
-            f"background: {t['bg_elevated']}; border: 1px solid {t['border_subtle']}; border-radius: 8px;"
-        )
+        self._device_icon_tile.setObjectName("perfDeviceTile")
         self._device_icon_label.setPixmap(lucide_icon("cpu", t["text_secondary"], 18).pixmap(QSize(18, 18)))
         self.device_name_label.setStyleSheet(
             f"color: {t['text_primary']}; font-size: 14px; font-weight: 500;"
         )
         self._hw_divider.setStyleSheet(f"background: {t['border_subtle']}; border: none;")
         self._sync_hw_badge()
-
-        self.details_toggle.setStyleSheet(
-            f"QPushButton#perfDetailsToggle {{"
-            f"  background: transparent; border: none; padding: 2px 0;"
-            f"  color: {t['text_secondary']}; font-size: 13px; font-weight: 500;"
-            f"}}"
-            f"QPushButton#perfDetailsToggle:hover {{ color: {t['text_primary']}; }}"
-        )
         self._sync_details_toggle_icon()
-
-        self.details_panel.setStyleSheet(
-            f"QFrame#perfDetailsPanel {{"
-            f"  background: {t['bg_elevated']};"
-            f"  border: 1px solid {t['border_subtle']};"
-            f"  border-radius: 8px;"
-            f"}}"
-        )
 
         for ico_lbl, icon_name in self._rm_icons:
             ico_lbl.setPixmap(lucide_icon(icon_name, t["text_secondary"], 16).pixmap(QSize(16, 16)))

@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
 from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QWidget
 
 from .icons import lucide_icon
-from .theme import theme_manager
+from .theme import RADIUS, theme_manager
 from .vector_text import draw_vector_text, elided_vector_text, unhinted_font_metrics
 
 DESCRIPTION_ROLE = Qt.ItemDataRole.UserRole + 101
@@ -81,7 +81,7 @@ def _sync_combo_popup_surface(combo: QComboBox) -> None:
             f"QFrame#comboPopupContainer {{"
             f" background-color: {t['bg_popup']};"
             f" border: 1px solid {border_col};"
-            f" border-radius: 8px;"
+            f" border-radius: {RADIUS['lg']}px;"
             f"}}"
         )
 
@@ -120,8 +120,8 @@ class RichComboDelegate(QStyledItemDelegate):
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         base = super().sizeHint(option, index)
         desc = str(index.data(DESCRIPTION_ROLE) or "")
-        height = 48 if desc else 34
-        return QSize(max(base.width() + 30, 176), height)
+        height = 50 if desc else 34
+        return QSize(max(base.width() + 40, 210), height)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         t = theme_manager().tokens
@@ -139,31 +139,32 @@ class RichComboDelegate(QStyledItemDelegate):
 
         if is_current:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["brand_tint"]))
-            painter.drawRoundedRect(rect, 7, 7)
+            painter.setBrush(QColor(t["brand_selected_bg"]))
+            painter.drawRoundedRect(rect, RADIUS["md"], RADIUS["md"])
         elif is_hovered or is_focused:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(t["bg_hover"]))
-            painter.drawRoundedRect(rect, 7, 7)
+            painter.drawRoundedRect(rect, RADIUS["md"], RADIUS["md"])
 
         x_left = rect.left() + 10
         x_right = rect.right() - 10
 
-        # Leading icon
+        # Leading icon (20x20 when combo configures 20px icons, otherwise 16x16)
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if isinstance(icon, QIcon) and not icon.isNull():
-            iy = rect.top() + (rect.height() - 16) // 2
+            icon_sz = max(16, min(20, self._combo.iconSize().width() or 16))
+            iy = rect.top() + (rect.height() - icon_sz) // 2
             mode = QIcon.Mode.Normal if is_enabled else QIcon.Mode.Disabled
-            icon.paint(painter, QRect(x_left, iy, 16, 16), Qt.AlignmentFlag.AlignCenter, mode)
-            x_left += 24
+            icon.paint(painter, QRect(x_left, iy, icon_sz, icon_sz), Qt.AlignmentFlag.AlignCenter, mode)
+            x_left += icon_sz + 10
 
-        # Selected checkmark on the right
+        # Selected checkmark aligned to the right
         if is_current:
             chk_color = t["brand_primary"] if is_enabled else t["text_disabled"]
-            chk = lucide_icon("check-circle", chk_color, 15)
+            chk = lucide_icon("check", chk_color, 15)
             cy = rect.top() + (rect.height() - 15) // 2
             chk.paint(painter, QRect(x_right - 15, cy, 15, 15))
-            x_right -= 22
+            x_right -= 24
 
         # Optional Recommended pill
         is_rec = bool(index.data(RECOMMENDED_ROLE))
@@ -176,15 +177,15 @@ class RichComboDelegate(QStyledItemDelegate):
             rec_w = int(round(fm_pill.horizontalAdvance(pill_txt))) + 14
             pill_rect = QRect(x_right - rec_w, rect.top() + 7, rec_w, 18)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(t["brand_tint"]))
-            painter.drawRoundedRect(pill_rect, 5, 5)
+            painter.setBrush(QColor(t["brand_selected_bg"]))
+            painter.drawRoundedRect(pill_rect, RADIUS["sm"], RADIUS["sm"])
             painter.setFont(pill_font)
             draw_vector_text(
                 painter,
                 pill_rect,
                 Qt.AlignmentFlag.AlignCenter,
                 pill_txt,
-                color=QColor(t["brand_accent"] if is_enabled else t["text_disabled"]),
+                color=QColor(t["brand_selected_fg"] if is_enabled else t["text_disabled"]),
             )
             x_right -= rec_w + 8
 
@@ -194,7 +195,8 @@ class RichComboDelegate(QStyledItemDelegate):
             title = title[: -len(f" · {desc}")]
 
         title_font = QFont(option.font)
-        title_font.setWeight(QFont.Weight.Medium if is_current else QFont.Weight.Normal)
+        title_font.setPixelSize(13)
+        title_font.setWeight(QFont.Weight.Normal)
         painter.setFont(title_font)
         title_color = QColor(t["text_primary"] if is_enabled else t["text_disabled"])
 
@@ -212,6 +214,7 @@ class RichComboDelegate(QStyledItemDelegate):
 
             desc_font = QFont(option.font)
             desc_font.setPixelSize(11)
+            desc_font.setWeight(QFont.Weight.Normal)
             painter.setFont(desc_font)
             desc_rect = QRect(x_left, rect.top() + 25, avail_w, 18)
             elided_desc = elided_vector_text(desc_font, desc, Qt.TextElideMode.ElideRight, avail_w)
@@ -220,7 +223,7 @@ class RichComboDelegate(QStyledItemDelegate):
                 desc_rect,
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 elided_desc,
-                color=QColor(t["text_secondary"] if is_enabled else t["text_disabled"]),
+                color=QColor(t["text_supporting"] if is_enabled else t["text_disabled"]),
             )
         else:
             title_rect = QRect(x_left, rect.top(), avail_w, rect.height())

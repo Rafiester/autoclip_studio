@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from .theme import (
     DARK_TOKENS,
     LIGHT_TOKENS,
+    LINE_HEIGHTS,
     RADIUS,
     SPACING,
     TYPOGRAPHY,
