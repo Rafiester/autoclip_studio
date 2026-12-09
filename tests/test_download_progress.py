@@ -82,7 +82,7 @@ def test_download_activity_metrics_and_cancellation(app, monkeypatch, tmp_path):
     window.show_page(window.PAGE_QUEUE)
     window._active_project_id = project_id
     window.worker = SimpleNamespace(cancel=lambda: window.pipeline.manager.cancel(background=True))
-    window.logs_panel.begin_job(project_id)
+    window.active_processing.begin_job(db.get_project(project_id))
     window._handle_queue_action("view_activity", project_id)
     window.show_download(True)
     app.processEvents()
@@ -99,9 +99,10 @@ def test_download_activity_metrics_and_cancellation(app, monkeypatch, tmp_path):
     assert "fragment 3/11" in window.live_logs.log_text()
     assert "fragment" not in view.status.text()
 
-    window._handle_queue_action("cancel_active", project_id)
+    window.active_processing.cancel_button.click()
     assert window.pipeline.manager.cancel_event.is_set()
     assert not window.queue_panel._cards[project_id]._cancel_enabled
+    assert not window.active_processing.cancel_button.isEnabled()
     assert view.status.text() == "Cancelling download…"
     window.on_download_progress(DownloadProgress(2_000_000, None, False, None, None, "audio", False))
     assert view.status.text() == "Cancelling download…"

@@ -117,10 +117,12 @@ def test_compact_queue_and_job_activity(app, monkeypatch, tmp_path):
 
     from autoclip_studio.download_state import DownloadState
     from autoclip_studio.media import DownloadProgress
+    from autoclip_studio.transcription import SpeechProgress
     from autoclip_studio.ui.queue_workspace import CollapsibleLogsPanel
 
     window, db, _settings = _setup_window(monkeypatch, tmp_path)
-    assert window.queue_overview._counters["processing"].text() == "0"
+    assert window.active_processing.content.isHidden()
+    assert window.active_processing.idle_hint.isVisible()
     assert window.queue_panel.scroll.height() < 100
     assert not window.logs_panel.drawer.isVisible()
 
@@ -143,30 +145,53 @@ def test_compact_queue_and_job_activity(app, monkeypatch, tmp_path):
     assert window.logs_panel.drawer.isVisible()
     assert "Complete browser diagnostics" in window.logs_panel.technical.toPlainText()
     assert "Verify your browser session." in window.logs_panel.technical.toPlainText()
-    assert window.logs_panel.stepper._last_stages[0]["state"] == "failed"
+    assert window.active_processing.content.isHidden()
 
     window._active_project_id = active
     window.worker = SimpleNamespace(options=options)
-    window.logs_panel.begin_job(active)
+    window.active_processing.begin_job(db.get_project(active))
     window.queue_panel.select_project(active)
     window.show_download(True)
     window.on_download_progress(DownloadProgress(400, 1000, False, 200, 3, "video", False))
     assert window.download_view.snapshot.eta_seconds == 3
+    assert window.active_processing.pause_button.isVisible()
+    assert window.download_view.isVisible()
+    assert not window.active_processing.stage_progress.isVisible()
+    window.queue_panel.select_project(failed)
+    assert window.download_view.isVisible()
+    assert "Complete browser diagnostics" in window.logs_panel.technical.toPlainText()
+    window.queue_panel.select_project(active)
     active_row = window.queue_panel._cards[active]
     assert active_row.download_active
     window.on_download_log("Transfer message belonging only to the active job")
     window.on_progress(12, "Transcribing audio")
-    assert window.logs_panel.stepper._last_stages[1]["state"] == "running"
+    assert window.active_processing.stepper._last_stages[1]["state"] == "running"
+    window.on_speech_progress(SpeechProgress(
+        "Transcribing audio", "Whisper", "small", "cpu", "int8", 8,
+        processed=30, duration=60, reliable_percentage=True,
+    ))
+    assert window.speech_progress.percent.text() == "50.0%"
+    assert window.speech_progress.engine.isHidden()
     window.on_progress(40, "Analyzing highlights")
-    assert window.logs_panel.stepper._last_stages[2]["state"] == "running"
-    assert window.queue_panel._cards[active]._mini_bar.value() == 40
+    assert "Transcription diagnostics" in window.live_logs.log_text()
+    assert "Whisper" in window.live_logs.log_text()
+    assert window.active_processing.stepper._last_stages[2]["state"] == "running"
+    assert window.queue_panel._cards[active]._progress_lbl.text() == "40%"
+    assert window.active_processing.stage_progress.bar.value() == 400
+    window.on_progress(54, "Rendering clip 1/3")
+    assert window.active_processing.stepper._last_stages[3]["state"] == "running"
+    assert window.active_processing.stage_progress.title_label.text() == "Rendering clip 1/3"
+    window.active_processing.update_progress(54, "Rendering failed", status="failed")
+    assert window.active_processing.stepper._last_stages[3]["state"] == "failed"
     assert "40.0%" in window.logs_panel.transfer_label.text()
     window.on_completed(active, 0)
     window.worker = None
     window._active_project_id = None
     window.queue_panel.select_project(done)
     assert "belonging only" not in window.live_logs.log_text()
-    assert all(stage["state"] == "completed" for stage in window.logs_panel.stepper._last_stages)
+    window.active_processing.finish_job()
+    assert window.active_processing.content.isHidden()
+    assert window.queue_panel._cards[done]._progress_lbl.text() == "100%"
     stored = CollapsibleLogsPanel(lambda: None, tmp_path / "logs" / "jobs")
     stored.set_project(db.get_project(active))
     assert "belonging only" in stored.live_logs.log_text()
@@ -180,6 +205,10 @@ def test_compact_queue_and_job_activity(app, monkeypatch, tmp_path):
     monkeypatch.setattr(window, "_start_worker", lambda pid, opts, **kw: started.append((pid, kw)))
     window.queue_panel._cards[failed].primary_action_btn.click()
     assert started == [(failed, {"explicit_retry": True})]
+    height_before = window.queue_panel._cards[done].height()
+    window.queue_panel.select_project(done)
+    app.processEvents()
+    assert window.queue_panel._cards[done].height() == height_before
     window.resize(760, 560)
     app.processEvents()
     assert window.queue_panel.scroll.horizontalScrollBar().maximum() == 0

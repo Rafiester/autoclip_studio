@@ -73,8 +73,8 @@ from .ui.project_workspace import (
 from .ui.publishing_workspace import PublishingStudio
 from .ui.settings_dialog import SettingsCategorySpec, SettingsDialog
 from .ui.queue_workspace import (
-    CollapsibleLogsPanel, JobCompletedDialog,
-    JobQueuePanel, QueueOverviewBar, parse_download_state, parse_project_options, project_display_name,
+    ActiveProcessingCard, CollapsibleLogsPanel, JobCompletedDialog,
+    JobQueuePanel, parse_download_state, parse_project_options, project_display_name, project_thumbnail_path,
 )
 from .ui.sidebar import (
     ALL_ROUTES_BY_INDEX, ALL_ROUTES_BY_KEY, LEGACY_ROUTE_ALIASES, FloatingSidebar, ThemePreviewCard,
@@ -501,8 +501,8 @@ class MainWindow(QMainWindow):
             self.missing_deps_icon.setPixmap(
                 lucide_icon("alert-circle", t_banner["semantic_warning"], 16).pixmap(QSize(16, 16))
             )
-        if hasattr(self, "queue_overview"):
-            self.queue_overview.apply_theme(resolved)
+        if hasattr(self, "active_processing"):
+            self.active_processing.apply_theme(resolved)
         if hasattr(self, "queue_pause_header_btn"):
             self._sync_queue_header_buttons()
         if hasattr(self, "queue_panel"):
@@ -1250,15 +1250,17 @@ class MainWindow(QMainWindow):
         header.setAlignment(header_actions, Qt.AlignmentFlag.AlignVCenter)
         page.addLayout(header)
 
-        self.queue_overview = QueueOverviewBar()
-        self.queue_overview.pause_toggled.connect(self.toggle_queue_paused)
-        page.addWidget(self.queue_overview)
+        self.active_processing = ActiveProcessingCard()
+        self.active_processing.pause_requested.connect(self.pause_processing)
+        self.active_processing.cancel_requested.connect(self.cancel_processing)
+        self.active_processing.set_queue_paused(self.queue_paused)
+        self.download_view = self.active_processing.download_view
+        self.speech_progress = self.active_processing.speech_progress
+        page.addWidget(self.active_processing)
 
         self.queue_panel = JobQueuePanel()
         self.queue_panel.selection_changed.connect(self._update_retry_button)
         self.queue_panel.action_triggered.connect(self._handle_queue_action)
-        self.queue_overview.filter_selected.connect(self.queue_panel.set_filter)
-        self.queue_panel.filter_changed.connect(self.queue_overview.set_active_filter)
         self.retry_analysis_button = self.queue_panel.retry_analysis_button
         self.retry_analysis_button.clicked.connect(self.retry_analysis)
         page.addWidget(self.queue_panel, 0)
@@ -1266,8 +1268,6 @@ class MainWindow(QMainWindow):
         self.logs_panel = CollapsibleLogsPanel(self.export_logs, LOG_DIR / "jobs")
         self.logs_panel.dependencies_requested.connect(lambda: self.show_route("settings.dependencies"))
         self.queue_panel.selection_changed.connect(self._sync_job_activity)
-        self.download_view = self.logs_panel.download_view
-        self.speech_progress = self.logs_panel.speech_progress
         self.live_logs = self.logs_panel.live_logs
         page.addWidget(self.logs_panel, 0)
         page.addStretch(1)
@@ -2464,9 +2464,11 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.worker.deleteLater)
         self.worker_thread.finished.connect(self._worker_finished)
         self.retry_analysis_button.setEnabled(False)
-        self.logs_panel.begin_job(project_id)
+        project = self.database.get_project(project_id)
+        if project:
+            self.active_processing.begin_job(project, project_thumbnail_path(project, self.clip_rows))
         self.show_speech(False)
-        self.show_download(not resume_analysis and is_youtube_url(options.source))
+        self.show_download(not resume_analysis and not options.manual_export and is_youtube_url(options.source))
         self.refresh_all()
         self.queue_panel.select_project(project_id)
         self._log("INFO", initial_stage, project_id=project_id)
@@ -2516,10 +2518,9 @@ class MainWindow(QMainWindow):
 
     def toggle_queue_paused(self, paused: bool) -> None:
         self.queue_paused = bool(paused)
-        self.queue_overview.set_paused(self.queue_paused)
+        self.active_processing.set_queue_paused(self.queue_paused)
         self._sync_queue_header_buttons()
         self._log("INFO", "Queue paused by user." if self.queue_paused else "Queue resumed by user.")
-        self._refresh_queue_overview()
         if not self.queue_paused and not self.worker_thread and not self.speech_utility_active and not self.closing:
             self.dispatch_next_queued_job()
 
@@ -2661,29 +2662,10 @@ class MainWindow(QMainWindow):
     def _log(self, level: str, message: str, *, project_id: str = "") -> None:
         self.logs_panel.add_entry(level, message, project_id=project_id)
 
-    def _refresh_queue_overview(self, stage_message: str = "") -> None:
-        projects = self.project_rows or self.database.projects()
-        msg_lower = stage_message.lower()
-        if self.worker_thread:
-            engine_state = (
-                "Waiting"
-                if any(tok in msg_lower for tok in ("waiting", "gaming mode", "thermal", "cooling", "throttl"))
-                else "Processing"
-            )
-        elif self.queue_paused:
-            engine_state = "Paused"
-        else:
-            engine_state = "Idle"
-        self.queue_overview.update_summary(
-            projects,
-            engine_state=engine_state,
-            profile_name=self.settings.performance().profile,
-            paused=self.queue_paused,
-        )
-
     def pause_processing(self) -> None:
-        if self.worker and self.logs_panel.downloading and not self.pipeline.manager.pause_event.is_set():
+        if self.worker and self.active_processing.downloading and not self.pipeline.manager.pause_event.is_set():
             self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=False, text="Pausing…")
+            self.active_processing.set_actions_enabled(False, text="Pausing…")
             self.download_view.status.setText("Pausing download (preserving partial files)…")
             self._log("INFO", "Pausing active download and preserving partial files…",
                       project_id=self._active_project_id or "")
@@ -2705,21 +2687,24 @@ class MainWindow(QMainWindow):
             self._sync_active_queue_state(max(12, self._active_job_progress), message)
             self._log("INFO", message, project_id=self._active_project_id or "")
             self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=False, tooltip=hint)
+            self.active_processing.set_actions_enabled(False, tooltip=hint)
         elif self.pipeline.manager.is_cancelled():
             self._show_cancelling()
         else:
             self.speech_progress.stage.setText("Preparing inference backend…")
             self.speech_progress.progress_header.set_subtitle("")
             self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=True)
+            self.active_processing.set_actions_enabled(True)
 
     def _show_cancelling(self) -> None:
         message = "Cancelling…"
         self.queue_panel.set_active_job_cancel_state(self._active_project_id, enabled=False, text=message)
-        if self.logs_panel.downloading:
+        self.active_processing.set_actions_enabled(False, text=message)
+        if self.active_processing.downloading:
             self.download_view.stale_timer.stop()
             self.download_view.status.setText("Cancelling download…")
             self.download_view.progress_header.set_indeterminate(True)
-        elif self.logs_panel.transcribing:
+        elif self.active_processing.transcribing:
             self.speech_progress.stage.setText("Cancelling transcription…")
             self.speech_progress.progress_header.set_indeterminate(True)
         self._log("INFO", message, project_id=self._active_project_id or "")
@@ -2736,11 +2721,17 @@ class MainWindow(QMainWindow):
             self._show_cancelling()
 
     def show_download(self, active: bool) -> None:
-        self.logs_panel.set_download(active)
+        summary = self.active_processing.set_download(active)
+        if summary and self._active_project_id:
+            self._log("INFO", summary, project_id=self._active_project_id)
         self.queue_panel.set_download_active(self._active_project_id, active)
 
     def show_speech(self, active: bool) -> None:
-        self.logs_panel.set_speech(active)
+        if not active and self.active_processing.transcribing and self._active_project_id:
+            details = self.speech_progress.diagnostics_summary()
+            if details:
+                self._log("INFO", f"Transcription diagnostics · {details}", project_id=self._active_project_id)
+        self.active_processing.set_speech(active)
 
     def _sync_active_queue_state(self, overall_pct: int, stage_label: str) -> None:
         if not self._active_project_id:
@@ -2755,19 +2746,20 @@ class MainWindow(QMainWindow):
                     row["progress"] = safe_pct
                     row["stage"] = clean_stage
         self.queue_panel.update_project_progress(self._active_project_id, safe_pct, clean_stage)
-        self.logs_panel.update_progress(self._active_project_id, safe_pct, clean_stage)
+        self.active_processing.update_progress(safe_pct, clean_stage)
+        self.logs_panel.update_progress(self._active_project_id, clean_stage)
 
     @Slot(object)
     def on_download_progress(self, progress: DownloadProgress) -> None:
         if (
             self.worker
             and (self.sender() is None or self.sender() is self.worker)
-            and self.logs_panel.downloading
+            and self.active_processing.downloading
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
         ):
             progress = self.download_view.update_transfer(progress)
-            self.download_view.set_elapsed(self.logs_panel.elapsed_seconds())
+            self.download_view.set_elapsed(self.active_processing.download_elapsed())
             overall_pct, op_label, _ = map_download_overall_progress(progress, self._active_job_progress)
             self._sync_active_queue_state(overall_pct, op_label)
 
@@ -2782,7 +2774,7 @@ class MainWindow(QMainWindow):
         if (
             self.worker
             and (self.sender() is None or self.sender() is self.worker)
-            and self.logs_panel.transcribing
+            and self.active_processing.transcribing
             and not getattr(self, "_model_initializing", False)
             and not self.pipeline.manager.cancel_event.is_set()
             and not self.pipeline.manager.pause_event.is_set()
@@ -2801,23 +2793,24 @@ class MainWindow(QMainWindow):
             return
         effective_pct = max(int(value), self._active_job_progress)
         clean_msg = redact(message).partition("\n")[0].strip()
-        if effective_pct >= 12 and self.logs_panel.downloading:
+        if effective_pct >= 12 and self.active_processing.downloading:
             self.show_download(False)
-        if value == 12 and self.worker.options.manual_export is None:
+        if value == 12 and not self.worker.options.manual_export and not self.worker.options.srt_path:
             self.show_speech(True)
-        elif effective_pct >= 40 and self.logs_panel.transcribing:
+        elif effective_pct >= 40 and self.active_processing.transcribing:
             self.show_speech(False)
         self._sync_active_queue_state(effective_pct, clean_msg)
         self._log("INFO", message, project_id=self._active_project_id or "")
-        self._refresh_queue_overview(message)
 
     def on_completed(self, project_id: str, count: int) -> None:
         if self.sender() is not None and self.sender() is not self.worker:
             return
         self._model_initializing = False
-        elapsed_s = self.logs_panel.elapsed_seconds()
+        elapsed_s = self.active_processing.elapsed_seconds()
         self.show_download(False)
         self.show_speech(False)
+        self.active_processing.update_progress(100, "Complete", status="completed")
+        self.active_processing.set_actions_enabled(False)
         self._log("SUCCESS", "All outputs passed MP4 validation.", project_id=project_id)
         self.refresh_all()
         self._show_job_completed_popup(project_id, count, elapsed_s)
@@ -2878,6 +2871,11 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         project = self.database.get_project(project_id)
         status = str(project.get("status") or "") if project else ""
+        if project and project_id == self._active_project_id:
+            self.active_processing.update_progress(
+                self._active_job_progress, str(project.get("stage") or ""), status=status,
+            )
+            self.active_processing.set_actions_enabled(False)
         level = "WARNING" if status in ("cancelled", "rate_limited", "auth_required") else "ERROR"
         self._log(level, message, project_id=project_id)
         self.queue_panel.select_project(project_id)
@@ -2887,6 +2885,7 @@ class MainWindow(QMainWindow):
         self.show_speech(False)
         self._model_initializing = False
         self.queue_panel.set_active_job_cancel_state(None, enabled=True)
+        self.active_processing.finish_job()
         if self.worker_thread:
             self.worker_thread.deleteLater()
         self.worker_thread = None; self.worker = None; self._active_project_id = None
@@ -2896,7 +2895,6 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         self.dispatch_next_queued_job()
         self._update_retry_button()
-        self._refresh_queue_overview()
         self._finish_close()
 
     def refresh_all(self, *, preserve_playback: bool = False) -> None:
@@ -2920,7 +2918,6 @@ class MainWindow(QMainWindow):
             self.project_rows = projects
             self._sync_job_activity()
             self._update_retry_button()
-            self._refresh_queue_overview()
         if not clips_changed:
             return
         busy_ids: set[str] = set()

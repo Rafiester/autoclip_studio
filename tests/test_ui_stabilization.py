@@ -122,8 +122,9 @@ def test_unified_controls_active_job_single_cancel_and_small_window_stability(tm
         win._handle_queue_action("view_activity", pid)
         win.resize(920, 680)
         app.processEvents()
-        assert win.logs_panel.stepper.isVisible()
-        assert win.logs_panel.stepper._last_stages[-1]["state"] == "completed"
+        assert win.logs_panel.technical.isVisible()
+        assert win.active_processing.content.isHidden()
+        assert win.queue_panel._cards[pid]._progress_lbl.text() == "100%"
         assert win.queue_panel.scroll.horizontalScrollBar().maximum() == 0
 
         # Generated Clips at small window (920x680) has zero horizontal scroll & non-overlapping transport

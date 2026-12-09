@@ -1517,50 +1517,17 @@ QPushButton#cancelDownload:hover {{
 }}
 
 /* Queue Pipeline Stepper, Interactive Metrics, Jira-Style Table & Logs */
-QWidget#queueOverviewHost, QWidget#queueTransparent, QStackedWidget#queueStack {{
+QWidget#queueTransparent {{
     background: transparent;
     border: none;
 }}
-QFrame#queueMetricCard {{
+QFrame#queueTableCard, QFrame#queueLogsPanel, QFrame#queueProcessingCard {{
     background: {t["bg_surface"]};
     border: 1px solid {t["border_subtle"]};
     border-radius: {r_lg}px;
 }}
-QFrame#queueMetricCard:hover {{
-    background: {t["bg_nav_hover"]};
-    border-color: {t["border_strong"]};
-}}
-QFrame#queueMetricCard[selected="true"] {{
-    background: {t["brand_selected_bg"]};
-    border: 1px solid {t["border_subtle"]};
-}}
-QFrame#queueMetricCard:focus {{
-    border: 1px solid {t["focus_ring"]};
-    outline: none;
-}}
-QLabel#queueMetricLabel {{
-    color: {t["text_secondary"]};
-    font-size: 12px;
-    font-weight: 400;
-    background: transparent;
-}}
-QLabel#queueMetricValue {{
-    font-family: "{family}";
-    color: {t["text_primary"]};
-    font-size: 18px;
-    font-weight: 500;
-    background: transparent;
-}}
-QLabel#queueEngineStatus {{
-    color: {t["text_secondary"]};
-    font-size: 12px;
-    font-weight: 400;
-    background: transparent;
-}}
-QFrame#queueTableCard, QFrame#queueLogsPanel {{
-    background: {t["bg_surface"]};
-    border: 1px solid {t["border_subtle"]};
-    border-radius: {r_lg}px;
+QFrame#queueProcessingCard {{
+    border-top: 2px solid {t["brand_primary"]};
 }}
 QPushButton#queueLogsToggle {{
     background: transparent;
@@ -1617,22 +1584,6 @@ QLabel#queueOverallPill {{
     font-size: 11px;
     font-weight: 500;
     color: {t["text_secondary"]};
-}}
-QFrame#queueRowDetail {{
-    background: {t["bg_alt_row"]};
-    border: 1px solid {t["border_subtle"]};
-    border-radius: {r_lg}px;
-}}
-QProgressBar#queueMiniProgress {{
-    background: {t["bg_elevated"]};
-    border: none;
-    border-radius: 2px;
-    min-height: 4px;
-    max-height: 4px;
-}}
-QProgressBar#queueMiniProgress::chunk {{
-    background: {t["brand_primary"]};
-    border-radius: 2px;
 }}
 QPushButton#queueErrorCountBadge {{
     background: {t["semantic_danger_bg"]};
@@ -1779,7 +1730,6 @@ QFrame#clipLibraryCard {{
 QFrame#queueRowCard {{
     background: transparent;
     border: none;
-    border-left: 2px solid transparent;
     border-bottom: 1px solid {t["border_subtle"]};
     border-radius: 0px;
 }}
@@ -1806,8 +1756,7 @@ QFrame#queueRowCard:focus {{
     border-bottom-color: {t["focus_ring"]};
 }}
 QFrame#queueRowCard[selected="true"] {{
-    background: {t["bg_alt_row"]};
-    border-left: 2px solid {t["brand_primary"]};
+    background: {t["bg_hover"]};
 }}
 QLabel#scorePill {{
     font-family: {mono_font};

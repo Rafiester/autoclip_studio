@@ -14,7 +14,7 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPlainTextEdit, QProgressBar, QPushButton,
+    QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -27,7 +27,7 @@ from ..download_state import (
     format_preserved_bytes,
 )
 from ..media import is_youtube_url
-from .components import SourceBadge, make_button, sync_button_icon
+from .components import SourceBadge, StageProgressHeader, make_button, sync_button_icon
 from .download_view import DownloadView, format_bytes, format_time
 from .dropdown import configure_rich_combo
 from .icons import lucide_icon
@@ -483,219 +483,6 @@ class _SourceThumbnail(QWidget):
         painter.drawRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
 
 
-class _MetricCard(QFrame):
-    """Layout-driven clickable KPI card immune to QPushButton native padding/height clipping."""
-
-    clicked = Signal()
-
-    def __init__(self, label_text: str, icon_name: str, color_token: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._icon_name = icon_name
-        self._color_token = color_token
-        self._selected = False
-
-        self.setObjectName("queueMetricCard")
-        self.setProperty("selected", "false")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumWidth(0)
-        self.setMinimumHeight(44)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.setAccessibleName(f"Filter by {label_text} jobs")
-
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 6, 10, 6)
-        lay.setSpacing(7)
-        self._icon_lbl = QLabel()
-        self._icon_lbl.setFixedSize(16, 16)
-        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._title_lbl = _ElidedLabel(label_text, objectName="queueMetricLabel")
-        self._title_lbl.setToolTip(label_text)
-        self.value_label = QLabel("0", objectName="queueMetricValue")
-        lay.addWidget(self._icon_lbl)
-        lay.addWidget(self._title_lbl, 1)
-        lay.addWidget(self.value_label)
-        self.apply_theme()
-
-    def set_selected(self, selected: bool) -> None:
-        flag = bool(selected)
-        if self._selected == flag:
-            return
-        self._selected = flag
-        self.setProperty("selected", "true" if flag else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.update()
-
-    def apply_theme(self) -> None:
-        t = theme_manager().tokens
-        self._icon_lbl.setPixmap(
-            lucide_icon(self._icon_name, t[self._color_token], 16).pixmap(
-                QSize(16, 16), self._icon_lbl.devicePixelRatioF()
-            )
-        )
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def keyPressEvent(self, event) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self.clicked.emit()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-
-class QueueOverviewBar(QWidget):
-    """Four equal-width interactive KPI metric cards with an inline engine & performance profile bar."""
-
-    pause_toggled = Signal(bool)
-    filter_selected = Signal(str)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("queueOverviewHost")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self._paused = False
-        self._active_filter = "all"
-        self._engine_tone = ""
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(SPACING["sm"])
-
-        cards_grid = QGridLayout()
-        cards_grid.setContentsMargins(0, 0, 0, 0)
-        cards_grid.setHorizontalSpacing(10)
-        cards_grid.setVerticalSpacing(SPACING["sm"])
-
-        self._counters: dict[str, QLabel] = {}
-        self._metric_cards: dict[str, _MetricCard] = {}
-        specs = (
-            ("processing", "Processing", "activity", "semantic_info"),
-            ("queued", "Queued", "clock", "semantic_warning"),
-            ("completed", "Completed", "check-circle", "semantic_success"),
-            ("failed", "Failed", "alert-circle", "semantic_danger_fg"),
-        )
-        for col, (key, label_text, icon_name, color_token) in enumerate(specs):
-            card = _MetricCard(label_text, icon_name, color_token, parent=self)
-            card.clicked.connect(lambda k=key: self._on_metric_clicked(k))
-            self._counters[key] = card.value_label
-            self._metric_cards[key] = card
-            cards_grid.addWidget(card, 0, col)
-            cards_grid.setColumnStretch(col, 1)
-        root.addLayout(cards_grid)
-
-        # Compact inline informational status row aligned with metric cards
-        status_row = QHBoxLayout()
-        status_row.setContentsMargins(2, 2, 2, 0)
-        status_row.setSpacing(6)
-        self._engine_dot = QFrame()
-        self._engine_dot.setFixedSize(7, 7)
-        self.engine_badge = QLabel("Engine idle", objectName="queueEngineStatus")
-        self._status_sep = QLabel("·", objectName="queueEngineStatus")
-        self.profile_badge = QLabel("Balanced profile", objectName="queueEngineStatus")
-        status_row.addWidget(self._engine_dot, 0, Qt.AlignmentFlag.AlignVCenter)
-        status_row.addWidget(self.engine_badge, 0, Qt.AlignmentFlag.AlignVCenter)
-        status_row.addWidget(self._status_sep, 0, Qt.AlignmentFlag.AlignVCenter)
-        status_row.addWidget(self.profile_badge, 0, Qt.AlignmentFlag.AlignVCenter)
-        status_row.addStretch(1)
-        root.addLayout(status_row)
-
-        # Hidden backward-compatible alias (visible Pause/Resume button lives in page header)
-        self.pause_queue_button = QPushButton("Pause Queue", self)
-        self.pause_queue_button.clicked.connect(self._toggle_pause)
-        self.pause_queue_button.hide()
-
-        self.apply_theme()
-
-    def _on_metric_clicked(self, key: str) -> None:
-        target = "all" if self._active_filter == key else key
-        self.set_active_filter(target)
-        self.filter_selected.emit(target)
-
-    def set_active_filter(self, key: str) -> None:
-        self._active_filter = key
-        for k, card in self._metric_cards.items():
-            card.set_selected(k == key)
-
-    def apply_theme(self, _resolved: str = "") -> None:
-        for card in self._metric_cards.values():
-            card.apply_theme()
-        self._sync_engine_dot()
-
-    def _sync_engine_dot(self) -> None:
-        t = theme_manager().tokens
-        color = {
-            "info": t["semantic_info"],
-            "warning": t["semantic_warning"],
-        }.get(self._engine_tone, t["text_supporting"])
-        self._engine_dot.setStyleSheet(f"background-color: {color}; border: none; border-radius: 3px;")
-
-    def _toggle_pause(self) -> None:
-        self._paused = not self._paused
-        self._sync_pause_button()
-        self.pause_toggled.emit(self._paused)
-
-    def set_paused(self, paused: bool) -> None:
-        self._paused = bool(paused)
-        self._sync_pause_button()
-
-    def _sync_pause_button(self) -> None:
-        self.pause_queue_button.setText("Resume Queue" if self._paused else "Pause Queue")
-
-    def update_summary(
-        self,
-        projects: list[dict[str, Any]],
-        *,
-        engine_state: str,
-        profile_name: str,
-        paused: bool,
-    ) -> None:
-        counts = {"processing": 0, "queued": 0, "completed": 0, "failed": 0}
-        for row in projects:
-            st = str(row.get("status") or "")
-            if st == "processing":
-                counts["processing"] += 1
-            elif st in ("queued", "paused"):
-                counts["queued"] += 1
-            elif st == "completed":
-                counts["completed"] += 1
-            elif st in ("failed", "analysis_failed", "rate_limited", "auth_required"):
-                counts["failed"] += 1
-        for key, label in self._counters.items():
-            text = str(counts[key])
-            if label.text() != text:
-                label.setText(text)
-        self._paused = paused
-        self._sync_pause_button()
-
-        state_label = "Paused" if paused and engine_state == "Idle" else engine_state
-        if state_label in ("Processing", "Active"):
-            self._engine_tone = "info"
-            engine_txt = "Engine processing"
-        elif state_label == "Waiting":
-            self._engine_tone = "warning"
-            engine_txt = "Engine waiting"
-        elif state_label == "Paused":
-            self._engine_tone = "warning"
-            engine_txt = "Queue paused"
-        else:
-            self._engine_tone = ""
-            engine_txt = "Engine idle"
-        self._sync_engine_dot()
-        if self.engine_badge.text() != engine_txt:
-            self.engine_badge.setText(engine_txt)
-        nice_profile = (profile_name or "Balanced").replace("_", " ").title()
-        profile_txt = f"{nice_profile} profile"
-        if self.profile_badge.text() != profile_txt:
-            self.profile_badge.setText(profile_txt)
-
-
 class PipelineStepperWidget(QFrame):
     """Adaptive horizontal stage tracker showing only stages relevant to the job workflow."""
 
@@ -795,6 +582,203 @@ class PipelineStepperWidget(QFrame):
             self._grid.addWidget(chip, index // columns, index % columns)
         for index in range(6):
             self._grid.setColumnStretch(index, int(index < columns))
+
+
+class ActiveProcessingCard(QFrame):
+    """The running job's stage and controls, independent of history selection."""
+
+    pause_requested = Signal()
+    cancel_requested = Signal()
+
+    def __init__(self) -> None:
+        super().__init__(objectName="queueProcessingCard")
+        self._project: dict[str, Any] | None = None
+        self._options: dict[str, Any] = {}
+        self._started_at: float | None = None
+        self._download_started_at: float | None = None
+        self.downloading = False
+        self.transcribing = False
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING["md"], SPACING["sm"], SPACING["md"], SPACING["sm"])
+        root.setSpacing(SPACING["sm"])
+
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel("Active Processing", objectName="cardTitle"))
+        heading.addStretch()
+        self.state = QLabel("Idle", objectName="statusChip")
+        heading.addWidget(self.state)
+        root.addLayout(heading)
+        self.idle_hint = QLabel("No job is currently processing.", objectName="muted", wordWrap=True)
+        root.addWidget(self.idle_hint)
+
+        self.content = QWidget(objectName="queueTransparent")
+        body = QVBoxLayout(self.content)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(SPACING["sm"])
+        identity = QHBoxLayout()
+        self.thumbnail = _SourceThumbnail(64, 42)
+        identity.addWidget(self.thumbnail)
+        project = QVBoxLayout()
+        project.setSpacing(3)
+        self.title = _ElidedLabel("", objectName="sectionHeading")
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        project.addWidget(self.title)
+        source_row = QHBoxLayout()
+        self.source_badge = SourceBadge("YouTube", compact=True)
+        self.output = _ElidedLabel("", objectName="muted")
+        source_row.addWidget(self.source_badge)
+        source_row.addWidget(self.output, 1)
+        project.addLayout(source_row)
+        identity.addLayout(project, 1)
+        body.addLayout(identity)
+
+        self.stepper = PipelineStepperWidget()
+        body.addWidget(self.stepper)
+        self.download_view = DownloadView(embedded=True)
+        self.speech_progress = SpeechProgressView(embedded=True, show_diagnostics=False)
+        self.stage_progress = StageProgressHeader("Preparing job…", accessible_bar_name="Job progress", parent=self)
+        body.addWidget(self.download_view)
+        body.addWidget(self.speech_progress)
+        body.addWidget(self.stage_progress)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.pause_button = make_button("Pause Download", variant="secondary", icon_name="pause")
+        self.cancel_button = make_button("Cancel Job", variant="destructive", icon_name="x")
+        self.pause_button.clicked.connect(self.pause_requested.emit)
+        self.cancel_button.clicked.connect(self.cancel_requested.emit)
+        actions.addWidget(self.pause_button)
+        actions.addWidget(self.cancel_button)
+        body.addLayout(actions)
+
+        root.addWidget(self.content)
+        self.finish_job()
+
+    def set_queue_paused(self, paused: bool) -> None:
+        self.idle_hint.setText("The queue is paused." if paused else "No job is currently processing.")
+
+    def begin_job(self, project: dict[str, Any], thumb_path: str = "") -> None:
+        self._project = project
+        self._options = parse_project_options(project)
+        self._options.setdefault("source", project.get("source") or "")
+        self._started_at = time.monotonic()
+        self.download_view.reset()
+        title = project_display_name(project)
+        self.title.setText(title)
+        self.title.setToolTip(title)
+        self.content.setAccessibleName(title)
+        source_kind, _ = project_source_info(project)
+        self.source_badge.set_source_kind(source_kind)
+        self.thumbnail.set_source(thumb_path, source_kind == "YouTube")
+        media = project_media_summary(project)
+        clips = int(self._options.get("clip_count") or 0)
+        self.output.setText(f"{clips} {'clip' if clips == 1 else 'clips'} · {media}" if clips else media)
+        self.content.show()
+        self.idle_hint.hide()
+        self.set_actions_enabled(True)
+        self.update_progress(int(project.get("progress") or 0), str(project.get("stage") or ""))
+
+    def elapsed_seconds(self) -> float | None:
+        return time.monotonic() - self._started_at if self._started_at is not None else None
+
+    def download_elapsed(self) -> float | None:
+        return time.monotonic() - self._download_started_at if self._download_started_at is not None else None
+
+    def set_download(self, active: bool) -> str:
+        summary = ""
+        if active and not self.downloading:
+            self._download_started_at = time.monotonic()
+        elif not active and self.downloading:
+            sample = self.download_view.snapshot
+            if sample is not None:
+                total = sample.total
+                percent = f"{min(100, 100 * sample.downloaded / total):.1f}%" if total and sample.downloaded is not None else "—"
+                summary = (
+                    f"Transfer summary · {format_bytes(sample.downloaded)} / {format_bytes(total)} ({percent})"
+                    f" · {format_bytes(sample.bytes_per_second, rate=True)} · ETA {format_time(sample.eta_seconds)}"
+                    f" · Elapsed {format_time(self.download_elapsed())}"
+                )
+            self.download_view.stale_timer.stop()
+        self.downloading = active
+        self._sync_progress_view()
+        return summary
+
+    def set_speech(self, active: bool) -> None:
+        if active and not self.transcribing:
+            self.speech_progress.begin()
+        elif not active:
+            self.speech_progress.timer.stop()
+        self.transcribing = active
+        self._sync_progress_view()
+
+    def _sync_progress_view(self) -> None:
+        self.download_view.setVisible(self.downloading)
+        self.speech_progress.setVisible(self.transcribing and not self.downloading)
+        self.stage_progress.setVisible(not self.downloading and not self.transcribing)
+        self.pause_button.setVisible(self.downloading)
+
+    def set_actions_enabled(self, enabled: bool, *, tooltip: str = "", text: str = "Cancel Job") -> None:
+        self.pause_button.setEnabled(enabled)
+        self.cancel_button.setEnabled(enabled)
+        self.cancel_button.setText(text)
+        self.cancel_button.setToolTip(tooltip)
+
+    def update_progress(self, progress: int, stage: str, *, status: str = "processing") -> None:
+        if self._project is None:
+            return
+        stages = compute_pipeline_stages(self._options, status, progress, stage)
+        active = next((item for item in stages if item["state"] in ("running", "waiting", "failed")), None)
+        if not self._options.get("manual_export"):
+            by_key = {entry["key"]: entry for entry in stages}
+            stages = [
+                dict(by_key[key], title=label) if key in by_key else
+                {"key": key, "title": label, "subtitle": "Skipped", "state": "pending"}
+                for key, label in (("download", "Download"), ("transcription", "Transcription"),
+                                   ("analysis", "AI Analysis"), ("rendering", "Rendering"), ("complete", "Complete"))
+            ]
+        if stages != self.stepper._last_stages:
+            self.stepper.set_stages(stages)
+        waiting = active and active["state"] == "waiting"
+        if waiting and status == "processing":
+            self._set_status("Waiting", "warning")
+        else:
+            self._set_status(*_status_chip_style(status))
+        title = "Complete" if status == "completed" else (active["title"] if active else "Preparing job")
+        rendering = re.match(r"Rendering clip \d+/\d+", stage, re.IGNORECASE)
+        self.stage_progress.title_label.setText(rendering[0] if rendering else title)
+        self.stage_progress.percent_label.setText(f"{progress}%")
+        self.stage_progress.bar.setValue(progress * 10)
+        self.stage_progress.bar.setAccessibleDescription(f"{progress}% overall progress")
+
+    def _set_status(self, text: str, tone: str) -> None:
+        if self.state.text() != text:
+            self.state.setText(text)
+        if self.state.property("tone") != tone:
+            self.state.setProperty("tone", tone)
+            self.state.style().unpolish(self.state)
+            self.state.style().polish(self.state)
+
+    def finish_job(self) -> None:
+        self._project = None
+        self._started_at = None
+        self._download_started_at = None
+        self.downloading = self.transcribing = False
+        self.speech_progress.timer.stop()
+        self.download_view.stale_timer.stop()
+        self.content.hide()
+        self.idle_hint.show()
+        self._set_status("Idle", "neutral")
+        self._sync_progress_view()
+
+    def apply_theme(self, resolved: str = "") -> None:
+        self.thumbnail.update()
+        self.source_badge.apply_theme(resolved)
+        self.stepper.apply_theme(resolved)
+        self.download_view.apply_theme(resolved)
+        self.speech_progress.apply_theme(resolved)
+        sync_button_icon(self.pause_button, "pause", "secondary", 14)
+        sync_button_icon(self.cancel_button, "x", "destructive", 14)
 
 
 class ErrorDetailsDialog(QDialog):
@@ -1056,17 +1040,9 @@ class JobRowCard(QFrame):
         prog_lay.setSpacing(3)
         self._status_pill = QLabel("", objectName="statusChip")
         self._progress_lbl = QLabel("", objectName="muted")
-        self._mini_bar = QProgressBar(objectName="queueMiniProgress")
-        self._mini_bar.setRange(0, 100)
-        self._mini_bar.setTextVisible(False)
-        self._mini_bar.hide()
         prog_lay.addStretch(1)
         prog_lay.addWidget(self._status_pill, 0, Qt.AlignmentFlag.AlignLeft)
-        percentage = QHBoxLayout()
-        percentage.setSpacing(5)
-        percentage.addWidget(self._progress_lbl)
-        percentage.addWidget(self._mini_bar, 1)
-        prog_lay.addLayout(percentage)
+        prog_lay.addWidget(self._progress_lbl)
         prog_lay.addStretch(1)
         row.addWidget(prog_host, 0)
 
@@ -1159,9 +1135,6 @@ class JobRowCard(QFrame):
         if clean_stage:
             self.project["stage"] = clean_stage
         self._progress_lbl.setText(f"{safe_pct}%")
-        if self._mini_bar.value() != safe_pct:
-            self._mini_bar.setValue(safe_pct)
-        self._mini_bar.show()
 
     def _emit_primary_action(self) -> None:
         if self._primary_action_key:
@@ -1210,8 +1183,6 @@ class JobRowCard(QFrame):
             self._status_pill.style().polish(self._status_pill)
 
         self._progress_lbl.setText(f"{progress}%")
-        self._mini_bar.setValue(progress)
-        self._mini_bar.setVisible(status == "processing")
         self._progress_lbl.setVisible(status != "queued")
 
         # Output column
@@ -1483,7 +1454,6 @@ class JobQueuePanel(QFrame):
 
     selection_changed = Signal()
     action_triggered = Signal(str, str)
-    filter_changed = Signal(str)
 
     _MAX_TABLE_VIEWPORT_H = 460
 
@@ -1660,7 +1630,6 @@ class JobQueuePanel(QFrame):
         btn = self._filter_buttons.get(key)
         if btn is not None and not btn.isChecked():
             btn.setChecked(True)
-        self.filter_changed.emit(key)
         self._sync_rows()
 
     def _set_filter(self, key: str) -> None:
@@ -1988,11 +1957,7 @@ class CollapsibleLogsPanel(QFrame):
         self._log_dir = log_dir
         self._project: dict[str, Any] | None = None
         self._project_id = ""
-        self._running_id = ""
         self._application_entries: list[tuple[str, str]] = []
-        self._started_at: float | None = None
-        self.downloading = False
-        self.transcribing = False
 
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -2073,19 +2038,12 @@ class CollapsibleLogsPanel(QFrame):
         self.job_title.setTextFormat(Qt.TextFormat.PlainText)
         self.operation = QLabel(objectName="muted", wordWrap=True)
         self.operation.setTextFormat(Qt.TextFormat.PlainText)
-        self.stepper = PipelineStepperWidget()
         job_layout.addWidget(self.job_title)
-        job_layout.addWidget(QLabel("Processing Timeline", objectName="cardTitle"))
-        job_layout.addWidget(self.stepper)
         job_layout.addWidget(self.operation)
-        self.download_view = DownloadView(embedded=True)
-        self.speech_progress = SpeechProgressView(embedded=True)
         self.transfer_label = QLabel(objectName="muted", wordWrap=True)
         self.transfer_label.setTextFormat(Qt.TextFormat.PlainText)
         self.transfer_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        job_layout.addWidget(self.download_view)
         job_layout.addWidget(self.transfer_label)
-        job_layout.addWidget(self.speech_progress)
         self.technical = QPlainTextEdit()
         self.technical.setReadOnly(True)
         self.technical.setAccessibleName("Technical information and troubleshooting")
@@ -2135,7 +2093,7 @@ class CollapsibleLogsPanel(QFrame):
         if project_id == self._project_id:
             self.live_logs.append_entry(level, line)
             self.refresh_count()
-            if _RENDER_ENC_RE.search(message):
+            if _RENDER_ENC_RE.search(message) or message.startswith("Transfer summary · "):
                 self._update_job_content()
 
     def _entries_for(self, project_id: str) -> list[tuple[str, str]]:
@@ -2164,46 +2122,11 @@ class CollapsibleLogsPanel(QFrame):
         self._project = project
         self._update_job_content()
 
-    def begin_job(self, project_id: str) -> None:
-        self._running_id = project_id
-        self._started_at = time.monotonic()
-        self.download_view.reset()
-        self.speech_progress.cancel_button.setEnabled(True)
-
-    def elapsed_seconds(self) -> float | None:
-        return time.monotonic() - self._started_at if self._started_at is not None else None
-
-    def set_download(self, active: bool) -> None:
-        if self.downloading and not active:
-            sample = self.download_view.snapshot
-            if sample is not None and self._running_id:
-                total = sample.total
-                percent = f"{min(100, 100 * sample.downloaded / total):.1f}%" if total and sample.downloaded is not None else "—"
-                self.add_entry(
-                    "INFO",
-                    f"Transfer summary · {format_bytes(sample.downloaded)} / {format_bytes(total)} ({percent})"
-                    f" · {format_bytes(sample.bytes_per_second, rate=True)} · ETA {format_time(sample.eta_seconds)}"
-                    f" · Elapsed {format_time(self.elapsed_seconds())}",
-                    project_id=self._running_id,
-                )
-            self.download_view.stale_timer.stop()
-        self.downloading = active
-        self._update_job_content()
-
-    def set_speech(self, active: bool) -> None:
-        if active and not self.transcribing:
-            self.speech_progress.begin()
-        elif not active:
-            self.speech_progress.timer.stop()
-        self.transcribing = active
-        self._update_job_content()
-
-    def update_progress(self, project_id: str, progress: int, stage: str) -> None:
+    def update_progress(self, project_id: str, stage: str) -> None:
         if self._project and project_id == self._project_id:
-            self._project.update(progress=progress, stage=stage)
-            self._update_job_content(technical=False)
+            self.operation.setText(stage)
 
-    def _update_job_content(self, *, technical: bool = True) -> None:
+    def _update_job_content(self) -> None:
         project = self._project
         self.job_content.setVisible(project is not None)
         if project is None:
@@ -2214,23 +2137,8 @@ class CollapsibleLogsPanel(QFrame):
         stage = redact(str(project.get("stage") or ""))
         progress = int(project.get("progress") or 0)
         stages = compute_pipeline_stages(options, status, progress, stage)
-        if "manual_export" not in options or not options["manual_export"]:
-            by_key = {entry["key"]: entry for entry in stages}
-            stages = [
-                dict(by_key[key], title=title) if key in by_key else
-                {"key": key, "title": title, "subtitle": "Skipped", "state": "pending"}
-                for key, title in (("download", "Download"), ("transcription", "Transcription"),
-                                   ("analysis", "AI Analysis"), ("rendering", "Rendering"), ("complete", "Complete"))
-            ]
-        if stages != self.stepper._last_stages:
-            self.stepper.set_stages(stages)
         self.operation.setText(stage)
         self.job_title.setText(project_display_name(project))
-        is_live = status == "processing" and self._project_id == self._running_id
-        self.download_view.setVisible(is_live and self.downloading)
-        self.speech_progress.setVisible(is_live and self.transcribing)
-        if not technical:
-            return
         dl_state = parse_download_state(project)
         entries = self.live_logs._entries
         transfer = next(
@@ -2240,7 +2148,7 @@ class CollapsibleLogsPanel(QFrame):
         if dl_state and dl_state.downloaded_bytes and not transfer:
             transfer = f"{format_preserved_bytes(dl_state.downloaded_bytes)} preserved on disk"
         self.transfer_label.setText(f"Transfer · {transfer}" if transfer else "")
-        self.transfer_label.setVisible(bool(transfer) and not (is_live and self.downloading))
+        self.transfer_label.setVisible(bool(transfer))
         encoder = next((match[1].strip() for _, line in reversed(entries) if (match := _RENDER_ENC_RE.search(line))), "—")
         source = str(project.get("source") or options.get("source") or "—")
         config = {
@@ -2324,9 +2232,6 @@ class CollapsibleLogsPanel(QFrame):
         icon_name = "chevron-down" if self._expanded else "chevron-right"
         self.toggle_button.setIcon(lucide_icon(icon_name, t["text_secondary"], 14))
         self._search_action.setIcon(lucide_icon("search", t["text_supporting"], 14))
-        self.stepper.apply_theme()
-        self.download_view.apply_theme()
-        self.speech_progress.apply_theme()
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = bool(expanded)

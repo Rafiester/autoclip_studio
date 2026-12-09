@@ -44,9 +44,10 @@ def _clock(seconds: float | None) -> str:
 
 
 class SpeechProgressView(QWidget):
-    def __init__(self, *, embedded: bool = False) -> None:
+    def __init__(self, *, embedded: bool = False, show_diagnostics: bool = True) -> None:
         super().__init__(objectName="downloadView")
         self._embedded = embedded
+        self._show_diagnostics = show_diagnostics
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACING["sm"])
@@ -93,6 +94,8 @@ class SpeechProgressView(QWidget):
         )
         self.labels = self.metrics_grid.labels
         self.values = self.metrics_grid.values
+        if not show_diagnostics:
+            self.labels["GPU / VRAM"].parentWidget().hide()
         layout.addWidget(self.metrics_grid)
 
         self.clock = QElapsedTimer()
@@ -137,6 +140,9 @@ class SpeechProgressView(QWidget):
         if progress.fallback_reason:
             sub_parts.append(progress.fallback_reason)
         self.progress_header.set_subtitle(" · ".join(sub_parts))
+        if not self._show_diagnostics:
+            self.stage.setText("Transcribing audio")
+            self.engine.hide()
         self.bar.setAccessibleDescription("Percentage unavailable" if self.percent.text() == "—" else self.percent.text())
         self.elapsed = progress.elapsed
         self.clock.restart()
@@ -201,6 +207,14 @@ class SpeechProgressView(QWidget):
                 )
             else:
                 self.metrics_grid.set_value("GPU / VRAM", "CUDA active (GPU telemetry unavailable)" if progress.device == "cuda" else "—")
+
+    def diagnostics_summary(self) -> str:
+        parts = [self.engine.text().strip()]
+        for key in ("Audio through", "Elapsed", "Speed / RTF", "GPU / VRAM"):
+            value = self.values[key].text()
+            if value and value != "—":
+                parts.append(f"{self.labels[key].text()} {value}")
+        return " · ".join(part for part in parts if part)
 
     def _tick(self) -> None:
         self.metrics_grid.set_value("Elapsed", _clock(self.elapsed + self.clock.elapsed() / 1000))
