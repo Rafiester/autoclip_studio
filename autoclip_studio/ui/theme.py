@@ -1428,6 +1428,9 @@ QProgressBar::chunk {{
     background: {t["brand_primary"]};
     border-radius: {r_sm}px;
 }}
+QWidget#projectPosSliderPane, QWidget#projectPosPlatformPane, QSlider#captionPositionSlider {{
+    background: transparent;
+}}
 QSlider::groove:horizontal {{
     height: 4px;
     background: {t["border_subtle"]};

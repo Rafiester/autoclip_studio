@@ -19,7 +19,6 @@ from ..captions import (
     TEMPLATE_DEFAULT,
     TEMPLATES,
     FaceZone,
-    estimate_caption_bbox,
     resolve_caption_y_center,
     template_font,
 )
@@ -348,10 +347,7 @@ class OutputSummaryPanel(QFrame):
         spec_row.setContentsMargins(0, 0, 0, 0)
         spec_row.setSpacing(SPACING["sm"])
         self.spec_label = VectorLabel("1080 × 1920 px", objectName="muted")
-        self.note_label = VectorLabel("All Platforms · Face-safe", objectName="helperText")
-        self.note_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         spec_row.addWidget(self.spec_label, 0)
-        spec_row.addWidget(self.note_label, 1)
         body.addLayout(spec_row)
 
         self._body_scroll.setWidget(body_host)
@@ -404,14 +400,12 @@ class OutputSummaryPanel(QFrame):
         *,
         ratio: str,
         resolution_label: str,
-        guide_text: str,
         status_text: str,
         ready: bool,
         has_error: bool,
     ) -> None:
         self.ratio_badge.setText(ratio)
         self.spec_label.setText(resolution_label)
-        self.note_label.setText(guide_text)
         self.status_label.setText(status_text)
         self._status_tone = "danger" if has_error else ("success" if ready else "muted")
         self._sync_status_icon()
@@ -582,14 +576,12 @@ class OutputComposition(QWidget):
         self.setAccessibleName("Interactive output composition and caption position preview")
         self.setToolTip("Click or drag vertically inside the frame to adjust caption height.")
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.image = QImage()
         self.resolution = (1080, 1920)
         self.template = TEMPLATE_DEFAULT
         self.captions_enabled = True
         self.reframe = "auto"
         self.caption_position = DEFAULT_CAPTION_Y_RATIO
         self.avoid_faces = True
-        self.show_safe_area = True
         self.safe_platform = "all"
         self.resolved_y = DEFAULT_CAPTION_Y_RATIO
         self.shifted_by_face = False
@@ -605,7 +597,6 @@ class OutputComposition(QWidget):
 
     def configure(
         self,
-        image: QImage,
         resolution: tuple[int, int],
         template: str,
         reframe: str,
@@ -613,10 +604,8 @@ class OutputComposition(QWidget):
         *,
         captions_enabled: bool | None = None,
         avoid_faces: bool = True,
-        show_safe_area: bool = True,
         safe_platform: str = "all",
     ) -> tuple[float, bool]:
-        self.image = image
         self.resolution = resolution
         if captions_enabled is None:
             self.captions_enabled = bool(template and template in TEMPLATES)
@@ -626,7 +615,6 @@ class OutputComposition(QWidget):
         self.reframe = reframe
         self.caption_position = max(CAPTION_Y_MIN, min(CAPTION_Y_MAX, float(caption_position)))
         self.avoid_faces = bool(avoid_faces)
-        self.show_safe_area = bool(show_safe_area)
         clean_plat = str(safe_platform or "all").strip().lower()
         self.safe_platform = clean_plat if clean_plat in PLATFORM_SAFE_AREAS else "all"
         self.setCursor(Qt.CursorShape.OpenHandCursor if self.captions_enabled else Qt.CursorShape.ArrowCursor)
@@ -696,43 +684,56 @@ class OutputComposition(QWidget):
         frame.moveCenter(bounds.center())
         return frame
 
-    def _paint_speaker_silhouette(self, painter: QPainter, frame: QRectF) -> None:
-        fw, fh = frame.width(), frame.height()
-        bg = QLinearGradient(frame.left(), frame.top(), frame.left(), frame.bottom())
-        bg.setColorAt(0.0, QColor("#181B24"))
-        bg.setColorAt(1.0, QColor("#101218"))
-        painter.fillRect(frame, bg)
+    def _paint_speakers(self, painter: QPainter, frame: QRectF) -> None:
+        backdrop = QLinearGradient(frame.topLeft(), frame.bottomRight())
+        backdrop.setColorAt(0, QColor("#466969"))
+        backdrop.setColorAt(1, QColor("#182D38"))
+        painter.fillRect(frame, backdrop)
+        faces = self._face_boxes()
+        for index, (left, top, right, bottom) in enumerate(faces):
+            painter.save()
+            if len(faces) == 2:
+                half = frame.height() / 2
+                painter.setClipRect(QRectF(frame.left(), frame.top() + index * half, frame.width(), half),
+                                    Qt.ClipOperation.IntersectClip)
+            painter.translate(frame.left() + frame.width() * (left + right) / 2,
+                              frame.top() + frame.height() * (top + bottom) / 2)
+            scale = min(frame.width() * (right - left) / 36, frame.height() * (bottom - top) / 44)
+            painter.scale(scale, scale)
+            painter.setPen(Qt.PenStyle.NoPen)
 
-        silhouette = QColor("#272C3B")
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(silhouette)
-        if self.reframe == "split_screen":
-            for cy_head, y_bot in ((0.20, 0.49), (0.69, 0.98)):
-                head_r = min(fw * 0.12, fh * 0.095)
-                painter.drawEllipse(QPointF(frame.center().x(), frame.top() + fh * cy_head), head_r, head_r * 1.1)
-                torso = QPainterPath()
-                top_y = frame.top() + fh * (cy_head + 0.11)
-                bot_y = frame.top() + fh * y_bot
-                torso.moveTo(frame.left() + fw * 0.20, bot_y)
-                torso.quadTo(frame.left() + fw * 0.24, top_y, frame.left() + fw * 0.40, top_y)
-                torso.lineTo(frame.left() + fw * 0.60, top_y)
-                torso.quadTo(frame.left() + fw * 0.76, top_y, frame.left() + fw * 0.80, bot_y)
-                torso.closeSubpath()
-                painter.drawPath(torso)
-        else:
-            box = _MOCK_SINGLE_FACE
-            head_w = min(fw * (box[2] - box[0]), fh * (box[3] - box[1]) * 0.88)
-            head_h = fh * (box[3] - box[1]) * 0.90
-            head_rect = QRectF(0.0, 0.0, head_w, head_h)
-            head_rect.moveCenter(QPointF(frame.center().x(), frame.top() + fh * (box[1] + box[3]) * 0.48))
-            painter.drawEllipse(head_rect)
-            torso = QPainterPath()
-            torso.moveTo(frame.left() + fw * 0.18, frame.top() + fh * 0.93)
-            torso.quadTo(frame.left() + fw * 0.20, frame.top() + fh * 0.56, frame.left() + fw * 0.39, frame.top() + fh * 0.50)
-            torso.lineTo(frame.left() + fw * 0.61, frame.top() + fh * 0.50)
-            torso.quadTo(frame.left() + fw * 0.80, frame.top() + fh * 0.56, frame.left() + fw * 0.82, frame.top() + fh * 0.93)
-            torso.closeSubpath()
-            painter.drawPath(torso)
+            shirt = QPainterPath()
+            shirt.moveTo(-40, 91)
+            shirt.cubicTo(-39, 43, -35, 29, -13, 24)
+            shirt.quadTo(0, 18, 13, 24)
+            shirt.cubicTo(35, 29, 39, 43, 40, 91)
+            shirt.closeSubpath()
+            painter.fillPath(shirt, QColor("#253D58"))
+            painter.setBrush(QColor("#B87857"))
+            painter.drawRoundedRect(QRectF(-8, 9, 16, 21), 7, 7)
+            painter.drawEllipse(QRectF(-19, -10, 38, 19))
+            painter.setBrush(QColor("#302326"))
+            painter.drawEllipse(QRectF(-17, -24, 34, 40))
+            skin = QLinearGradient(-14, 0, 15, 7)
+            skin.setColorAt(0, QColor("#F1BC8D"))
+            skin.setColorAt(1, QColor("#CE8D6B"))
+            painter.setBrush(skin)
+            painter.drawRoundedRect(QRectF(-15, -16, 30, 37), 14, 15)
+            hair = QPainterPath()
+            hair.moveTo(-16, -3)
+            hair.cubicTo(-26, -31, 14, -34, 18, -15)
+            hair.quadTo(16, -9, 14, -4)
+            hair.quadTo(12, -12, 5, -15)
+            hair.quadTo(-5, -8, -16, -9)
+            painter.fillPath(hair, QColor("#302326"))
+            painter.setBrush(QColor("#34242B"))
+            for eye_x in (-6, 6):
+                painter.drawEllipse(QPointF(eye_x, -1), 1.5, 1.2)
+            painter.setPen(QPen(QColor("#99544D"), 1.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            smile = QPainterPath(QPointF(-4, 10))
+            smile.quadTo(0, 14, 5, 9)
+            painter.drawPath(smile)
+            painter.restore()
 
     def paintEvent(self, _event) -> None:
         t = theme_manager().tokens
@@ -756,118 +757,11 @@ class OutputComposition(QWidget):
         clip.addRoundedRect(frame, 8, 8)
         painter.setClipPath(clip)
 
-        if not self.image.isNull():
-            painter.fillRect(frame, QColor(t["bg_surface"]))
-            iw, ih = self.image.width(), self.image.height()
-            if iw > 0 and ih > 0:
-                fit = self.reframe == "fit_original"
-                factor = min(frame.width() / iw, frame.height() / ih) if fit else max(frame.width() / iw, frame.height() / ih)
-                target = QRectF(0.0, 0.0, iw * factor, ih * factor)
-                target.moveCenter(frame.center())
-                painter.drawImage(target, self.image)
-        else:
-            self._paint_speaker_silhouette(painter, frame)
-
+        self._paint_speakers(painter, frame)
         fw, fh = frame.width(), frame.height()
-
-        if self.reframe == "split_screen":
-            painter.setPen(QPen(QColor(t["brand_accent"]), 1.0, Qt.PenStyle.DashLine))
-            painter.drawLine(QPointF(frame.left(), frame.center().y()), QPointF(frame.right(), frame.center().y()))
-
-        # Face-safe zones
-        face_pen = QPen(QColor("#5EC2FF" if self.avoid_faces else "#7D8599"), 1.2, Qt.PenStyle.DashLine)
-        face_font = QFont(self.font())
-        face_font.setPixelSize(10)
-        face_font.setWeight(QFont.Weight.Medium)
-        for idx_f, fbox in enumerate(self._face_boxes()):
-            face_rect = QRectF(
-                frame.left() + fw * fbox[0],
-                frame.top() + fh * fbox[1],
-                fw * (fbox[2] - fbox[0]),
-                fh * (fbox[3] - fbox[1]),
-            )
-            painter.setPen(face_pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(face_rect, 6, 6)
-            if idx_f == 0:
-                painter.setFont(face_font)
-                draw_vector_text(
-                    painter,
-                    QRectF(face_rect.left() + 2, max(frame.top() + 2, face_rect.top() - 15), max(72.0, face_rect.width()), 14.0),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    "Face Zone" if self.avoid_faces else "Face Zone (Ignored)",
-                    color=face_pen.color(),
-                )
-
-        # Platform Safe-Area UI Guides (portrait & aspect-aware preview overlay)
-        if self.show_safe_area:
-            safe = PLATFORM_SAFE_AREAS.get(self.safe_platform, PLATFORM_SAFE_AREAS["all"])
-            is_portrait = self.resolution[1] >= self.resolution[0]
-            top_frac = safe.top if is_portrait else 0.06
-            bot_frac = safe.bottom if is_portrait else 0.11
-            right_frac = safe.right if is_portrait else 0.06
-            left_frac = safe.left if is_portrait else 0.04
-            right_rail_top = safe.right_rail_top if is_portrait else 0.35
-
-            danger_fill = QColor(229, 57, 53, 42)
-            danger_pen = QPen(QColor(255, 90, 79, 145), 1.0, Qt.PenStyle.DashLine)
-            top_h = fh * top_frac
-            bot_h = fh * bot_frac
-            bot_top = frame.bottom() - bot_h
-            right_w = fw * right_frac
-            rail_y = frame.top() + fh * right_rail_top
-            painter.fillRect(QRectF(frame.left(), frame.top(), fw, top_h), danger_fill)
-            painter.fillRect(QRectF(frame.left(), bot_top, fw, bot_h), danger_fill)
-            painter.fillRect(
-                QRectF(frame.right() - right_w, rail_y, right_w, max(0.0, bot_top - rail_y)),
-                danger_fill,
-            )
-
-            safe_box = QRectF(
-                frame.left() + fw * left_frac,
-                frame.top() + top_h,
-                fw * (1.0 - left_frac - right_frac),
-                max(20.0, fh - top_h - bot_h),
-            )
-            painter.setPen(danger_pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(safe_box)
-
-            guide_font = QFont(self.font())
-            guide_font.setPixelSize(10)
-            guide_font.setWeight(QFont.Weight.Medium)
-            painter.setFont(guide_font)
-            guide_color = QColor("#FFB4AE")
-            if top_h >= 16:
-                draw_vector_text(
-                    painter,
-                    QRectF(frame.left() + 8, frame.top() + 2, fw - 16, max(14.0, top_h - 4)),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    f"{safe.label} · Safe Area",
-                    color=guide_color,
-                )
-            if bot_h >= 18:
-                draw_vector_text(
-                    painter,
-                    QRectF(frame.left() + 8, bot_top + 3, fw - 16, 16),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    "Platform UI Zone",
-                    color=guide_color,
-                )
-
-        # User requested Y hairline when face-avoidance shifted resolved position
-        if self.captions_enabled and abs(self.resolved_y - self.caption_position) > 0.01:
-            pref_py = frame.top() + fh * self.caption_position
-            painter.setPen(QPen(QColor(255, 255, 255, 90), 1.0, Qt.PenStyle.DotLine))
-            painter.drawLine(QPointF(frame.left() + 8, pref_py), QPointF(frame.right() - 8, pref_py))
 
         template = TEMPLATES.get(self.template) if self.captions_enabled else None
         if template:
-            w_res, h_res = self.resolution
-            if w_res <= 0 or h_res <= 0:
-                w_res, h_res = 1080, 1920
-            box_w_norm, box_h_norm = estimate_caption_bbox(template.sample, template, w_res, h_res)
-            cap_w, cap_h = fw * box_w_norm, fh * box_h_norm
             cap_cy = frame.top() + fh * self.resolved_y
 
             font = QFont(template_font(template))
@@ -914,11 +808,6 @@ class OutputComposition(QWidget):
             painter.strokePath(shape, outline)
             painter.fillPath(shape, fill)
 
-            guide_x = frame.left() + (fw * 0.065 if template.alignment in (1, 4, 7) else (fw - cap_w) * 0.5)
-            guide_rect = QRectF(guide_x, cap_cy - cap_h * 0.5, cap_w, cap_h)
-            painter.setPen(QPen(QColor("#5FE3B4" if not self.shifted_by_face else "#FFD45A"), 1.0, Qt.PenStyle.SolidLine))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(guide_rect, 4, 4)
         painter.restore()
 
         painter.setBrush(Qt.BrushStyle.NoBrush)

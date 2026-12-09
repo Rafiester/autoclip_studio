@@ -79,8 +79,9 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
         window.set_source_tab(1)
         source = tmp_path / "source.mp4"
         source.touch()
+        dummy_preview = window.project_composition.grab().toImage()
         window.local_source_input.setText(str(source))
-        assert window.project_composition.image.isNull()
+        assert window.project_composition.grab().toImage() == dummy_preview
         composition_height = window.project_composition.height()
         for resolution, (button, *_) in window.project_formats.cards.items():
             button.click()
@@ -105,7 +106,7 @@ def test_layout_choices_and_submission_snapshot(app, monkeypatch, tmp_path):
         app.processEvents()
         assert window.template_combo.isVisible() and not window.template_combo.isEnabled()
         assert window.template_combo.currentText() == "Clean"
-        assert not window.project_composition.template
+        assert not window.project_composition.captions_enabled
         assert window.captions.mapTo(window.project_creative_pair, QPoint()).y() == checkbox_y_before
         assert window.project_creative_pair.height() == pair_h_before
         window.captions.setChecked(True)

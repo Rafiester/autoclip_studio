@@ -1006,16 +1006,13 @@ class MainWindow(QMainWindow):
         self._project_caption_form.addRow(template_lbl, self.template_combo)
         self._project_caption_form.addRow(anim_lbl, self._caption_anim_box)
 
-        auto_layout.addWidget(QFrame(objectName="divider"))
-
         # Bottom section — Caption Positioning
         pos_header = QHBoxLayout()
         pos_header.setContentsMargins(0, 0, 0, 0)
         pos_header.setSpacing(SPACING["sm"])
         pos_header.addWidget(VectorLabel("Caption positioning", objectName="projectSubheading"), 0, Qt.AlignmentFlag.AlignVCenter)
         pos_header.addStretch(1)
-        self.reset_caption_position_btn = QPushButton("Reset to Default", objectName="compactButton")
-        self.reset_caption_position_btn.setFixedHeight(26)
+        self.reset_caption_position_btn = make_button("Reset to Default", variant="secondary")
         self.reset_caption_position_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_caption_position_btn.setAccessibleName("Reset caption position to default")
         self.reset_caption_position_btn.setToolTip("Restore default 73% chest height, face avoidance, and safe area guide.")
@@ -1026,12 +1023,12 @@ class MainWindow(QMainWindow):
         pos_left = QWidget(objectName="projectPosSliderPane")
         pos_left_lay = QVBoxLayout(pos_left)
         pos_left_lay.setContentsMargins(0, 0, 0, 0)
-        pos_left_lay.setSpacing(6)
+        pos_left_lay.setSpacing(SPACING["xs"])
         slider_hdr = QHBoxLayout()
         slider_hdr.setContentsMargins(0, 0, 0, 0)
         slider_hdr.setSpacing(8)
         slider_field_lbl = VectorLabel("Vertical position", objectName="projectFieldLabel")
-        self.caption_y_value_label = VectorLabel("73%", objectName="projectSummaryValue")
+        self.caption_y_value_label = VectorLabel("73%", objectName="projectFieldLabel")
         self.caption_y_value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         slider_hdr.addWidget(slider_field_lbl)
         slider_hdr.addStretch(1)
@@ -1041,7 +1038,8 @@ class MainWindow(QMainWindow):
         self.caption_y_slider.setRange(round(CAPTION_Y_MIN * 100), round(CAPTION_Y_MAX * 100))
         self.caption_y_slider.setSingleStep(1)
         self.caption_y_slider.setPageStep(5)
-        self.caption_y_slider.setFixedHeight(32)
+        self.caption_y_slider.setObjectName("captionPositionSlider")
+        self.caption_y_slider.setFixedHeight(34)
         self.caption_y_slider.setAccessibleName("Caption vertical position slider")
         self.caption_y_slider.setToolTip("Adjust vertical caption placement (default 73% sits below speaker faces).")
         slider_field_lbl.setBuddy(self.caption_y_slider)
@@ -1050,9 +1048,9 @@ class MainWindow(QMainWindow):
         pos_right = QWidget(objectName="projectPosPlatformPane")
         pos_right_lay = QVBoxLayout(pos_right)
         pos_right_lay.setContentsMargins(0, 0, 0, 0)
-        pos_right_lay.setSpacing(6)
+        pos_right_lay.setSpacing(SPACING["xs"])
         platform_lbl = VectorLabel("Platform guide", objectName="projectFieldLabel")
-        self.caption_safe_platform_combo = configure_input(QComboBox())
+        self.caption_safe_platform_combo = configure_rich_combo(configure_input(QComboBox()))
         self.caption_safe_platform_combo.setFixedHeight(34)
         self.caption_safe_platform_combo.setAccessibleName("Platform safe area preset")
         self.caption_safe_platform_combo.setToolTip("Select target platform UI safe-area bounds for placement and preview.")
@@ -1062,23 +1060,30 @@ class MainWindow(QMainWindow):
         pos_right_lay.addWidget(platform_lbl)
         pos_right_lay.addWidget(self.caption_safe_platform_combo)
 
-        self.project_pos_pair = ResponsiveProjectPair(
-            pos_left, pos_right, breakpoint=520, stretches=(1, 1),
-        )
-        auto_layout.addWidget(self.project_pos_pair)
-
         self.caption_avoid_faces_check = QCheckBox("Avoid Covering Faces")
         self.caption_avoid_faces_check.setToolTip(
             "Uses detected face tracking zones to keep subtitles clear of visible speakers."
         )
         self.caption_safe_area_check = QCheckBox("Show Platform Safe Area")
         self.caption_safe_area_check.setToolTip(
-            "Overlays platform UI bounds in the composition preview (never burned into export)."
+            "Show the selected platform’s safe vertical range below these controls."
         )
-        self.caption_pos_toggles_row = ResponsiveSubtitleRow(
-            self.caption_avoid_faces_check, self.caption_safe_area_check,
+        for column, checkbox in (
+            (pos_left_lay, self.caption_avoid_faces_check),
+            (pos_right_lay, self.caption_safe_area_check),
+        ):
+            row = QFrame(objectName="captionAnimationRow")
+            row.setFixedHeight(34)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(10, 0, 10, 0)
+            row_layout.addWidget(checkbox)
+            row_layout.addStretch(1)
+            column.addWidget(row)
+
+        self.project_pos_pair = ResponsiveProjectPair(
+            pos_left, pos_right, breakpoint=520, stretches=(1, 1),
         )
-        auto_layout.addWidget(self.caption_pos_toggles_row)
+        auto_layout.addWidget(self.project_pos_pair)
 
         self.set_project_caption_positioning(*self.settings.caption_positioning())
         self.caption_y_slider.valueChanged.connect(self._on_project_caption_positioning_changed)
@@ -1176,7 +1181,6 @@ class MainWindow(QMainWindow):
         self.project_output_spec = self.project_output_panel.spec_label
         self.project_composition = self.project_output_panel.composition
         self.project_composition.caption_y_picked.connect(self._on_preview_caption_y_picked)
-        self.project_output_note = self.project_output_panel.note_label
         self.project_readiness = self.project_output_panel.status_label
         self.project_footer = self.project_output_panel
 
@@ -2152,27 +2156,17 @@ class MainWindow(QMainWindow):
         y_ratio, avoid_faces, show_safe, safe_platform = self.project_caption_positioning()
         captions_enabled = self.captions.isChecked()
         resolved_y, shifted = self.project_composition.configure(
-            preview.thumbnail.image, tuple(map(int, resolution.split("x"))),
+            tuple(map(int, resolution.split("x"))),
             self.template_combo.currentText(),
             str(self.reframe_combo.currentData() or "auto"),
             y_ratio,
             captions_enabled=captions_enabled,
             avoid_faces=avoid_faces,
-            show_safe_area=show_safe,
             safe_platform=safe_platform,
         )
         if hasattr(self, "caption_y_value_label"):
             self.caption_y_value_label.setText(f"{round(y_ratio * 100)}%")
         platform_label = PLATFORM_SAFE_AREAS.get(safe_platform, PLATFORM_SAFE_AREAS["all"]).label
-        if not captions_enabled:
-            guide_text = "Captions off"
-        elif shifted:
-            guide_text = f"Auto {round(resolved_y * 100)}% · Face-safe"
-        elif avoid_faces:
-            guide_text = f"{platform_label} · {round(resolved_y * 100)}% · Face-safe"
-        else:
-            guide_text = f"{platform_label} · {round(resolved_y * 100)}% · Manual Y"
-        self.project_output_note.setText(guide_text)
         if hasattr(self, "caption_status_note"):
             if captions_enabled:
                 if shifted:
@@ -2188,6 +2182,15 @@ class MainWindow(QMainWindow):
                 self.caption_status_note.setText(
                     "Captions disabled for export. Template and positioning preferences are preserved."
                 )
+        if show_safe and hasattr(self, "caption_status_note"):
+            safe = PLATFORM_SAFE_AREAS.get(safe_platform, PLATFORM_SAFE_AREAS["all"])
+            if self.project_composition.resolution[1] >= self.project_composition.resolution[0]:
+                top, bottom = safe.top, safe.bottom
+            else:
+                top, bottom = 0.06, 0.11
+            self.caption_status_note.setText(
+                f"{self.caption_status_note.text()}  Safe vertical range {top:.0%} to {1 - bottom:.0%}."
+            )
         if preview is self.local_preview and preview.state == "failed":
             error = error or "Choose a readable local video."
         if mode_key in {"most_replayed", "hybrid"} and (_source and not _youtube or self._project_replay_unavailable()):
@@ -2213,7 +2216,6 @@ class MainWindow(QMainWindow):
             self.project_output_panel.update_summary(
                 ratio=ratio,
                 resolution_label=f"{resolution.replace('x', ' × ')} px",
-                guide_text=guide_text,
                 status_text=status,
                 ready=bool(_source and not error and preview.state == "ready"),
                 has_error=bool(error and _source),

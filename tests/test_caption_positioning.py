@@ -139,7 +139,7 @@ def test_safe_areas_never_leak_into_ass_and_render_clip_forwards_face_regions(tm
 
 
 def test_caption_positioning_ui_controls_persist_and_reset(tmp_path: Path, monkeypatch) -> None:
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QApplication
     from autoclip_studio.database import Database
     from autoclip_studio.gui import MainWindow
 
@@ -155,17 +155,17 @@ def test_caption_positioning_ui_controls_persist_and_reset(tmp_path: Path, monke
     win = MainWindow()
     try:
         assert store.caption_positioning() == (0.73, True, True, "all")
-        win.caption_library.y_slider.setValue(64)
-        win.caption_library.avoid_faces_check.setChecked(False)
-        win.caption_library.safe_platform_combo.setCurrentIndex(win.caption_library.safe_platform_combo.findData("tiktok"))
-        win.caption_library.safe_area_check.setChecked(False)
+        win.caption_y_slider.setValue(64)
+        win.caption_avoid_faces_check.setChecked(False)
+        win.caption_safe_platform_combo.setCurrentIndex(win.caption_safe_platform_combo.findData("tiktok"))
+        win.caption_safe_area_check.setChecked(False)
         assert store.caption_positioning() == (0.64, False, False, "tiktok")
-        assert not win.caption_library.safe_platform_combo.isEnabled()
+        assert "Safe vertical range" not in win.caption_status_note.text()
 
-        win.caption_library.reset_positioning_defaults()
+        win.reset_caption_position_btn.click()
         assert store.caption_positioning() == (0.73, True, True, "all")
 
-        win.caption_library.y_slider.setValue(79)
+        win.caption_y_slider.setValue(79)
     finally:
         win.close()
 
@@ -173,11 +173,10 @@ def test_caption_positioning_ui_controls_persist_and_reset(tmp_path: Path, monke
     assert reloaded.caption_positioning()[0] == 0.79
 
     monkeypatch.setattr("autoclip_studio.gui.SettingsStore", lambda: reloaded)
-    monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
     win2 = MainWindow()
     try:
-        assert round(win2.caption_library.positioning_preferences()[0], 2) == 0.79
-        win2.reset_all_settings()
+        assert round(win2.project_caption_positioning()[0], 2) == 0.79
+        win2.reset_caption_position_btn.click()
         assert reloaded.caption_positioning() == (0.73, True, True, "all")
     finally:
         win2.close()
