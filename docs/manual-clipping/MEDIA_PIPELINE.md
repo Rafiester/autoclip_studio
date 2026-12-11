@@ -10,6 +10,8 @@ Click the timeline to seek and set the anchor. Shift-click another position to h
 
 Selected Clips and the native player sit above the full-width timeline. Drag the vertical divider to adjust their widths and the horizontal divider to give the timeline more height. The compact toolbar directly above the ruler provides selection, history, zoom, track display, and **Proceed to Editing**.
 
+After zooming in, drag the scrollbar below the tracks to move through the recording. Horizontal wheel or trackpad input and **Shift + mouse wheel** also pan. Track labels stay fixed, and panning preserves the playhead, selection anchor, and clip ranges. **Fit** restores the full source view. **Ctrl + mouse wheel** still zooms.
+
 Visible thumbnails are debounced and requested in batches of at most nine timestamps, with one worker and a memory cache of up to 72 images. Waveform is off by default and uses one managed FFmpeg process to downsample the first audio track to mono at 4 kHz and report at most 2,400 peak bins. Waveform and thumbnails create no disk cache. The viewport uses the fixed whole-source waveform envelope, so visual detail does not improve at deep zoom. These tasks are cancellable and discard obsolete results.
 
 ## Cutting and export

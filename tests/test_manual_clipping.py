@@ -1,8 +1,9 @@
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionSlider
 
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.database import Database
@@ -142,6 +143,65 @@ def test_timeline_shift_click_anchor_and_scrolled_mapping(app, tmp_path) -> None
         timeline.close()
 
 
+def test_scrollbar_tracks_zoom_and_preserves_selection(app, tmp_path):
+    state = SelectionState()
+    duration = 3 * 60 * 60 * 1000
+    state.reset_source(MediaSource(tmp_path / "recording.mp4", duration))
+    timeline = ManualTimeline(state)
+    timeline.set_duration(duration)
+    timeline.resize(1000, 240)
+    timeline.show()
+    try:
+        canvas, scroll = timeline.canvas, timeline.scroll
+        assert scroll.isHidden()
+        timeline.set_position(1000)
+        state.start_ms, state.end_ms = 500, 2500
+        canvas.selection_anchor_ms = 500
+        timeline.zoom_in.click()
+        assert not scroll.isHidden()
+        assert scroll.maximum() == scroll.pageStep() == duration // 2
+        app.processEvents()
+        option = QStyleOptionSlider()
+        scroll.initStyleOption(option)
+        thumb = scroll.style().subControlRect(QStyle.ComplexControl.CC_ScrollBar, option,
+                                              QStyle.SubControl.SC_ScrollBarSlider, scroll)
+        assert not thumb.isEmpty()
+        right = QPoint(scroll.width() - 2, thumb.center().y())
+        QTest.mousePress(scroll, Qt.MouseButton.LeftButton, pos=thumb.center())
+        QTest.mouseMove(scroll, right)
+        QTest.mouseRelease(scroll, Qt.MouseButton.LeftButton, pos=right)
+        assert canvas.origin_ms == duration // 2
+        assert canvas._ms(canvas.width() - 1) == duration
+        timeline.zoom_in.click()
+        assert scroll.maximum() == 3 * duration // 4
+        assert scroll.pageStep() == duration // 4
+        assert canvas.origin_ms == 5 * duration // 8
+        timeline.resize(640, 210)
+        app.processEvents()
+        assert canvas.origin_ms == 5 * duration // 8
+        event = QWheelEvent(QPointF(200, 70), QPointF(200, 70), QPoint(), QPoint(0, -120),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.ShiftModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(canvas, event)
+        assert event.isAccepted() and canvas.origin_ms > 5 * duration // 8
+        scroll.setValue(0)
+        assert canvas.origin_ms == 0
+        assert (canvas.playhead_ms, canvas.selection_anchor_ms, state.start_ms, state.end_ms) == (1000, 500, 500, 2500)
+        assert not state.undo_stack
+        timeline.fit.click()
+        assert scroll.isHidden() and canvas.origin_ms == 0 and canvas.span_ms == duration
+
+        duration *= 1000
+        state.reset_source(MediaSource(tmp_path / "long-clock.mp4", duration))
+        timeline.set_duration(duration)
+        timeline.zoom_in.click()
+        assert scroll.maximum() == scroll.pageStep() == 1_000_000_000
+        scroll.setValue(scroll.maximum())
+        assert canvas._ms(canvas.width() - 1) == duration
+    finally:
+        timeline.close()
+
+
 def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) -> None:
     settings = SettingsStore(tmp_path / "settings.json")
     monkeypatch.setattr(settings, "api_key", lambda *_: "")
@@ -167,6 +227,8 @@ def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) 
 
         # A fixture supplies source timing without loading media or running the AI pipeline.
         source = MediaSource(tmp_path / "fixture.mp4", 120_000, 1280, 720, 25)
+        monkeypatch.setattr(workspace.timeline_media, "set_source", lambda _source: None)
+        monkeypatch.setattr(workspace.preview, "seek", lambda _position: None)
         workspace._loaded(source)
         monkeypatch.setattr(type(workspace.preview), "seekable", property(lambda _preview: True))
         workspace.refresh()
@@ -251,6 +313,23 @@ def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) 
         app.processEvents()
         assert workspace.upper_splitter.sizes()[0] > left_width
         assert not window.database.projects()
+        filename = "A very long recording " * 12 + ".mp4"
+        toolbar = workspace.source_info.parentWidget().parentWidget()
+        workspace.source_info.setText("Short.mp4")
+        app.processEvents()
+        original_height = toolbar.height()
+        workspace.source_info.setText(filename)
+        app.processEvents()
+        assert toolbar.height() == original_height
+        assert workspace.source_info.text().endswith("…")
+        assert workspace.source_info.toolTip() == filename
+        window.resize(760, 560)
+        app.processEvents()
+        compact_text = workspace.source_info.text()
+        window.resize(1100, 750)
+        app.processEvents()
+        assert workspace.source_info.text() != compact_text
+        assert workspace.source_info.toolTip() == filename
     finally:
         window.close()
         app.processEvents()

@@ -2,9 +2,9 @@
 
 from math import ceil, floor, log10
 
-from PySide6.QtCore import QLineF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QSignalBlocker, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QApplication, QCheckBox, QScrollBar, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QHBoxLayout, QScrollBar, QSizePolicy, QVBoxLayout, QWidget
 
 from ...manual_project import SelectionState, timestamp
 from ..components import make_button
@@ -17,6 +17,7 @@ class TimelineCanvas(QWidget):
     marks_changed = Signal(int, int)
     clip_activated = Signal(str)
     zoom_requested = Signal(int)
+    pan_requested = Signal(float)
     tracks_changed = Signal()
 
     RULER = 30
@@ -240,11 +241,21 @@ class TimelineCanvas(QWidget):
             self.seek_requested.emit(ms)
 
     def wheelEvent(self, event) -> None:
-        if self.seekable and event.modifiers() & Qt.KeyboardModifier.ControlModifier and event.angleDelta().y():
-            self.zoom_requested.emit(1 if event.angleDelta().y() > 0 else -1)
-            event.accept()
+        angle, pixel = event.angleDelta(), event.pixelDelta()
+        shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        if self.seekable and event.modifiers() & Qt.KeyboardModifier.ControlModifier and angle.y():
+            self.zoom_requested.emit(1 if angle.y() > 0 else -1)
+        elif self.state.project.source and self.span_ms < self.state.project.source.duration_ms and (
+            pixel.x() or angle.x() or (shift and (pixel.y() or angle.y()))
+        ):
+            fraction = (pixel.x() or (pixel.y() if shift else 0)) / self._time_width()
+            if not fraction:
+                fraction = (angle.x() or angle.y()) / 1200
+            self.pan_requested.emit(-fraction)
         else:
             event.ignore()
+            return
+        event.accept()
 
 
 class ManualTimeline(QWidget):
@@ -274,9 +285,16 @@ class ManualTimeline(QWidget):
         self.display_controls = (self.zoom_out, self.zoom_in, self.fit, thumbnails, waveform)
         layout.addWidget(self.canvas, 1)
         self.scroll = QScrollBar(Qt.Orientation.Horizontal)
+        self.scroll.setObjectName("manualTimelineScroll")
         self.scroll.setAccessibleName("Pan zoomed timeline")
+        self.scroll.setToolTip("Pan the timeline. You can also use Shift + mouse wheel.")
+        self.scroll.setMinimumHeight(14)
         self.scroll.valueChanged.connect(self._pan)
-        layout.addWidget(self.scroll)
+        scroll_row = QHBoxLayout()
+        scroll_row.setContentsMargins(self.canvas.GUTTER, 0, SPACING["sm"], 0)
+        scroll_row.addWidget(self.scroll)
+        layout.addLayout(scroll_row)
+        self.canvas.pan_requested.connect(self._wheel_pan)
         self.set_duration(0)
 
     def set_duration(self, duration_ms: int) -> None:
@@ -295,6 +313,7 @@ class ManualTimeline(QWidget):
         anchor = self.canvas.playhead_ms
         fraction = (anchor - self.canvas.origin_ms) / max(1, old_span)
         if not 0 <= fraction <= 1:
+            anchor = self.canvas.origin_ms + old_span // 2
             fraction = 0.5
         self._zoom = max(0, min(25, zoom))
         span = self._duration // 2 ** self._zoom
@@ -305,10 +324,21 @@ class ManualTimeline(QWidget):
         self.zoom_out.setEnabled(self._zoom > 0)
         self.fit.setEnabled(self._zoom > 0)
         self.scroll.setVisible(limit > 0)
-        self.scroll.setRange(0, min(limit, 2_000_000_000))
-        self.scroll.setPageStep(max(1, min(self.canvas.span_ms, 2_000_000_000)))
-        self.scroll.setValue(round(self.scroll.maximum() * origin / limit) if limit else 0)
+        # Scale range and page together so the thumb represents the visible duration.
+        units = min(self._duration, 2_000_000_000)
+        page = max(1, round(units * self.canvas.span_ms / max(1, self._duration)))
+        maximum = max(1, units - page) if limit else 0
+        with QSignalBlocker(self.scroll):
+            self.scroll.setRange(0, maximum)
+            self.scroll.setPageStep(page)
+            self.scroll.setSingleStep(max(1, page // 10))
+            self.scroll.setValue(round(maximum * origin / limit) if limit else 0)
         self._pan(self.scroll.value())
+
+    def _wheel_pan(self, fraction: float) -> None:
+        step = fraction * self.scroll.pageStep()
+        delta = round(step) or (1 if step > 0 else -1)
+        self.scroll.setValue(self.scroll.value() + delta)
 
     def _pan(self, value: int) -> None:
         self.canvas.origin_ms = round(value * (self._duration - self.canvas.span_ms) / max(1, self.scroll.maximum()))

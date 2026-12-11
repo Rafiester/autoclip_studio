@@ -13,11 +13,10 @@ from ...manual_files import load_project, project_record, save_project, source_s
 from ...manual_media import VIDEO_EXTENSIONS, inspect_source
 from ...manual_project import ManualProject, MediaSource, SelectionState, parse_timestamp, timestamp
 from ..components import make_button, sync_button_icon
-from ..style import FlowLayout
 from ..theme import SPACING, SectionCard, theme_manager
 from ..vector_text import VectorLabel
 from .clips import SelectedClips
-from .controls import ManualControlRow
+from .controls import ManualControlRow, SourceLine, control_group
 from .editing import EditingSetup
 from .editing_review import EditingReviewWorkspace
 from .preview import ManualPreview
@@ -219,7 +218,7 @@ class ManualClippingWorkspace(QStackedWidget):
             return False
         self.project_path = path
         self._saved_record = project_record(project)
-        self.source_info.setToolTip(f"Project saved to {path}")
+        self.save_button.setToolTip(f"Project saved to {path}")
         return True
 
     def _new_project(self) -> None:
@@ -231,6 +230,7 @@ class ManualClippingWorkspace(QStackedWidget):
         self._create_editing_setup()
         self._set_source(None)
         self.source_info.setText("No source video")
+        self.source_metadata.setText("")
 
     def _open_project(self) -> None:
         if self._loading or self.probe_task.busy:
@@ -280,11 +280,18 @@ class ManualClippingWorkspace(QStackedWidget):
         toolbar.body_layout().setContentsMargins(*(SPACING["sm"],) * 4)
         self.source_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.source_layout.setSpacing(SPACING["xs"])
-        self.source_info = VectorLabel("No source video", objectName="muted", wordWrap=True)
-        self.source_info.setTextFormat(Qt.TextFormat.PlainText)
-        self.source_layout.addWidget(self.source_info, 1)
-        actions = QWidget()
-        row = self._flow(actions, on_card=True)
+        info = QWidget(objectName="manualSourceInfo")
+        info.setStyleSheet("QWidget#manualSourceInfo { background: transparent; }")
+        details = QVBoxLayout(info)
+        details.setContentsMargins(0, 0, 0, 0)
+        details.setSpacing(SPACING["2xs"])
+        self.source_info = SourceLine("No source video", objectName="cardTitle")
+        self.source_metadata = SourceLine(objectName="muted")
+        details.addWidget(self.source_info)
+        details.addWidget(self.source_metadata)
+        self.source_layout.addWidget(info, 1)
+        actions = ManualControlRow(alignment=Qt.AlignmentFlag.AlignRight)
+        row = actions.flow
         self.source_button = self._button(row, "Open Video", self._browse, icon_name="folder-open")
         self.new_button = self._button(row, "New Project", self._new_project)
         self.open_button = self._button(row, "Open Project", self._open_project)
@@ -295,22 +302,23 @@ class ManualClippingWorkspace(QStackedWidget):
         return toolbar
 
     def _actions(self) -> QWidget:
-        actions = ManualControlRow()
+        actions = ManualControlRow(spacing=SPACING["sm"])
         actions.setAccessibleName("Timeline actions")
         actions.setToolTip(self.timeline.canvas.SELECTION_GUIDANCE)
         row = actions.flow
-        self.mark_in = self._button(row, "Mark In", lambda: self._mark("start_ms"), tooltip="Mark the current position (I)")
-        self.mark_out = self._button(row, "Mark Out", lambda: self._mark("end_ms"), tooltip="Mark the current position (O)")
-        self.add_clip = self._button(row, "Add Selection", self._commit, tooltip="Set a valid start and end (Enter)")
-        self.clear_selection = self._button(row, "Clear Selection", self._clear_marks)
-        self.undo = self._button(row, "Undo", lambda: self._history(self.state.undo))
-        self.redo = self._button(row, "Redo", lambda: self._history(self.state.redo))
-        for control in self.timeline.display_controls:
-            row.addWidget(control)
-        self.proceed = self._button(row, "Proceed to Editing", self._proceed, variant="primary")
-        self.selection_summary = VectorLabel(objectName="muted", wordWrap=True)
-        self.selection_summary.setMaximumWidth(210)
-        row.addWidget(self.selection_summary)
+        self.mark_in = self._button(None, "Mark In", lambda: self._mark("start_ms"), tooltip="Mark the current position (I)")
+        self.mark_out = self._button(None, "Mark Out", lambda: self._mark("end_ms"), tooltip="Mark the current position (O)")
+        self.add_clip = self._button(None, "Add Selection", self._commit, tooltip="Set a valid start and end (Enter)")
+        self.clear_selection = self._button(None, "Clear Selection", self._clear_marks)
+        self.undo = self._button(None, "Undo", lambda: self._history(self.state.undo))
+        self.redo = self._button(None, "Redo", lambda: self._history(self.state.redo))
+        row.addWidget(control_group(self.mark_in, self.mark_out, self.add_clip, self.clear_selection))
+        row.addWidget(control_group(self.undo, self.redo))
+        row.addWidget(control_group(*self.timeline.display_controls[:3]))
+        row.addWidget(control_group(*self.timeline.display_controls[3:], spacing=SPACING["sm"]))
+        self.proceed = self._button(None, "Proceed to Editing", self._proceed, variant="primary")
+        row.addWidget(self.proceed)
+        row.trailing = self.proceed
         return actions
 
     @staticmethod
@@ -320,17 +328,9 @@ class ManualClippingWorkspace(QStackedWidget):
             button.setEnabled(False)
         else:
             button.clicked.connect(callback)
-        row.addWidget(button)
+        if row is not None:
+            row.addWidget(button)
         return button
-
-    @staticmethod
-    def _flow(widget, *, on_card: bool = False) -> FlowLayout:
-        if on_card:
-            widget.setObjectName("manualActions")
-            widget.setStyleSheet("QWidget#manualActions { background: transparent; }")
-        layout = FlowLayout(widget, spacing=SPACING["xs"])
-        layout.setContentsMargins(0, 0, 0, 0)
-        return layout
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -388,6 +388,7 @@ class ManualClippingWorkspace(QStackedWidget):
         self._loading = True
         self._source_position = self.preview.position
         self.source_info.setText(f"Opening {path.name}…")
+        self.source_metadata.setText("")
         self.refresh()
         self.probe_task.start("Manual source inspection", lambda manager: inspect_source(path, manager),
                               self._inspect_loaded_project, self._probe_failed)
@@ -407,22 +408,24 @@ class ManualClippingWorkspace(QStackedWidget):
     def _loaded(self, source: MediaSource) -> None:
         self._loading = False
         width, height = (source.height, source.width) if source.rotation % 180 else (source.width, source.height)
-        resolution = f"{width} × {source.height}" if source.width and source.height else "Unknown resolution"
+        resolution = f"{width} × {height}" if source.width and source.height else "Unknown resolution"
         fps = f"{source.nominal_fps:.3g} fps" if source.nominal_fps else "Unknown FPS"
         size = f"{source.size_bytes / 1024 ** 2:,.1f}\u00a0MB" if source.size_bytes else "Unknown file size"
-        details = f"{source.path.name}  ·  {timestamp(source.duration_ms)}  ·  {resolution}  ·  {fps}  ·  {size}"
-        self.source_info.setToolTip(
+        details = f"{timestamp(source.duration_ms)}  ·  {resolution}  ·  {fps}  ·  {size}"
+        self.source_info.setText(source.path.name)
+        self.source_metadata.setText(details)
+        self.source_metadata.setToolTip(
             f"{source.path}\n{source.container} · {source.codec} · SAR {source.sample_aspect or 'unknown'}"
             f" · {len(source.audio)} audio track(s)\n"
             f"Frame rates {source.nominal_rate or '?'} nominal / {source.average_rate or '?'} average"
         )
         if self._replacement_error:
             message, self._replacement_error = self._replacement_error, ""
-            self.source_info.setText(f"Could not replace video. {message}\n{details}")
+            self.source_info.setText(f"Could not open video. {message}")
+            self.source_info.setToolTip(f"{source.path}\n{message}")
             self.preview.seek(self._source_position)
             self.refresh()
         else:
-            self.source_info.setText(details)
             pending, self._pending_project = self._pending_project, None
             if pending:
                 self.project_path, project = pending
@@ -605,8 +608,8 @@ class ManualClippingWorkspace(QStackedWidget):
                 range_status = " · ".join(filter(None, (range_status, "Overlapping ranges repeat footage")))
                 break
             latest_end = max(latest_end, clip.end_ms)
-        self.selection_summary.setText(range_status)
-        self.selection_summary.setVisible(bool(range_status))
+        self.add_clip.setToolTip(range_status or "Set a valid start and end (Enter)")
+        self.timeline.canvas.setToolTip("  ".join(filter(None, (self.timeline.canvas.SELECTION_GUIDANCE, range_status))))
 
     def eventFilter(self, watched, event) -> bool:
         if event.type() != QEvent.Type.KeyPress or not self.isVisible():

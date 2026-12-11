@@ -1698,6 +1698,16 @@ QScrollBar::handle:horizontal {{
     border: none;
     border-radius: 4px;
 }}
+QScrollBar#manualTimelineScroll:horizontal {{
+    background: {t["bg_elevated"]};
+}}
+QScrollBar#manualTimelineScroll::handle:horizontal {{
+    background: {t["text_supporting"]};
+}}
+QScrollBar#manualTimelineScroll::handle:horizontal:hover,
+QScrollBar#manualTimelineScroll::handle:horizontal:pressed {{
+    background: {t["text_secondary"]};
+}}
 QScrollBar::handle:horizontal:hover {{
     background: {t["text_supporting"]};
 }}

@@ -33,7 +33,7 @@ def run_native_smoke(artifacts: Path) -> None:
         settings.api_key = lambda *_: ""
         gui.SettingsStore = lambda: settings
         gui.Database = lambda: Database(root / "workspace.db")
-        sources = [root / "Landscape test fixture.mp4", root / "Portrait test fixture.mp4"]
+        sources = [root / ("Landscape recording with a deliberately long filename for checking source toolbar elision " + "and project buttons.mp4"), root / "Portrait test fixture.mp4"]
         for source, size in zip(sources, ("640x360", "360x640")):
             ProcessManager().run([find_media_tool("ffmpeg"), "-y", "-v", "error", "-f", "lavfi",
                                   "-i", f"testsrc2=size={size}:rate=24:duration=8", "-f", "lavfi",
@@ -182,7 +182,8 @@ def run_native_smoke(artifacts: Path) -> None:
                         capture("dark-maximized", include_video=True)
                         upper, timeline = ws.workspace_splitter.sizes()
                         print(f"Maximized timeline allocation: {timeline / (upper + timeline):.0%}", flush=True)
-                        assert ws.scroll.verticalScrollBar().maximum() == 0
+                        assert ws.workspace_splitter.width() == ws.scroll.viewport().width()
+                        assert ws.scroll.verticalScrollBar().maximum() <= ws.proceed.height()
                         assert ws.timeline.width() == ws.upper_splitter.width()
                         ws.clear_selection.click()
                         window.showNormal()
@@ -260,8 +261,20 @@ def run_native_smoke(artifacts: Path) -> None:
                         print(f"Long source (3:00:10, {long_source.stat().st_size:,} bytes) "
                               f"playback ready in {monotonic() - start:.3f}s", flush=True)
                         assert ws.state.project.source.duration_ms > 10_800_000
+                        window.showMaximized()
+                        for _ in range(7):
+                            ws.timeline.zoom_in.click()
+                        ws.timeline.scroll.setValue(ws.timeline.scroll.maximum())
+                        assert ws.timeline.canvas.origin_ms + ws.timeline.canvas.span_ms == ws.state.project.source.duration_ms
+                        assert ws.timeline.scroll.isVisible()
+                        assert ws.preview.position < 100
                         ws.preview.seek(10_799_000)
                         wait(lambda: ws.preview.position >= 10_798_000)
+                        ws.preview.play_forward()
+                        wait(lambda: ws.preview.video.videoSink().videoFrame().isValid())
+                        ws.preview.pause()
+                        ws.scroll.verticalScrollBar().setValue(ws.scroll.verticalScrollBar().maximum())
+                        capture("light-zoomed-long-timeline", include_video=True)
                         finished = True
                         print("Native lifecycle and media checks passed", flush=True)
                     except Exception:

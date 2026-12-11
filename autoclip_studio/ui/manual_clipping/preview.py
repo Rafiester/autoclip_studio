@@ -83,7 +83,7 @@ class ManualPreview(QWidget):
         self.surface.addWidget(self.still)
         layout.addWidget(self.surface, 1)
 
-        controls = ManualControlRow()
+        controls = ManualControlRow(alignment=Qt.AlignmentFlag.AlignHCenter)
         row = controls.flow
         self.play = make_button("Play", icon_name="play", tooltip="Play or pause (Space)")
         self.seek_back = make_button("−5 s", accessible_name="Seek backward five seconds")
@@ -93,10 +93,11 @@ class ManualPreview(QWidget):
         self.play.clicked.connect(self.toggle)
         self.clock = VectorLabel("")
         self.clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.clock.setMinimumHeight(self.play.sizeHint().height())
+        self.clock.setMinimumHeight(CONTROL_HEIGHT)
+        self._size_clock(0)
         self.clock.setToolTip("Playback time in hours, minutes, seconds and milliseconds.")
         self.speed = configure_rich_combo(QComboBox())
-        self.speed.setFixedWidth(108)
+        self.speed.setFixedSize(108, CONTROL_HEIGHT)
         self.speed.setAccessibleName("Playback speed")
         for rate in (0.25, 0.5, 1, 1.25, 1.5, 2):
             self.speed.addItem(f"{rate:g}×", rate)
@@ -122,6 +123,7 @@ class ManualPreview(QWidget):
         self.track.setAccessibleName("Preview audio track")
         self.track.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.track.setMinimumContentsLength(8)
+        self.track.setFixedHeight(CONTROL_HEIGHT)
         self.track.currentIndexChanged.connect(self._select_audio_track)
         for widget in (self.play, self.seek_back, self.seek_forward, self.frame_back, self.frame_next,
                        self.clock, self.speed, self.track, self.volume, self.mute, self.fullscreen):
@@ -202,6 +204,7 @@ class ManualPreview(QWidget):
                 self._fail("Choose a video with a readable video track.")
                 return
             self.source, self._pending_source = self._pending_source, None
+            self._size_clock(self.source.duration_ms)
             with QSignalBlocker(self.track):
                 self.track.clear()
                 for index, metadata in enumerate(self.player.audioTracks()):
@@ -273,6 +276,11 @@ class ManualPreview(QWidget):
         sync_button_icon(self.mute, "volume-x" if muted else "volume-2")
         if self.fullscreen_window:
             self.fullscreen_window.sync_icons()
+
+    def _size_clock(self, duration_ms: int) -> None:
+        # Reserve room for the extra microsecond digits shown during frame stepping.
+        sample = "".join("8" if char.isdecimal() else char for char in timestamp(duration_ms))
+        self.clock.setFixedWidth(self.clock.fontMetrics().horizontalAdvance(f"{sample}888 / {sample}") + SPACING["xs"])
 
     def _position(self, ms: int) -> None:
         if self.frame:
