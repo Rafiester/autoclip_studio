@@ -1,4 +1,5 @@
 """Run a native source smoke with local media fixtures and app-only screenshots."""
+from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -16,9 +17,8 @@ from autoclip_studio.database import Database
 from autoclip_studio.process import ProcessManager, find_media_tool
 import main
 
-def run_native_smoke() -> None:
-    artifacts = Path("docs/manual-clipping/screenshots/phase-1")
-    artifacts.mkdir(exist_ok=True)
+def run_native_smoke(artifacts: Path) -> None:
+    artifacts.mkdir(parents=True, exist_ok=True)
     finished = False
     def wait(predicate, timeout=12):
         end = monotonic() + timeout
@@ -41,7 +41,7 @@ def run_native_smoke() -> None:
                                   "-pix_fmt", "yuv420p", "-c:a", "aac", source])
         long_source = root / "Long source fixture.mp4"
         ProcessManager().run([find_media_tool("ffmpeg"), "-y", "-v", "error", "-f", "lavfi",
-                              "-i", "color=black:size=64x64:rate=1:duration=3610",
+                              "-i", "color=black:size=64x64:rate=1:duration=10810",
                               "-c:v", "libx264", "-pix_fmt", "yuv420p", long_source])
         original = gui.run
         def run(**kwargs):
@@ -128,10 +128,29 @@ def run_native_smoke() -> None:
                                 f"positions={media.requested}, busy={media.busy}, status={media.canvas.wave_status}"
                             ) from error
                         assert 0.02 < max(ws.timeline.canvas.peaks) < 1
+                        canvas = ws.timeline.canvas
+                        def timeline_click(ms, *, shift=False):
+                            x = round(canvas._x(ms))
+                            QTest.mouseClick(canvas, Qt.MouseButton.LeftButton,
+                                             Qt.KeyboardModifier.ShiftModifier if shift else Qt.KeyboardModifier.NoModifier,
+                                             QPoint(x, canvas.RULER + 10))
+                            return canvas._ms(x)
+
                         for start, end in ((3600, 6700), (500, 2600)):
-                            ws._draw_marks(start, end)
+                            anchor = timeline_click(start)
+                            endpoint = timeline_click(end, shift=True)
+                            assert (ws.state.start_ms, ws.state.end_ms) == (anchor, endpoint)
                             assert ws.add_clip.isEnabled()
                             ws.add_clip.click()
+                        ws.preview.seek(1000)
+                        wait(lambda: abs(ws.preview.position - 1000) < 40)
+                        ws.mark_in.click()
+                        ws.preview.seek(2000)
+                        wait(lambda: abs(ws.preview.position - 2000) < 40)
+                        ws.mark_out.click()
+                        assert ws.state.valid
+                        ws.clear_selection.click()
+                        assert not ws.state.valid
                         ws._preview_clip()
                         wait(lambda: ws.preview.position >= 500)
                         window.project_tabs.setCurrentIndex(0)
@@ -156,6 +175,17 @@ def run_native_smoke() -> None:
                         ws.preview.pause()
                         assert ws.preview.video.videoSink().videoFrame().isValid()
                         capture("dark-selection", include_video=True)
+                        window.showMaximized()
+                        QTest.qWait(200)
+                        timeline_click(2700)
+                        timeline_click(3400, shift=True)
+                        capture("dark-maximized", include_video=True)
+                        upper, timeline = ws.workspace_splitter.sizes()
+                        print(f"Maximized timeline allocation: {timeline / (upper + timeline):.0%}", flush=True)
+                        assert ws.scroll.verticalScrollBar().maximum() == 0
+                        assert ws.timeline.width() == ws.upper_splitter.width()
+                        ws.clear_selection.click()
+                        window.showNormal()
                         if not ws.proceed.isVisible():
                             raise AssertionError("Proceed is outside visible workspace")
                         ws.proceed.click()
@@ -180,9 +210,17 @@ def run_native_smoke() -> None:
                         window.show_page(window.PAGE_PROJECT)
                         ws.editing.back_requested.emit()
                         capture("light-selection", include_video=True)
-                        window.resize(780, 680)
+                        window.resize(760, 560)
                         capture("light-narrow", include_video=True)
-                        assert ws.scroll.horizontalScrollBar().maximum() == 0
+                        assert window.width() == 760 and window.height() == 560
+                        assert ws.workspace_splitter.width() == ws.scroll.viewport().width()
+                        for row in (ws.proceed.parentWidget(), ws.clips.clear.parentWidget(), ws.preview.play.parentWidget()):
+                            for index in range(row.flow.count()):
+                                control = row.flow.itemAt(index).widget()
+                                if not control.isHidden():
+                                    assert row.rect().contains(control.geometry()), control.accessibleName() or control.text()
+                        ws.scroll.verticalScrollBar().setValue(ws.scroll.verticalScrollBar().maximum())
+                        capture("light-narrow-timeline")
                         source = ws.state.project.source
                         clips = ws.state.project.clips
                         ask = QMessageBox.question
@@ -219,11 +257,11 @@ def run_native_smoke() -> None:
                         start = monotonic()
                         ws.open_video(str(long_source))
                         wait(lambda: ws.preview.seekable and ws.state.project.source.path == long_source)
-                        print(f"Long source (1:00:10, {long_source.stat().st_size:,} bytes) "
+                        print(f"Long source (3:00:10, {long_source.stat().st_size:,} bytes) "
                               f"playback ready in {monotonic() - start:.3f}s", flush=True)
-                        assert ws.state.project.source.duration_ms > 3_600_000
-                        ws.preview.seek(3_599_000)
-                        wait(lambda: ws.preview.position >= 3_598_000)
+                        assert ws.state.project.source.duration_ms > 10_800_000
+                        ws.preview.seek(10_799_000)
+                        wait(lambda: ws.preview.position >= 10_798_000)
                         finished = True
                         print("Native lifecycle and media checks passed", flush=True)
                     except Exception:
@@ -244,4 +282,6 @@ def run_native_smoke() -> None:
 
 
 if __name__ == "__main__":
-    run_native_smoke()
+    parser = ArgumentParser()
+    parser.add_argument("--artifacts", type=Path, default=Path("docs/manual-clipping/screenshots/phase-1"))
+    run_native_smoke(parser.parse_args().artifacts)

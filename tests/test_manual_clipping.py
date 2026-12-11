@@ -2,13 +2,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QBoxLayout, QPushButton
+from PySide6.QtWidgets import QPushButton
 
 from autoclip_studio.config import SettingsStore
 from autoclip_studio.database import Database
 from autoclip_studio.gui import MainWindow
 from autoclip_studio.manual_project import EditingSettings, MediaSource, SelectionState
 from autoclip_studio.ui.local_preview import LocalVideoPreview
+from autoclip_studio.ui.manual_clipping.timeline import ManualTimeline
 
 from tests.test_project_workspace import app
 
@@ -75,6 +76,72 @@ def test_presets_and_combined_overlap_estimate() -> None:
     assert EditingSettings().audio.preserve_original
 
 
+def test_timeline_shift_click_anchor_and_scrolled_mapping(app, tmp_path) -> None:
+    state = SelectionState()
+    duration = 3 * 60 * 60 * 1000
+    state.reset_source(MediaSource(tmp_path / "long.ts", duration, container="mpegts"))
+    timeline = ManualTimeline(state)
+    timeline.set_duration(duration)
+    timeline.resize(840, 260)
+    timeline.show()
+    canvas = timeline.canvas
+    canvas.seekable = True
+    canvas.seek_requested.connect(timeline.set_position)
+
+    def marks(start, end):
+        state.start_ms, state.end_ms = start, end
+
+    canvas.marks_changed.connect(marks)
+
+    def click(x, *, shift=False, y=None):
+        point = QPoint(x, canvas.RULER + 12 if y is None else y)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.ShiftModifier if shift else Qt.KeyboardModifier.NoModifier, point)
+
+    try:
+        app.processEvents()
+        timeline.set_position(270_000)
+        click(420, shift=True)
+        assert (state.start_ms, state.end_ms) == (270_000, canvas._ms(420))
+        click(300, y=10)
+        anchor = canvas._ms(300)
+        assert canvas.playhead_ms == canvas.selection_anchor_ms == anchor
+        click(480, shift=True)
+        assert (state.start_ms, state.end_ms) == (anchor, canvas._ms(480))
+        click(220, shift=True)
+        assert (state.start_ms, state.end_ms) == (canvas._ms(220), anchor)
+        click(300, shift=True)
+        assert (state.start_ms, state.end_ms) == (canvas._ms(220), anchor)
+
+        for y in (10, canvas.RULER + 12):
+            QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(250, y))
+            QTest.mouseMove(canvas, QPoint(410, y))
+            QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(410, y))
+            assert (state.start_ms, state.end_ms) == (canvas._ms(220), anchor)
+        assert canvas.playhead_ms == canvas._ms(410)  # Ruler drag still scrubs.
+
+        for _ in range(10):
+            timeline.zoom_in.click()
+        timeline.scroll.setValue(timeline.scroll.maximum())
+        assert canvas.origin_ms + canvas.span_ms == duration
+        step_ms = duration - 5600
+        canvas.inspected_frame_ms = step_ms
+        click(round(canvas._x(step_ms)))
+        assert canvas.selection_anchor_ms == step_ms
+        timeline.resize(620, 300)
+        canvas.set_track_visibility(True, True)
+        app.processEvents()
+        click(canvas.width() - 1, shift=True)
+        assert (state.start_ms, state.end_ms) == (step_ms, duration)
+        assert canvas.playhead_ms == duration
+        click(canvas.GUTTER, shift=True)
+        assert (state.start_ms, state.end_ms) == (canvas.origin_ms, step_ms)
+        timeline.set_duration(duration)
+        assert canvas.selection_anchor_ms is None
+    finally:
+        timeline.close()
+
+
 def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) -> None:
     settings = SettingsStore(tmp_path / "settings.json")
     monkeypatch.setattr(settings, "api_key", lambda *_: "")
@@ -101,18 +168,29 @@ def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) 
         # A fixture supplies source timing without loading media or running the AI pipeline.
         source = MediaSource(tmp_path / "fixture.mp4", 120_000, 1280, 720, 25)
         workspace._loaded(source)
-        workspace.timeline.canvas.seekable = True
+        monkeypatch.setattr(type(workspace.preview), "seekable", property(lambda _preview: True))
+        workspace.refresh()
         canvas = workspace.timeline.canvas
         app.processEvents()
         left = QPoint(round(canvas._x(15_000)), canvas.RULER + 12)
         right = QPoint(round(canvas._x(37_000)), canvas.RULER + 12)
-        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=left)
-        QTest.mouseMove(canvas, right)
-        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=right)
-        assert workspace.state.valid
-        clip_id = add_range(workspace.state, workspace.state.start_ms, workspace.state.end_ms)
-        workspace.refresh()
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=left)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, right)
+        assert workspace.state.valid and workspace.add_clip.isEnabled()
+        workspace.add_clip.click()
+        clip_id = workspace.state.active_id
         assert workspace.proceed.isEnabled()
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(round(canvas._x(47_000)), left.y()))
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier,
+                         QPoint(round(canvas._x(63_000)), left.y()))
+        workspace.add_clip.click()
+        assert len(workspace.state.project.clips) == 2
+        workspace.undo.click()
+        assert len(workspace.state.project.clips) == 1
+        workspace.redo.click()
+        assert len(workspace.state.project.clips) == 2
+        workspace.undo.click()
+        workspace._activate_clip(clip_id)
         workspace.timeline.zoom_in.click()
         assert canvas.span_ms == 60_000 and workspace.timeline.scroll.maximum() > 0
         workspace.timeline.scroll.setValue(workspace.timeline.scroll.maximum())
@@ -155,13 +233,23 @@ def test_project_switching_preserves_both_workflows(app, monkeypatch, tmp_path) 
         workspace.editing.back_requested.emit()
         for theme in ("light", "dark"):
             window.set_appearance(theme)
-            for width, direction in ((760, QBoxLayout.Direction.TopToBottom),
-                                     (1400, QBoxLayout.Direction.LeftToRight)):
-                window.resize(width, 730)
+            for width, height in ((760, 560), (1400, 850)):
+                window.resize(width, height)
                 app.processEvents()
-                assert workspace.board.direction() == direction
-                assert workspace.scroll.horizontalScrollBar().maximum() == 0
+                assert workspace.clips.x() < workspace.preview.x()
+                assert workspace.upper_splitter.width() == workspace.timeline.width()
+                assert workspace.timeline.canvas.width() == workspace.timeline.width()
+                assert workspace.timeline.canvas.height() >= workspace.timeline.canvas.minimumHeight()
+                assert workspace.scroll.widget().width() == workspace.scroll.viewport().width()
                 assert workspace.proceed.isVisible()
+        top, bottom = workspace.workspace_splitter.sizes()
+        workspace.workspace_splitter.setSizes([top - 40, bottom + 40])
+        app.processEvents()
+        assert workspace.workspace_splitter.sizes()[1] > bottom
+        left_width, right_width = workspace.upper_splitter.sizes()
+        workspace.upper_splitter.setSizes([left_width + 60, right_width - 60])
+        app.processEvents()
+        assert workspace.upper_splitter.sizes()[0] > left_width
         assert not window.database.projects()
     finally:
         window.close()

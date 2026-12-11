@@ -52,7 +52,7 @@ Core local workflows (**Smart Detection** and **Manual Clipping**) operate compl
    - Select detection mode (**Smart Detection**, **AI Analysis**, **Most Replayed**, or **Hybrid Analysis**), clip count/duration, framing mode/style, aspect ratio/resolution, caption template/positioning, and optional external SRT or YouTube subtitles.
    - Submit job → serialized in **Processing Queue** → inspect results in **Generated Clips**.
 3. **Manual Clipping & Automated Editing (`Project → Manual Clipping` tab):**
-   - Step 1 (Workspace & Timeline): Load local recording (including MPEG-TS), scrub/frame-step via Qt Multimedia + PyAV, select multiple independent ranges with undo/redo, choose Clean Cut or Editing Preset.
+   - Step 1 (Workspace & Timeline): Load local recording (including MPEG-TS), scrub/frame-step via Qt Multimedia + PyAV, click to anchor and Shift-click to mark each range, and use Add Selection to commit with undo/redo. Selected Clips and the player sit above a resizable full-width timeline. Choose Proceed to Editing to configure Clean Cut or an Editing Preset.
    - Step 2 (Optional Subtitles & Speakers): Run selected-range Whisper transcription, assign multi-track/manual speakers, refine in **Subtitle Review** with interactive + exact FFmpeg/libass frame previews.
    - Step 3 (Optional AI Comedy Director): Opt-in `Manual`, `Text Analysis`, or consent-gated `Visual Context` (`<= 480p` frames) to propose structured edits into the Phase 3 plan.
    - Step 4 (Editing Review & Export): Review/approve effects, transitions, overlays, and SFX with short cached FFmpeg previews, then submit to the shared Queue for Individual, Combined, or Both export into **Generated Clips**.

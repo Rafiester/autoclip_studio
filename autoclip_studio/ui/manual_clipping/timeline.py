@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QScrollBar, QSizePolicy, 
 
 from ...manual_project import SelectionState, timestamp
 from ..components import make_button
-from ..style import FlowLayout
 from ..theme import SPACING, create_ui_font, theme_manager, TYPOGRAPHY
 from ..vector_text import draw_vector_text
 
@@ -18,11 +17,11 @@ class TimelineCanvas(QWidget):
     marks_changed = Signal(int, int)
     clip_activated = Signal(str)
     zoom_requested = Signal(int)
-    edit_requested = Signal(str)
     tracks_changed = Signal()
 
     RULER = 30
-    TRACK = 30
+    MIN_TRACK_HEIGHT = 30
+    SELECTION_GUIDANCE = "Click to seek. Shift + click to select a range."
     GUTTER = 102
 
     def __init__(self, state: SelectionState) -> None:
@@ -39,21 +38,29 @@ class TimelineCanvas(QWidget):
         self._scrubbing = False
         self.seekable = False
         self.inspected_frame_ms = None
-        self._anchor: tuple[float, int] | None = None
-        self._handle = ""
-        self._dragging = False
+        self.selection_anchor_ms: int | None = None
+        self._press = None
+        self._dragged = False
         self.setAccessibleName("Source timeline")
-        self.setAccessibleDescription("Click the ruler to seek or drag on the source track to mark a selection.")
+        self.setAccessibleDescription(self.SELECTION_GUIDANCE)
+        self.setToolTip(self.SELECTION_GUIDANCE)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.set_track_visibility(True, False)
         theme_manager().theme_changed.connect(self.update)
 
     def set_track_visibility(self, thumbnails: bool, waveform: bool) -> None:
         self.thumbnails, self.waveform = thumbnails, waveform
-        self.setFixedHeight(self.RULER + self.TRACK * (1 + thumbnails + waveform) + 1)
+        self.setMinimumHeight(self.RULER + self.MIN_TRACK_HEIGHT * self._track_count + 1)
         self.update()
         self.tracks_changed.emit()
+
+    @property
+    def _track_count(self) -> int:
+        return 1 + self.thumbnails + self.waveform
+
+    def _track_height(self) -> int:
+        return max(self.MIN_TRACK_HEIGHT, (self.height() - self.RULER - 1) // self._track_count)
 
     def _time_width(self) -> int:
         return max(1, self.width() - self.GUTTER - SPACING["sm"])
@@ -63,7 +70,9 @@ class TimelineCanvas(QWidget):
 
     def _ms(self, x: float) -> int:
         offset = max(0, min(1, (x - self.GUTTER) / self._time_width()))
-        return self.origin_ms + round(offset * self.span_ms)
+        position = self.origin_ms + round(offset * self.span_ms)
+        source = self.state.project.source
+        return min(source.duration_ms, position) if source else 0
 
     def _selection_ms(self, x: float) -> int:
         frame = self.inspected_frame_ms
@@ -89,9 +98,10 @@ class TimelineCanvas(QWidget):
             rows.append(("Thumbnails", ""))
         if self.waveform:
             rows.append(("Waveform", self.wave_status if not self.peaks else ""))
+        track_height = self._track_height()
         for row, (name, note) in enumerate(rows):
-            y = self.RULER + row * self.TRACK
-            p.fillRect(QRectF(1, y, self.width() - 2, self.TRACK), QColor(t["bg_elevated"]))
+            y = self.RULER + row * track_height
+            p.fillRect(QRectF(1, y, self.width() - 2, track_height), QColor(t["bg_elevated"]))
             p.drawLine(0, y, self.width(), y)
             self._label(p, SPACING["sm"], y + 4, self.GUTTER - SPACING["sm"], name, t["text_primary"])
             self._label(p, self.GUTTER + SPACING["sm"], y + 4, self._time_width() - SPACING["sm"],
@@ -109,36 +119,44 @@ class TimelineCanvas(QWidget):
             active = clip.id == self.state.active_id
             self._paint_range(p, clip.start_ms, clip.end_ms, str(number),
                               t["brand_tint"] if active else t["semantic_info_bg"],
-                              t["brand_accent"] if active else t["semantic_info"],
-                              handles=active and self.state.editing_id is None)
+                              t["brand_accent"] if active else t["semantic_info"])
         start, end = self.state.start_ms, self.state.end_ms
         if start is not None or end is not None:
             lo = start if start is not None else end
             hi = end if end is not None else start
-            self._paint_range(p, min(lo, hi), max(lo, hi), "Selection",
-                              t["brand_tint"], t["brand_accent"], handles=True)
+            x1, x2 = sorted((self._x(lo), self._x(hi)))
+            tint = QColor(t["brand_accent"])
+            tint.setAlpha(38)
+            p.fillRect(QRectF(x1, self.RULER, x2 - x1, self.height() - self.RULER), tint)
+            p.setPen(QColor(t["brand_accent"]))
+            for x_mark in (x1, x2):
+                p.drawLine(QLineF(x_mark, self.RULER, x_mark, self.height()))
+                p.fillRect(QRectF(x_mark - 2, self.RULER, 5, 8), QColor(t["brand_accent"]))
         x = self._x(self.playhead_ms)
         p.setPen(QColor(t["brand_accent"]))
         p.drawLine(QLineF(x, 0, x, self.height()))
         p.fillRect(QRectF(x - 3, 0, 7, 5), QColor(t["brand_accent"]))
 
     def _paint_media(self, p: QPainter, tokens: dict[str, str]) -> None:
-        y = self.RULER + self.TRACK
+        height = self._track_height()
+        y = self.RULER + height
         if self.thumbnails:
+            cell_width = self._time_width() / 8
             for ms, image in self.images.items():
                 x = self._x(ms)
-                if self.GUTTER - 100 <= x < self.width():
-                    width = image.width() * (self.TRACK - 4) / image.height()
-                    p.drawImage(QRectF(x, y + 2, width, self.TRACK - 4), image)
-            y += self.TRACK
+                if self.GUTTER - cell_width <= x < self.width():
+                    scale = min((height - 4) / image.height(), cell_width / image.width())
+                    width, thumb_height = image.width() * scale, image.height() * scale
+                    p.drawImage(QRectF(x, y + (height - thumb_height) / 2, width, thumb_height), image)
+            y += height
         if self.waveform and self.peaks:
             p.setPen(QColor(tokens["semantic_info"]))
             start = self.GUTTER
-            middle = y + self.TRACK / 2
+            middle = y + height / 2
             duration = self.state.project.source.duration_ms
             for x in range(start, start + self._time_width()):
                 index = min(len(self.peaks) - 1, self._ms(x) * len(self.peaks) // duration)
-                amplitude = self.peaks[index] * (self.TRACK / 2 - 2)
+                amplitude = self.peaks[index] * (height / 2 - 2)
                 p.drawLine(QLineF(x, middle - amplitude, x, middle + amplitude))
 
     def _ruler(self, p: QPainter, tokens: dict[str, str]) -> None:
@@ -159,85 +177,67 @@ class TimelineCanvas(QWidget):
                 self._label(p, x + 4, 1, 86, label, tokens["text_secondary"])
 
     def _paint_range(self, p: QPainter, start: int, end: int, label: str,
-                     background: str, foreground: str, *, handles: bool) -> None:
+                     background: str, foreground: str) -> None:
         if end < self.origin_ms or start > self.origin_ms + self.span_ms:
             return
         x1, x2 = self._x(start), self._x(end)
-        y = self.RULER + (9 if handles else 3)
-        rect = QRectF(x1, y, max(2, x2 - x1), 19 if handles else 24)
+        y = self.RULER + 3
+        rect = QRectF(x1, y, max(2, x2 - x1), self._track_height() - 6)
         p.fillRect(rect, QColor(background))
         p.setPen(QColor(foreground))
         p.drawRect(rect)
-        if handles:
-            for x in (x1, x2):
-                p.fillRect(QRectF(x - 2, y, 5, rect.height()), QColor(foreground))
         visible_x = max(x1, self.GUTTER)
-        if x2 - visible_x > (68 if handles else 17):
+        if x2 - visible_x > 17:
             self._label(p, visible_x + 6, y, x2 - visible_x - 8, label, foreground)
 
     def mousePressEvent(self, event) -> None:
-        x, y = event.position().x(), event.position().y()
         if (event.button() != Qt.MouseButton.LeftButton or not self.seekable
-                or x < self.GUTTER or y >= self.RULER + self.TRACK):
+                or event.position().x() < self.GUTTER):
             return
-        ms = self._ms(x)
-        if y < self.RULER:
-            self._scrubbing = True
-            self.seek_requested.emit(ms)
-            return
-        self._anchor = (x, self._selection_ms(x))
-        self._dragging = False
-        self._handle = ""
-        active = self.state.clip(self.state.active_id)
-        if self.state.valid:
-            bounds = self.state.start_ms, self.state.end_ms
-        elif active:
-            bounds = active.start_ms, active.end_ms
-        else:
-            return
-        for name, mark in zip(("start", "end"), bounds):
-            if abs(x - self._x(mark)) <= 5:
-                self._handle = name
-                if not self.state.valid:
-                    self.edit_requested.emit(active.id)
-                break
+        self._press = event.position()
+        self._scrubbing = (self._press.y() < self.RULER
+                            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self._dragged = False
 
     def mouseMoveEvent(self, event) -> None:
-        if self._scrubbing:
+        if self._press is None:
+            return
+        if (event.position() - self._press).manhattanLength() >= QApplication.startDragDistance():
+            self._dragged = True
+        if self._dragged and self._scrubbing:
             self.seek_requested.emit(self._ms(event.position().x()))
-            return
-        if self._anchor is None:
-            return
-        x = event.position().x()
-        anchor_x, anchor_ms = self._anchor
-        if not self._dragging and abs(x - anchor_x) < QApplication.startDragDistance():
-            return
-        self._dragging = True
-        ms = self._selection_ms(x)
-        if self._handle == "start":
-            start, end = min(ms, self.state.end_ms - 1), self.state.end_ms
-        elif self._handle == "end":
-            start, end = self.state.start_ms, max(ms, self.state.start_ms + 1)
-        else:
-            start, end = sorted((anchor_ms, ms))
-        self.marks_changed.emit(start, end)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._scrubbing:
-            self._scrubbing = False
-            self.seek_requested.emit(self._ms(event.position().x()))
+        if self._press is None or event.button() != Qt.MouseButton.LeftButton:
             return
-        if self._anchor is None or event.button() != Qt.MouseButton.LeftButton:
+        press, self._press = self._press, None
+        dragged = self._dragged or (event.position() - press).manhattanLength() >= QApplication.startDragDistance()
+        scrubbing, self._scrubbing = self._scrubbing, False
+        if not self.seekable:
             return
-        self.mouseMoveEvent(event)
-        if not self._dragging:
-            ms = self._ms(event.position().x())
-            clips = reversed(self.state.project.clips)
-            clip = next((item for item in clips if item.start_ms <= ms < item.end_ms), None)
-            if clip:
-                self.clip_activated.emit(clip.id)
+        x = event.position().x()
+        if dragged:
+            if scrubbing:
+                self.seek_requested.emit(self._ms(x))
+            return
+
+        ms = self._selection_ms(x)
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            if self.selection_anchor_ms is None:
+                duration = self.state.project.source.duration_ms
+                self.selection_anchor_ms = max(0, min(duration, self.playhead_ms))
+            start, end = sorted((self.selection_anchor_ms, ms))
+            if start < end:
+                self.marks_changed.emit(start, end)
+        else:
+            self.selection_anchor_ms = ms
+            if self.RULER <= press.y() < self.RULER + self._track_height():
+                clip = next((item for item in reversed(self.state.project.clips)
+                             if item.start_ms <= ms < item.end_ms), None)
+                if clip:
+                    self.clip_activated.emit(clip.id)
+        if ms != self.inspected_frame_ms:
             self.seek_requested.emit(ms)
-        self._anchor = None
 
     def wheelEvent(self, event) -> None:
         if self.seekable and event.modifiers() & Qt.KeyboardModifier.ControlModifier and event.angleDelta().y():
@@ -258,9 +258,6 @@ class ManualTimeline(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACING["xs"])
-        toolbar = QWidget()
-        controls = FlowLayout(toolbar, spacing=SPACING["xs"])
-        controls.setContentsMargins(0, 0, 0, 0)
         self.fit = make_button("Fit", tooltip="Fit timeline to source duration")
         self.zoom_out = make_button("Zoom −", accessible_name="Zoom timeline out")
         self.zoom_in = make_button("Zoom +", accessible_name="Zoom timeline in")
@@ -274,10 +271,8 @@ class ManualTimeline(QWidget):
         for box in (thumbnails, waveform):
             box.toggled.connect(lambda: self.canvas.set_track_visibility(thumbnails.isChecked(),
                                                                           waveform.isChecked()))
-        for widget in (self.zoom_out, self.zoom_in, self.fit, thumbnails, waveform):
-            controls.addWidget(widget)
-        layout.addWidget(toolbar)
-        layout.addWidget(self.canvas)
+        self.display_controls = (self.zoom_out, self.zoom_in, self.fit, thumbnails, waveform)
+        layout.addWidget(self.canvas, 1)
         self.scroll = QScrollBar(Qt.Orientation.Horizontal)
         self.scroll.setAccessibleName("Pan zoomed timeline")
         self.scroll.valueChanged.connect(self._pan)
@@ -285,6 +280,8 @@ class ManualTimeline(QWidget):
         self.set_duration(0)
 
     def set_duration(self, duration_ms: int) -> None:
+        self.canvas.selection_anchor_ms = None
+        self.canvas.inspected_frame_ms = None
         self._duration = duration_ms
         self.canvas.origin_ms = self.canvas.playhead_ms = 0
         self._set_zoom(0)

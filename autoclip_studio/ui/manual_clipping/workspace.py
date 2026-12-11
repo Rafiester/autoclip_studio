@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QFileDialog, QFrame, QInputDialog, QLineEdit, QMessageBox,
-    QPlainTextEdit, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
+    QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from ...manual_files import load_project, project_record, save_project, source_signature
@@ -17,6 +17,7 @@ from ..style import FlowLayout
 from ..theme import SPACING, SectionCard, theme_manager
 from ..vector_text import VectorLabel
 from .clips import SelectedClips
+from .controls import ManualControlRow
 from .editing import EditingSetup
 from .editing_review import EditingReviewWorkspace
 from .preview import ManualPreview
@@ -59,27 +60,23 @@ class ManualClippingWorkspace(QStackedWidget):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setWidgetResizable(True)
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, SPACING["xs"], 0)
-        content_layout.setSpacing(SPACING["sm"])
-        content_layout.addWidget(self._source_toolbar())
-        board = QWidget()
-        self.board = QBoxLayout(QBoxLayout.Direction.TopToBottom, board)
-        self.board.setContentsMargins(0, 0, 0, 0)
-        self.board.setSpacing(SPACING["sm"])
-        left = QWidget()
-        media = QVBoxLayout(left)
-        media.setContentsMargins(0, 0, 0, 0)
-        media.setSpacing(SPACING["sm"])
-        media.addWidget(self.preview, 1)
-        media.addWidget(self.timeline)
-        self.board.addWidget(left, 2)
-        self.board.addWidget(self.clips, 1)
-        content_layout.addWidget(board, 1)
-        self.scroll.setWidget(content)
+        root.addWidget(self._source_toolbar())
+        self.upper_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.upper_splitter.setAccessibleName("Selected clips and video preview")
+        self.upper_splitter.setChildrenCollapsible(False)
+        self.upper_splitter.addWidget(self.clips)
+        self.upper_splitter.addWidget(self.preview)
+        self.upper_splitter.setSizes([390, 610])
+
+        self.timeline.layout().insertWidget(0, self._actions())
+        self.workspace_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.workspace_splitter.setAccessibleName("Preview and timeline height")
+        self.workspace_splitter.setChildrenCollapsible(False)
+        self.workspace_splitter.addWidget(self.upper_splitter)
+        self.workspace_splitter.addWidget(self.timeline)
+        self.workspace_splitter.setSizes([600, 400])
+        self.scroll.setWidget(self.workspace_splitter)
         root.addWidget(self.scroll, 1)
-        root.addWidget(self._actions())
         self.addWidget(self.selection)
         self._create_editing_setup()
 
@@ -92,7 +89,6 @@ class ManualClippingWorkspace(QStackedWidget):
         self.timeline.canvas.seek_requested.connect(self.preview.seek)
         self.timeline.canvas.marks_changed.connect(self._draw_marks)
         self.timeline.canvas.clip_activated.connect(self._activate_clip)
-        self.timeline.canvas.edit_requested.connect(self._edit_handle)
         self.clips.activated.connect(self._activate_clip)
         self.clips.edit_requested.connect(self._edit_clip)
         self.clips.preview_requested.connect(self._preview_clip)
@@ -281,8 +277,9 @@ class ManualClippingWorkspace(QStackedWidget):
 
     def _source_toolbar(self) -> QWidget:
         toolbar = SectionCard(vector_text=True)
+        toolbar.body_layout().setContentsMargins(*(SPACING["sm"],) * 4)
         self.source_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self.source_layout.setSpacing(SPACING["sm"])
+        self.source_layout.setSpacing(SPACING["xs"])
         self.source_info = VectorLabel("No source video", objectName="muted", wordWrap=True)
         self.source_info.setTextFormat(Qt.TextFormat.PlainText)
         self.source_layout.addWidget(self.source_info, 1)
@@ -298,20 +295,23 @@ class ManualClippingWorkspace(QStackedWidget):
         return toolbar
 
     def _actions(self) -> QWidget:
-        card = SectionCard(vector_text=True)
-        self.selection_summary = VectorLabel(objectName="muted", wordWrap=True)
-        card.body_layout().addWidget(self.selection_summary)
-        actions = QWidget()
-        row = self._flow(actions, on_card=True)
+        actions = ManualControlRow()
+        actions.setAccessibleName("Timeline actions")
+        actions.setToolTip(self.timeline.canvas.SELECTION_GUIDANCE)
+        row = actions.flow
         self.mark_in = self._button(row, "Mark In", lambda: self._mark("start_ms"), tooltip="Mark the current position (I)")
         self.mark_out = self._button(row, "Mark Out", lambda: self._mark("end_ms"), tooltip="Mark the current position (O)")
         self.add_clip = self._button(row, "Add Selection", self._commit, tooltip="Set a valid start and end (Enter)")
         self.clear_selection = self._button(row, "Clear Selection", self._clear_marks)
         self.undo = self._button(row, "Undo", lambda: self._history(self.state.undo))
         self.redo = self._button(row, "Redo", lambda: self._history(self.state.redo))
+        for control in self.timeline.display_controls:
+            row.addWidget(control)
         self.proceed = self._button(row, "Proceed to Editing", self._proceed, variant="primary")
-        card.body_layout().addWidget(actions)
-        return card
+        self.selection_summary = VectorLabel(objectName="muted", wordWrap=True)
+        self.selection_summary.setMaximumWidth(210)
+        row.addWidget(self.selection_summary)
+        return actions
 
     @staticmethod
     def _button(row, title, callback, **options):
@@ -334,10 +334,9 @@ class ManualClippingWorkspace(QStackedWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if hasattr(self, "board"):
-            direction = QBoxLayout.Direction.LeftToRight if self.width() >= 1050 else QBoxLayout.Direction.TopToBottom
-            if self.board.direction() != direction:
-                self.board.setDirection(direction)
+        if hasattr(self, "source_layout"):
+            direction = QBoxLayout.Direction.LeftToRight if self.width() >= 950 else QBoxLayout.Direction.TopToBottom
+            if self.source_layout.direction() != direction:
                 self.source_layout.setDirection(direction)
 
     def _theme(self, _resolved: str) -> None:
@@ -481,12 +480,6 @@ class ManualClippingWorkspace(QStackedWidget):
         if clip:
             self.preview.preview_range(clip.start_ms, clip.end_ms)
 
-    def _edit_handle(self, clip_id: str) -> None:
-        clip = self.state.clip(clip_id)
-        if clip:
-            self.state.edit_range(clip)
-            self.refresh()
-
     def _edit_clip(self) -> None:
         clip = self.state.clip(self.state.active_id)
         if not clip:
@@ -549,14 +542,17 @@ class ManualClippingWorkspace(QStackedWidget):
 
     def _clear_marks(self) -> None:
         self.state.clear_marks()
+        self.timeline.canvas.selection_anchor_ms = None
         self.refresh()
 
     def _commit(self) -> None:
         if self.state.commit():
+            self.timeline.canvas.selection_anchor_ms = None
             self.refresh()
 
     def _history(self, action) -> None:
         action()
+        self.timeline.canvas.selection_anchor_ms = None
         self.preview.pause()
         self.refresh()
 
@@ -598,20 +594,19 @@ class ManualClippingWorkspace(QStackedWidget):
             range_status = "Set Mark Out to complete the selection"
         elif state.end_ms is not None:
             range_status = "Set Mark In to complete the selection"
-        elif seekable:
-            range_status = "Drag a range or mark its start and end"
-        elif state.project.source:
+        elif state.project.source and not seekable and not self._loading:
             range_status = "This source does not support seeking"
         else:
-            range_status = "Open a video to start selecting"
+            range_status = ""
         ordered = sorted(clips, key=lambda clip: clip.start_ms)
         latest_end = 0
         for clip in ordered:
             if clip.start_ms < latest_end:
-                range_status += " · Overlapping ranges will repeat footage"
+                range_status = " · ".join(filter(None, (range_status, "Overlapping ranges repeat footage")))
                 break
             latest_end = max(latest_end, clip.end_ms)
-        self.selection_summary.setText(f"{range_status}  ·  {len(clips)} committed  ·  {timestamp(state.project.total_ms)} selected")
+        self.selection_summary.setText(range_status)
+        self.selection_summary.setVisible(bool(range_status))
 
     def eventFilter(self, watched, event) -> bool:
         if event.type() != QEvent.Type.KeyPress or not self.isVisible():

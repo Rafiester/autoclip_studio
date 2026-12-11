@@ -1,6 +1,6 @@
 ﻿# Phase 0 implementation
 
-The selection workspace is available under Project > Manual Clipping. The AI Auto Clipping tab is the default and keeps its nested Link and Local forms.
+The selection workspace is available under Project > Manual Clipping. The AI Auto Clipping tab is the default and keeps its nested Link and Local forms. The table and screenshots record the original phase. See the [current timeline workspace and controls](MEDIA_PIPELINE.md#select-and-edit-ranges).
 
 | Milestone | Outcome |
 | --- | --- |

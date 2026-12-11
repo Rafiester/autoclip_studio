@@ -14,9 +14,10 @@ from ..clips_workspace import _FullscreenPlayerWindow
 from ..components import CONTROL_HEIGHT, make_button, sync_button_icon
 from ..dropdown import configure_rich_combo
 from ..local_preview import LocalVideoDropZone
-from ..style import FlowLayout, protect_from_wheel
+from ..style import protect_from_wheel
 from ..theme import SPACING, theme_manager
 from ..vector_text import VectorLabel
+from .controls import ManualControlRow
 from .tasks import MediaTask
 
 
@@ -54,7 +55,7 @@ class ManualPreview(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACING["sm"])
         self.surface = QStackedWidget()
-        self.surface.setMinimumHeight(172)
+        self.surface.setMinimumHeight(128)
         self.empty = LocalVideoDropZone(extensions=VIDEO_EXTENSIONS)
         self.empty.setObjectName("manualImportSurface")
         self.empty.browse_btn.setText("Open Video")
@@ -82,9 +83,8 @@ class ManualPreview(QWidget):
         self.surface.addWidget(self.still)
         layout.addWidget(self.surface, 1)
 
-        controls = QWidget()
-        row = FlowLayout(controls, spacing=SPACING["xs"])
-        row.setContentsMargins(0, 0, 0, 0)
+        controls = ManualControlRow()
+        row = controls.flow
         self.play = make_button("Play", icon_name="play", tooltip="Play or pause (Space)")
         self.seek_back = make_button("−5 s", accessible_name="Seek backward five seconds")
         self.seek_forward = make_button("+5 s", accessible_name="Seek forward five seconds")
@@ -120,6 +120,8 @@ class ManualPreview(QWidget):
         self.frame_next.clicked.connect(lambda: self.step(1))
         self.track = configure_rich_combo(QComboBox())
         self.track.setAccessibleName("Preview audio track")
+        self.track.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.track.setMinimumContentsLength(8)
         self.track.currentIndexChanged.connect(self._select_audio_track)
         for widget in (self.play, self.seek_back, self.seek_forward, self.frame_back, self.frame_next,
                        self.clock, self.speed, self.track, self.volume, self.mute, self.fullscreen):

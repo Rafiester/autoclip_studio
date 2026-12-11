@@ -1,6 +1,6 @@
 ﻿# Phase 1 implementation
 
-Manual Clipping runs inside the existing Project tab. It imports local video through managed FFprobe metadata and Qt playback, inspects adjacent decoded frames, edits and orders independent ranges, and saves and reopens local projects. It sends real Clean Cut jobs through the existing Queue and registers completed files in Generated Clips.
+Manual Clipping runs inside the existing Project tab. It imports local video through managed FFprobe metadata and Qt playback, inspects adjacent decoded frames, edits and orders independent ranges, and saves and reopens local projects. It sends real Clean Cut jobs through the existing Queue and registers completed files in Generated Clips. The table and screenshots record the original phase. See the [current timeline workspace and controls](MEDIA_PIPELINE.md#select-and-edit-ranges).
 
 | Milestone | Outcome |
 | --- | --- |

@@ -1,13 +1,14 @@
 ﻿"""Selected range list and operations on its active clip."""
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QStackedWidget, QVBoxLayout, QWidget
 
 from ...manual_project import ClipRange, timestamp
-from ..components import EmptyState, make_button
-from ..style import FlowLayout
-from ..theme import SPACING, SectionCard
+from ..components import CONTROL_HEIGHT, EmptyState, make_button, sync_button_icon
+from ..theme import SPACING, SectionCard, theme_manager
 from ..vector_text import VectorItemDelegate, VectorLabel
+from .controls import ManualControlRow
 
 
 class SelectedClips(SectionCard):
@@ -24,6 +25,8 @@ class SelectedClips(SectionCard):
         self._clips: tuple[ClipRange, ...] = ()
         self._active_id = None
         body = self.body_layout()
+        body.setContentsMargins(*(SPACING["sm"],) * 4)
+        body.setSpacing(SPACING["xs"])
         self.summary = VectorLabel(objectName="muted", wordWrap=True)
         body.addWidget(self.summary)
         self.list = QListWidget()
@@ -31,10 +34,10 @@ class SelectedClips(SectionCard):
         self.list.setItemDelegate(VectorItemDelegate(self.list))
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.list.setMinimumHeight(102)
+        self.list.setMinimumHeight(64)
         self.list.currentItemChanged.connect(self._activated)
         view = QStackedWidget()
-        self.empty = EmptyState("film", "No clips selected", "Drag a range on the timeline, then choose Add Selection.")
+        self.empty = EmptyState("film", "No clips selected", "Select a range, then choose Add Selection.")
         empty_page = QWidget()
         empty_page.setObjectName("manualEmptyClips")
         empty_page.setStyleSheet("QWidget#manualEmptyClips { background: transparent; }")
@@ -53,26 +56,51 @@ class SelectedClips(SectionCard):
         self.name.editingFinished.connect(self._rename)
         body.addWidget(self.name)
 
-        actions = QWidget()
+        actions = ManualControlRow()
         actions.setObjectName("manualClipActions")
         actions.setStyleSheet("QWidget#manualClipActions { background: transparent; }")
-        row = FlowLayout(actions, spacing=SPACING["xs"])
-        row.setContentsMargins(0, 0, 0, 0)
+        row = actions.flow
         self.preview = self._button(row, "Preview", self.preview_requested.emit)
         self.edit = self._button(row, "Edit Range", self.edit_requested.emit)
         self.remove = self._button(row, "Remove", self.remove_requested.emit)
         self.up = self._button(row, "Move Up", lambda: self.move_requested.emit(-1))
         self.down = self._button(row, "Move Down", lambda: self.move_requested.emit(1))
         self.clear = self._button(row, "Clear All", self.clear_requested.emit)
+        self._action_icons = (
+            (self.preview, "play"), (self.edit, "sliders-horizontal"), (self.remove, "x"),
+            (self.up, "arrow-up"), (self.down, "arrow-down"), (self.clear, "trash-2"),
+        )
+        self._compact_actions = None
         body.addWidget(actions)
+        theme_manager().theme_changed.connect(self._sync_action_icons)
         self.refresh((), None, 0, False)
 
     @staticmethod
     def _button(row, title, callback):
-        button = make_button(title)
+        button = make_button(title, accessible_name=title, tooltip=title)
         button.clicked.connect(callback)
         row.addWidget(button)
         return button
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        compact = self.width() < 320
+        if compact == self._compact_actions:
+            return
+        self._compact_actions = compact
+        for button, _icon in self._action_icons:
+            button.setText("" if compact else button.accessibleName())
+            button.setMinimumWidth(CONTROL_HEIGHT if compact else 0)
+            button.setMaximumWidth(CONTROL_HEIGHT if compact else 16777215)
+            button.setStyleSheet("padding: 0;" if compact else "")
+        self._sync_action_icons()
+
+    def _sync_action_icons(self, *_args) -> None:
+        for button, icon in self._action_icons:
+            if self._compact_actions:
+                sync_button_icon(button, icon)
+            else:
+                button.setIcon(QIcon())
 
     def _activated(self, item, _previous) -> None:
         self.activated.emit(item.data(Qt.ItemDataRole.UserRole) if item else "")
